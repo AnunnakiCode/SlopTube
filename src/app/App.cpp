@@ -752,6 +752,19 @@ void App::startPlayback(const std::string& videoId) {
     m_tasks.run([this, id = videoId] {
         auto player = m_api.player(id);
 
+        if (player && m_session.signedIn()) {
+            if (auto tracking = m_api.playbackTracking(id, player->cpn)) {
+                player->playbackTrackingUrl = std::move(tracking->playbackTrackingUrl);
+                player->watchtimeTrackingUrl = std::move(tracking->watchtimeTrackingUrl);
+                __android_log_print(ANDROID_LOG_INFO, "SlopTubeTracking",
+                                    "Using authenticated (TV) tracking URLs");
+            } else {
+                __android_log_print(ANDROID_LOG_ERROR, "SlopTubeTracking",
+                                    "TV tracking URLs failed: %s",
+                                    tracking.error().message.c_str());
+            }
+        }
+
         m_tasks.post([this, id, player = std::move(player)] {
             if (m_watch.item.id != id) {
                 return;
