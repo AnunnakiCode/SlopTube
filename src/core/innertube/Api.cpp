@@ -987,7 +987,8 @@ Result<void> Api::trackPlayback(
 
                 if (key != "cpn" && key != "ver" &&
                     key != "el" && key != "cmt" &&
-                    key != "st" && key != "et") {
+                    key != "st" && key != "et" &&
+                    key != "state" && key != "final") {
                     if (!query.empty()) {
                         query += '&';
                     }
@@ -1026,6 +1027,11 @@ Result<void> Api::trackPlayback(
 
             append("st=" + std::to_string(startPosition));
             append("et=" + watchedTime);
+
+            append("state=playing");
+            if (watchedPosition >= videoLength - 1.0) {
+                append("final=1");
+            }
         }
 
         url = path + '?' + query + fragment;
