@@ -326,15 +326,6 @@ Result<std::string> tvSignatureTimestamp(const http::Client& http) {
     return fail("TV player: signatureTimestamp not found");
 }
 
-std::string generateCpn() {    
-constexpr std::string_view chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";    
-    std::random_device rd;    std::mt19937 gen(rd());    
-    std::uniform_int_distribution<> dis(0, chars.size() - 1);    
-    std::string cpn;    
-    cpn.reserve(16);    
-    for (int i = 0; i < 16; ++i) {        
-        cpn += chars[dis(gen)];    }    return cpn;}
-
 } // namespace
 
 Api::Api(const http::Client& http, auth::Session& session, Locale locale)
