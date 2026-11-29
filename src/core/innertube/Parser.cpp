@@ -532,7 +532,10 @@ Result<PlaybackTracking> playbackTracking(Element root) {
 
     if (result.playbackTrackingUrl.empty() ||
         result.watchtimeTrackingUrl.empty()) {
-        return fail("playback tracking: YouTube did not provide tracking URLs");
+        return fail("playback tracking: YouTube did not provide tracking URLs (status=" +
+                    std::string(json::string(root, "/playabilityStatus/status")) +
+                    ", reason=" +
+                    std::string(json::string(root, "/playabilityStatus/reason")) + ")");
     }
 
     return result;
