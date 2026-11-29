@@ -5,6 +5,7 @@
 #include "app/ui/Strings.hpp"
 #include "app/ui/Theme.hpp"
 #include "app/util/Files.hpp"
+#include "core/innertube/ClientProfile.hpp"
 #include "core/innertube/Storyboard.hpp"
 
 #include <GLES3/gl3.h>
