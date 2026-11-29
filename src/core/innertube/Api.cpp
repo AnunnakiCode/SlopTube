@@ -856,21 +856,19 @@ Result<PlaybackTracking> Api::playbackTracking(
     std::string_view videoId,
     std::string_view cpn) {
 
-    auto signatureTimestamp = tvSignatureTimestamp(m_http);
-    if (!signatureTimestamp) {
-        return std::unexpected(signatureTimestamp.error());
-    }
-
+    // The signature timestamp is only needed for ciphered streams. The tracking URLs do not
+    // depend on it, so a failed lookup must not stop the request.
     std::int64_t timestamp = 0;
-    const auto [ptr, ec] = std::from_chars(
-        signatureTimestamp->data(),
-        signatureTimestamp->data() + signatureTimestamp->size(),
-        timestamp
-    );
+    bool hasTimestamp = false;
 
-    if (ec != std::errc{} ||
-        ptr != signatureTimestamp->data() + signatureTimestamp->size()) {
-        return fail("TV player: invalid signatureTimestamp");
+    if (auto signatureTimestamp = tvSignatureTimestamp(m_http)) {
+        const auto [ptr, ec] = std::from_chars(
+            signatureTimestamp->data(),
+            signatureTimestamp->data() + signatureTimestamp->size(),
+            timestamp);
+
+        hasTimestamp = ec == std::errc{} &&
+                       ptr == signatureTimestamp->data() + signatureTimestamp->size();
     }
 
     auto body = openBody();
@@ -880,12 +878,14 @@ Result<PlaybackTracking> Api::playbackTracking(
         .field("contentCheckOk", true)
         .field("racyCheckOk", true);
 
-    body.beginObject("playbackContext")
-        .beginObject("contentPlaybackContext")
-        .field("html5Preference", "HTML5_PREF_WANTS")
-        .field("signatureTimestamp", timestamp)
-        .endObject()
-        .endObject();
+    if (hasTimestamp) {
+        body.beginObject("playbackContext")
+            .beginObject("contentPlaybackContext")
+            .field("html5Preference", "HTML5_PREF_WANTS")
+            .field("signatureTimestamp", timestamp)
+            .endObject()
+            .endObject();
+    }
 
     auto root = checked(Endpoint::Player, ClientKind::Tv, std::move(body));
     if (!root) {
