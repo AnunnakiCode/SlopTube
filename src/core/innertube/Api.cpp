@@ -259,6 +259,7 @@ Result<std::string> tvSignatureTimestamp(const http::Client& http) {
         http::Request request{
             .method = http::Method::Get,
             .url = std::move(url),
+            .headers = {"User-Agent: " + userAgent(ClientKind::Tv)},
             .retryOnStall = true,
         };
 
