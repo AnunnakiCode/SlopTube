@@ -980,28 +980,22 @@ Result<void> Api::trackPlayback(
                 url.data() + queryPos + 1,
                 url.size() - queryPos - 1);
 
-            while (!existing.empty()) {
-                const auto separator = existing.find('&');
-                const auto item = existing.substr(0, separator);
-                const auto equals = item.find('=');
-                const auto key = item.substr(0, equals);
+            
+           while (!existing.empty()) {
+               const auto separator = existing.find('&');
+               const auto item = existing.substr(0, separator);
+    
+               if (!query.empty()) {
+               query += '&';
+               }
+               query += item;
 
-                if (key != "cpn" && key != "ver" &&
-                    key != "el" && key != "cmt" &&
-                    key != "st" && key != "et" &&
-                    key != "state" && key != "final") {
-                    if (!query.empty()) {
-                        query += '&';
-                    }
-                    query += item;
-                }
+               if (separator == std::string_view::npos) {
+               break;
+               }
 
-                if (separator == std::string_view::npos) {
-                    break;
-                }
-
-                existing.remove_prefix(separator + 1);
-            }
+               existing.remove_prefix(separator + 1);
+               }
         }
 
         const auto append = [&](std::string_view parameter) {
