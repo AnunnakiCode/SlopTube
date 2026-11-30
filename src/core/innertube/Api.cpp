@@ -1037,6 +1037,11 @@ Result<void> Api::trackPlayback(
             .retryOnStall = false,
         };
 
+        request.headers.push_back("User-Agent: " + userAgent(ClientKind::Android));
+        const auto& profile = clientProfile(ClientKind::Android);
+        request.headers.push_back("X-YouTube-Client-Name: " + std::to_string(profile.id));
+        request.headers.push_back("X-YouTube-Client-Version: " + std::string(profile.version));
+
         __android_log_print(ANDROID_LOG_INFO, "SlopTubeTracking", "FULL URL: %s", request.url.c_str());
 
             if (m_session.signedIn()) {
