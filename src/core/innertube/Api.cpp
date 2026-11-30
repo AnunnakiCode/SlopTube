@@ -1037,6 +1037,8 @@ Result<void> Api::trackPlayback(
             .retryOnStall = false,
         };
 
+        __android_log_print(ANDROID_LOG_INFO, "SlopTubeTracking", "FULL URL: %s", request.url.c_str());
+
             if (m_session.signedIn()) {
             auto authorization = m_session.authorization();
             if (!authorization) {
