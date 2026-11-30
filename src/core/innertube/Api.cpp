@@ -897,6 +897,55 @@ Result<PlaybackTracking> Api::playbackTracking(
 }
 
 
+
+void Api::logWatchEvent(std::string_view videoId, std::string_view cpn,
+                        std::int64_t durationSeconds, std::int64_t positionSeconds) {
+    if (videoId.empty() || cpn.empty() || !m_session.signedIn()) {
+        return;
+    }
+
+    const std::string body = R"({
+        "context": {
+            "client": {
+                "clientName": "ANDROID",
+                "clientVersion": "19.09.37",
+                "androidSdkVersion": 30
+            }
+        },
+        "event": {
+            "action": "log_action_watch",
+            "videoId": ")" + std::string(videoId) + R"(",
+            "cpn": ")" + std::string(cpn) + R"(",
+            "timeStamp": )" + std::to_string(std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count()) + R"(,
+            "currentTime": )" + std::to_string(positionSeconds) + R"(,
+            "duration": )" + std::to_string(durationSeconds) + R"(,
+            "state": ")" + (positionSeconds > durationSeconds * 0.9 ? "complete" : "playing") + R"("
+        },
+        "visitorData": ")" + m_visitorData + R"(",
+        "clientPlaybackNonce": ")" + std::string(cpn) + R"("
+    })";
+
+    http::Request request{
+        .method = http::Method::Post,
+        .url = "https://youtubei.googleapis.com/youtubei/v1/log_event",
+        .headers = {
+            "Content-Type: application/json",
+            "X-YouTube-Client-Name: 3",
+            "X-YouTube-Client-Version: 19.09.37"
+        },
+        .body = std::move(body),
+        .retryOnStall = false,
+    };
+
+    if (auto authorization = m_session.authorization()) {
+        request.headers.push_back("Authorization: " + *authorization);
+    }
+
+    m_http.send(request);
+}
+
+
 Result<void> Api::trackPlayback(
     std::string_view playbackTrackingUrl,
     std::string_view watchtimeTrackingUrl,
