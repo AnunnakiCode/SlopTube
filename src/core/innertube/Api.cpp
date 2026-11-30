@@ -1037,12 +1037,7 @@ Result<void> Api::trackPlayback(
             .retryOnStall = false,
         };
 
-        request.headers.push_back("User-Agent: " + userAgent(ClientKind::Android));        
-        const auto& profile = clientProfile(ClientKind::Android);        
-        request.headers.push_back("X-YouTube-Client-Name: " + std::to_string(profile.id));        
-        request.headers.push_back("X-YouTube-Client-Version: " + std::string(profile.version));        // 
-
-        if (m_session.signedIn()) {
+            if (m_session.signedIn()) {
             auto authorization = m_session.authorization();
             if (!authorization) {
                 return std::unexpected(authorization.error());
