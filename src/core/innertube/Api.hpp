@@ -121,7 +121,9 @@ public:
     [[nodiscard]] Result<void> postComment(std::string_view videoId, std::string_view text);
     [[nodiscard]] Result<void> reply(std::string_view videoId, std::string_view commentId,
                                      std::string_view text);
-
+    
+    void logWatchEvent(std::string_view videoId, std::string_view cpn,
+                   std::int64_t durationSeconds, std::int64_t positionSeconds);
 private:
     // Sends `body` (an open object holding the endpoint-specific fields) with the client context
     // appended. The returned element is valid until the next JSON parse on the calling thread.
