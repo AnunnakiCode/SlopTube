@@ -846,6 +846,8 @@ void App::beginPlayback(innertube::Player player) {
     if (m_player.qualities().empty()) {
         m_watch.error = tr(Text::PlaybackFailed);
     }
+
+    m_api.logWatchEvent(m_watch.item.id, m_trackingCpn, m_trackingDurationSeconds, 0);
 }
 
 
