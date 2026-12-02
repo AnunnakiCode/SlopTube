@@ -10,7 +10,9 @@
 #include <cctype>
 #include <charconv>
 #include <cstdint>
+#include <ctime>
 #include <utility>
+#include <vector>
 #include <random>
 #include <android/log.h>
 
@@ -324,6 +326,124 @@ Result<std::string> tvSignatureTimestamp(const http::Client& http) {
     }
 
     return fail("TV player: signatureTimestamp not found");
+}
+
+std::string_view extractCookie(std::string_view cookies, std::string_view name) {
+    while (!cookies.empty()) {
+        const auto sep = cookies.find(';');
+        auto part = cookies.substr(0, sep);
+        while (!part.empty() && (part.front() == ' ' || part.front() == '\t')) {
+            part.remove_prefix(1);
+        }
+        const auto eq = part.find('=');
+        if (eq != std::string_view::npos && part.substr(0, eq) == name) {
+            auto val = part.substr(eq + 1);
+            while (!val.empty() && (val.back() == ' ' || val.back() == '\t')) {
+                val.remove_suffix(1);
+            }
+            return val;
+        }
+        if (sep == std::string_view::npos) {
+            break;
+        }
+        cookies.remove_prefix(sep + 1);
+    }
+    return {};
+}
+
+std::string sha1Hex(std::string_view input) {
+    constexpr auto rotl = [](std::uint32_t v, int bits) -> std::uint32_t {
+        return (v << bits) | (v >> (32 - bits));
+    };
+
+    std::vector<std::uint8_t> msg(input.begin(), input.end());
+    const std::uint64_t bitLen = static_cast<std::uint64_t>(msg.size()) * 8ULL;
+    msg.push_back(0x80);
+    while ((msg.size() % 64) != 56) {
+        msg.push_back(0x00);
+    }
+    for (int i = 7; i >= 0; --i) {
+        msg.push_back(static_cast<std::uint8_t>((bitLen >> (i * 8)) & 0xFF));
+    }
+
+    std::uint32_t h0 = 0x67452301;
+    std::uint32_t h1 = 0xEFCDAB89;
+    std::uint32_t h2 = 0x98BADCFE;
+    std::uint32_t h3 = 0x10325476;
+    std::uint32_t h4 = 0xC3D2E1F0;
+
+    for (std::size_t chunk = 0; chunk < msg.size(); chunk += 64) {
+        std::array<std::uint32_t, 80> w{};
+        for (int i = 0; i < 16; ++i) {
+            const std::size_t idx = chunk + static_cast<std::size_t>(i) * 4;
+            w[i] = (static_cast<std::uint32_t>(msg[idx]) << 24) |
+                   (static_cast<std::uint32_t>(msg[idx + 1]) << 16) |
+                   (static_cast<std::uint32_t>(msg[idx + 2]) << 8) |
+                   static_cast<std::uint32_t>(msg[idx + 3]);
+        }
+        for (int i = 16; i < 80; ++i) {
+            w[i] = rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+        }
+
+        std::uint32_t a = h0;
+        std::uint32_t b = h1;
+        std::uint32_t c = h2;
+        std::uint32_t d = h3;
+        std::uint32_t e = h4;
+
+        for (int i = 0; i < 80; ++i) {
+            std::uint32_t f = 0;
+            std::uint32_t k = 0;
+            if (i < 20) {
+                f = (b & c) | ((~b) & d);
+                k = 0x5A827999;
+            } else if (i < 40) {
+                f = b ^ c ^ d;
+                k = 0x6ED9EBA1;
+            } else if (i < 60) {
+                f = (b & c) | (b & d) | (c & d);
+                k = 0x8F1BBCDC;
+            } else {
+                f = b ^ c ^ d;
+                k = 0xCA62C1D6;
+            }
+            const std::uint32_t temp = rotl(a, 5) + f + e + k + w[i];
+            e = d;
+            d = c;
+            c = rotl(b, 30);
+            b = a;
+            a = temp;
+        }
+
+        h0 += a;
+        h1 += b;
+        h2 += c;
+        h3 += d;
+        h4 += e;
+    }
+
+    constexpr std::string_view kHex = "0123456789abcdef";
+    std::string out;
+    out.reserve(40);
+    for (const std::uint32_t h : {h0, h1, h2, h3, h4}) {
+        for (int shift = 28; shift >= 0; shift -= 4) {
+            out += kHex[(h >> shift) & 0xF];
+        }
+    }
+    return out;
+}
+
+std::string sapisidAuthorization(std::string_view cookies) {
+    auto sapisid = extractCookie(cookies, "SAPISID");
+    if (sapisid.empty()) {
+        sapisid = extractCookie(cookies, "__Secure-3PAPISID");
+    }
+    if (sapisid.empty()) {
+        return {};
+    }
+    const std::string ts = std::to_string(static_cast<long long>(std::time(nullptr)));
+    const std::string digest = sha1Hex(ts + " " + std::string(sapisid) + " https://www.youtube.com");
+    return "SAPISIDHASH " + ts + "_" + digest;
 }
 
 } // namespace
@@ -855,10 +975,76 @@ Result<Player> Api::player(std::string_view videoId) {
 
 Result<PlaybackTracking> Api::playbackTracking(
     std::string_view videoId,
-    std::string_view cpn) {
+    std::string_view cpn,
+    std::string_view youtubeCookies) {
 
-    // The signature timestamp is only needed for ciphered streams. The tracking URLs do not
-    // depend on it, so a failed lookup must not stop the request.
+    // When web cookies are available, request player tracking URLs as MWEB with SAPISIDHASH
+    // so the returned playback/watchtime URLs are bound to the user's YouTube session.
+    if (!youtubeCookies.empty()) {
+        const auto& profile = clientProfile(ClientKind::Mweb);
+        std::string visitorData;
+        {
+            const std::scoped_lock lock(m_visitorMutex);
+            visitorData = m_visitorData;
+        }
+
+        auto body = openBody();
+        body.field("videoId", videoId)
+            .field("cpn", cpn)
+            .field("contentCheckOk", true)
+            .field("racyCheckOk", true);
+        body.beginObject("playbackContext")
+            .beginObject("contentPlaybackContext")
+            .field("html5Preference", "HTML5_PREF_WANTS")
+            .endObject()
+            .endObject();
+        body.beginObject("context").beginObject("client");
+        body.field("clientName", profile.name)
+            .field("clientVersion", profile.version)
+            .field("hl", m_locale.language)
+            .field("gl", m_locale.region);
+        if (!profile.osVersion.empty()) {
+            body.field("osVersion", profile.osVersion);
+        }
+        if (!visitorData.empty()) {
+            body.field("visitorData", visitorData);
+        }
+        body.endObject().endObject().endObject();
+
+        http::Request request{
+            .method = http::Method::Post,
+            .url = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+            .headers =
+                {
+                    std::string(http::kJsonContentType),
+                    "User-Agent: " + userAgent(ClientKind::Mweb),
+                    "X-YouTube-Client-Name: " + std::to_string(profile.id),
+                    "X-YouTube-Client-Version: " + std::string(profile.version),
+                    "Origin: https://www.youtube.com",
+                    "X-Origin: https://www.youtube.com",
+                    "Referer: https://www.youtube.com/watch?v=" + std::string(videoId),
+                    "Cookie: " + std::string(youtubeCookies),
+                },
+            .body = body.take(),
+            .retryOnStall = true,
+        };
+        if (!visitorData.empty()) {
+            request.headers.push_back("X-Goog-Visitor-Id: " + visitorData);
+        }
+        if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
+            request.headers.push_back("Authorization: " + auth);
+        }
+
+        if (auto response = m_http.send(request)) {
+            if (auto root = json::parse(response->body)) {
+                if (auto parsed = parser::playbackTracking(*root)) {
+                    return parsed;
+                }
+            }
+        }
+    }
+
+    // Fallback to TV client OAuth when cookies are unavailable or MWEB did not return URLs.
     std::int64_t timestamp = 0;
     bool hasTimestamp = false;
 
@@ -1039,14 +1225,17 @@ Result<void> Api::trackPlayback(
 
         url = path + '?' + query + fragment;
 
+        const bool useCookies = !youtubeCookies.empty();
         http::Request request{
             .method = http::Method::Get,
             .url = std::move(url),
             .headers =
                 {
-                    "User-Agent: " + userAgent(ClientKind::Tv),
+                    "User-Agent: " +
+                        userAgent(useCookies ? ClientKind::Mweb : ClientKind::Tv),
                     "Origin: https://www.youtube.com",
-                    "Referer: https://www.youtube.com/tv",
+                    useCookies ? "Referer: https://www.youtube.com/"
+                               : "Referer: https://www.youtube.com/tv",
                 },
             .retryOnStall = false,
         };
@@ -1055,17 +1244,18 @@ Result<void> Api::trackPlayback(
             request.headers.push_back("X-Goog-Visitor-Id: " + visitorData);
         }
 
-        if (m_session.signedIn()) {
+        if (useCookies) {
+            request.headers.push_back("Cookie: " + std::string(youtubeCookies));
+            if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
+                request.headers.push_back("Authorization: " + auth);
+            }
+        } else if (m_session.signedIn()) {
             auto authorization = m_session.authorization();
             if (!authorization) {
                 return std::unexpected(authorization.error());
             }
 
-            request.headers.push_back(
-                "Authorization: " + *authorization);
-        } else if (!youtubeCookies.empty()) {
-            request.headers.push_back(
-                "Cookie: " + std::string(youtubeCookies));
+            request.headers.push_back("Authorization: " + *authorization);
         }
 
         auto response = m_http.send(request);
