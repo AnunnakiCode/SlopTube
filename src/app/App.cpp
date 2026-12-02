@@ -5,7 +5,6 @@
 #include "app/ui/Strings.hpp"
 #include "app/ui/Theme.hpp"
 #include "app/util/Files.hpp"
-#include "core/innertube/ClientProfile.hpp"
 #include "core/innertube/Storyboard.hpp"
 
 #include <GLES3/gl3.h>
@@ -840,31 +839,31 @@ void App::beginPlayback(innertube::Player player) {
     m_trackingPending = false;
     m_trackingSent = false;
     m_trackingFinalSent = false;
+    m_wasPlayingForTracking = false;
 
 
     m_player.open(std::move(player), screenLines());
     if (m_player.qualities().empty()) {
         m_watch.error = tr(Text::PlaybackFailed);
     }
-
-    __android_log_print(ANDROID_LOG_INFO, "SlopTubeTracking", 
-        "Calling logWatchEvent: id='%s', cpn='%s', dur=%lld", 
-        m_watch.item.id.c_str(), m_trackingCpn.c_str(), (long long)m_trackingDurationSeconds);
-
-    m_api.logWatchEvent(m_watch.item.id, m_trackingCpn, m_trackingDurationSeconds, 0);
 }
+
 
 
 void App::trackPlayback() {
     const auto state = m_player.state();
+    const bool playing = state == media::PlayerState::Playing;
+    const bool paused = state == media::PlayerState::Paused;
     const bool ended = state == media::PlayerState::Ended;
+    const bool justPaused = paused && m_wasPlayingForTracking;
+
+    m_wasPlayingForTracking = playing;
 
     if (m_trackingPending) {
         return;
     }
 
-    if (state != media::PlayerState::Playing &&
-        !(ended && !m_trackingFinalSent)) {
+    if (!playing && !justPaused && !(ended && !m_trackingFinalSent)) {
         return;
     }
 
@@ -877,21 +876,17 @@ void App::trackPlayback() {
     const double currentTime = now();
 
     if (!ended &&
+        !justPaused &&
         m_lastTrackingAt > 0 &&
         currentTime - m_lastTrackingAt < 15.0) {
         return;
     }
 
     const std::int64_t duration = m_trackingDurationSeconds;
-
     const std::int64_t position = ended
         ? duration
-        : std::max<std::int64_t>(
-              0, m_player.positionUs() / 1'000'000);
-
-    const std::int64_t startPosition =
-        m_lastTrackedPositionSeconds;
-
+        : std::max<std::int64_t>(0, m_player.positionUs() / 1'000'000);
+    const std::int64_t startPosition = m_lastTrackedPositionSeconds;
     const bool sendPlayback = !m_trackingSent;
 
     m_lastTrackingAt = currentTime;
@@ -903,9 +898,8 @@ void App::trackPlayback() {
     const std::string cpn = m_trackingCpn;
     const std::string youtubeCookies = m_youtubeCookies;
 
-    m_tasks.run([this, playbackUrl, watchtimeUrl, cpn,
-                 youtubeCookies, duration, startPosition,
-                 position, ended, sendPlayback, generation] {
+    m_tasks.run([this, playbackUrl, watchtimeUrl, cpn, youtubeCookies, duration,
+                 startPosition, position, ended, justPaused, sendPlayback, generation] {
         auto result = m_api.trackPlayback(
             playbackUrl,
             watchtimeUrl,
@@ -914,30 +908,26 @@ void App::trackPlayback() {
             startPosition,
             position,
             youtubeCookies,
-            sendPlayback);
+            sendPlayback,
+            justPaused);
 
         const bool success = static_cast<bool>(result);
-        const std::string error = success
-            ? std::string{}
-            : result.error().message;
+        const std::string error = success ? std::string{} : result.error().message;
 
-        m_tasks.post([this, success, error, startPosition,
-              position, ended, sendPlayback, generation] {
+        m_tasks.post([this, success, error, startPosition, position, ended,
+                      sendPlayback, generation] {
+            if (generation != m_trackingGeneration) {
+                return;
+            }
 
-    if (generation != m_trackingGeneration) {
-        return;
-    }
-
-    m_trackingPending = false;
+            m_trackingPending = false;
 
             if (success) {
                 m_lastTrackedPositionSeconds =
                     std::max(m_lastTrackedPositionSeconds, position);
-
                 if (sendPlayback) {
                     m_trackingSent = true;
                 }
-
                 if (ended) {
                     m_trackingFinalSent = true;
                 }
@@ -951,11 +941,51 @@ void App::trackPlayback() {
                 static_cast<long long>(startPosition),
                 static_cast<long long>(position),
                 error.c_str());
-
-            if (!success) {
-                m_watch.error = "YouTube history tracking: " + error;
-            }
         });
+    });
+}
+
+void App::flushPlaybackTracking(bool isPaused) {
+    if (m_playbackTrackingUrl.empty() ||
+        m_trackingCpn.empty() ||
+        !m_session.signedIn()) {
+        return;
+    }
+
+    const std::int64_t duration = m_trackingDurationSeconds;
+    const std::int64_t position =
+        std::max<std::int64_t>(0, m_player.positionUs() / 1'000'000);
+    const std::int64_t startPosition = m_lastTrackedPositionSeconds;
+    const bool sendPlayback = !m_trackingSent;
+
+    if (!sendPlayback && startPosition >= position) {
+        return;
+    }
+
+    const std::string playbackUrl = m_playbackTrackingUrl;
+    const std::string watchtimeUrl = m_watchtimeTrackingUrl;
+    const std::string cpn = m_trackingCpn;
+    const std::string youtubeCookies = m_youtubeCookies;
+
+    m_tasks.run([this, playbackUrl, watchtimeUrl, cpn, youtubeCookies, duration,
+                 startPosition, position, sendPlayback, isPaused] {
+        auto result = m_api.trackPlayback(
+            playbackUrl,
+            watchtimeUrl,
+            cpn,
+            duration,
+            startPosition,
+            position,
+            youtubeCookies,
+            sendPlayback,
+            isPaused);
+        if (!result) {
+            __android_log_print(
+                ANDROID_LOG_ERROR,
+                "SlopTubeTracking",
+                "FLUSH FAILED: %s",
+                result.error().message.c_str());
+        }
     });
 }
 
@@ -1008,12 +1038,17 @@ std::optional<std::pair<Item, VideoSource>> App::nextVideo() const {
 }
 
 void App::closeVideo() {
+    flushPlaybackTracking(true);
     ++m_trackingGeneration;
     m_trackingPending = false;
     m_trackingSent = false;
     m_trackingFinalSent = false;
+    m_wasPlayingForTracking = false;
     m_lastTrackedPositionSeconds = 0;
     m_lastTrackingAt = 0;
+    m_playbackTrackingUrl.clear();
+    m_watchtimeTrackingUrl.clear();
+    m_trackingCpn.clear();
 
     m_mini.watch.reset();
     m_subtitles->close();
