@@ -847,9 +847,12 @@ void App::beginPlayback(innertube::Player player) {
         m_watch.error = tr(Text::PlaybackFailed);
     }
 
+    __android_log_print(ANDROID_LOG_INFO, "SlopTubeTracking", 
+        "Calling logWatchEvent: id='%s', cpn='%s', dur=%lld", 
+        m_watch.item.id.c_str(), m_trackingCpn.c_str(), (long long)m_trackingDurationSeconds);
+
     m_api.logWatchEvent(m_watch.item.id, m_trackingCpn, m_trackingDurationSeconds, 0);
 }
-
 
 
 void App::trackPlayback() {
