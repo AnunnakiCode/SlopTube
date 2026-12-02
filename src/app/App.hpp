@@ -596,7 +596,8 @@ private:
     void onPostAction(PostAction action, const innertube::Post& post);
     void drawPost(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max);
 
-void trackPlayback(); 
+    void trackPlayback();
+    void flushPlaybackTracking(bool isPaused);
     Platform m_platform;
     Display m_display;
     http::Client m_http;
@@ -613,6 +614,7 @@ void trackPlayback();
     bool m_trackingPending = false;
     bool m_trackingSent = false;
     bool m_trackingFinalSent = false;
+    bool m_wasPlayingForTracking = false;
     std::uint64_t m_trackingGeneration = 0;
     float m_density;
     Touch m_touch;
