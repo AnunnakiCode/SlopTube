@@ -900,15 +900,11 @@ Result<PlaybackTracking> Api::playbackTracking(
 
 void Api::logWatchEvent(std::string_view videoId, std::string_view cpn,
                         std::int64_t durationSeconds, std::int64_t positionSeconds) {
-    __android_log_print(ANDROID_LOG_INFO, "SlopTubeTracking", 
-        "logWatchEvent CHECK: id='%.*s', cpn='%.*s', signedIn=%d", 
-        (int)videoId.size(), videoId.data(), (int)cpn.size(), cpn.data(), m_session.signedIn() ? 1 : 0);
-
     if (videoId.empty() || cpn.empty() || !m_session.signedIn()) {
-        __android_log_print(ANDROID_LOG_ERROR, "SlopTubeTracking", "logWatchEvent ABORTED: missing data or not signed in");
         return;
     }
 
+    // Formato estándar de InnerTube para el endpoint log_event
     const std::string body = R"({
         "context": {
             "client": {
@@ -917,18 +913,12 @@ void Api::logWatchEvent(std::string_view videoId, std::string_view cpn,
                 "androidSdkVersion": 30
             }
         },
-        "event": {
-            "action": "log_action_watch",
-            "videoId": ")" + std::string(videoId) + R"(",
-            "cpn": ")" + std::string(cpn) + R"(",
-            "timeStamp": )" + std::to_string(std::chrono::duration_cast<std::chrono::microseconds>(
-                std::chrono::system_clock::now().time_since_epoch()).count()) + R"(,
-            "currentTime": )" + std::to_string(positionSeconds) + R"(,
-            "duration": )" + std::to_string(durationSeconds) + R"(,
-            "state": ")" + (positionSeconds > durationSeconds * 0.9 ? "complete" : "playing") + R"("
-        },
-        "visitorData": ")" + m_visitorData + R"(",
-        "clientPlaybackNonce": ")" + std::string(cpn) + R"("
+        "events": [
+            {
+                "action": "watch_history",
+                "videoId": ")" + std::string(videoId) + R"("
+            }
+        ]
     })";
 
     http::Request request{
@@ -949,7 +939,7 @@ void Api::logWatchEvent(std::string_view videoId, std::string_view cpn,
 
     auto response = m_http.send(request);
     __android_log_print(ANDROID_LOG_INFO, "SlopTubeTracking", 
-        "log_event HTTP STATUS: %ld", response ? response->status : 0);
+        "log_event (watch_history) HTTP STATUS: %ld", response ? response->status : 0);
 }
 
 Result<void> Api::trackPlayback(
