@@ -900,7 +900,12 @@ Result<PlaybackTracking> Api::playbackTracking(
 
 void Api::logWatchEvent(std::string_view videoId, std::string_view cpn,
                         std::int64_t durationSeconds, std::int64_t positionSeconds) {
+    __android_log_print(ANDROID_LOG_INFO, "SlopTubeTracking", 
+        "logWatchEvent CHECK: id='%.*s', cpn='%.*s', signedIn=%d", 
+        (int)videoId.size(), videoId.data(), (int)cpn.size(), cpn.data(), m_session.signedIn() ? 1 : 0);
+
     if (videoId.empty() || cpn.empty() || !m_session.signedIn()) {
+        __android_log_print(ANDROID_LOG_ERROR, "SlopTubeTracking", "logWatchEvent ABORTED: missing data or not signed in");
         return;
     }
 
@@ -942,9 +947,10 @@ void Api::logWatchEvent(std::string_view videoId, std::string_view cpn,
         request.headers.push_back("Authorization: " + *authorization);
     }
 
-    m_http.send(request);
+    auto response = m_http.send(request);
+    __android_log_print(ANDROID_LOG_INFO, "SlopTubeTracking", 
+        "log_event HTTP STATUS: %ld", response ? response->status : 0);
 }
-
 
 Result<void> Api::trackPlayback(
     std::string_view playbackTrackingUrl,
