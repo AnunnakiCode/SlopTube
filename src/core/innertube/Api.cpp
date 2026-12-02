@@ -897,51 +897,6 @@ Result<PlaybackTracking> Api::playbackTracking(
 }
 
 
-
-void Api::logWatchEvent(std::string_view videoId, std::string_view cpn,
-                        std::int64_t durationSeconds, std::int64_t positionSeconds) {
-    if (videoId.empty() || cpn.empty() || !m_session.signedIn()) {
-        return;
-    }
-
-    // Formato estándar de InnerTube para el endpoint log_event
-    const std::string body = R"({
-        "context": {
-            "client": {
-                "clientName": "ANDROID",
-                "clientVersion": "19.09.37",
-                "androidSdkVersion": 30
-            }
-        },
-        "events": [
-            {
-                "action": "watch_history",
-                "videoId": ")" + std::string(videoId) + R"("
-            }
-        ]
-    })";
-
-    http::Request request{
-        .method = http::Method::Post,
-        .url = "https://youtubei.googleapis.com/youtubei/v1/log_event",
-        .headers = {
-            "Content-Type: application/json",
-            "X-YouTube-Client-Name: 3",
-            "X-YouTube-Client-Version: 19.09.37"
-        },
-        .body = std::move(body),
-        .retryOnStall = false,
-    };
-
-    if (auto authorization = m_session.authorization()) {
-        request.headers.push_back("Authorization: " + *authorization);
-    }
-
-    auto response = m_http.send(request);
-    __android_log_print(ANDROID_LOG_INFO, "SlopTubeTracking", 
-        "log_event (watch_history) HTTP STATUS: %ld", response ? response->status : 0);
-}
-
 Result<void> Api::trackPlayback(
     std::string_view playbackTrackingUrl,
     std::string_view watchtimeTrackingUrl,
@@ -950,7 +905,8 @@ Result<void> Api::trackPlayback(
     std::int64_t startPositionSeconds,
     std::int64_t positionSeconds,
     std::string_view youtubeCookies,
-    bool sendPlayback) {
+    bool sendPlayback,
+    bool isPaused) {
     if (playbackTrackingUrl.empty() || cpn.empty()) {
         return fail("playback tracking: missing URL or CPN");
     }
@@ -980,25 +936,20 @@ Result<void> Api::trackPlayback(
         }
     }
 
-    __android_log_print(
-        ANDROID_LOG_ERROR,
-        "SlopTubeTracking",
-        "VIDEO LENGTH DEBUG: durationSeconds=%lld videoLength=%.3f",
-        static_cast<long long>(durationSeconds),
-        videoLength);
-
     if (videoLength <= 1.0) {
         return fail("playback tracking: invalid video length");
     }
 
     // Utilizar la posición real alcanzada en el reproductor.
-    const double watchedPosition = std::clamp(
-        static_cast<double>(positionSeconds),
-        0.0,
-        videoLength);
+    const auto maxPosition = static_cast<std::int64_t>(videoLength);
+    const auto watchedPosition = std::clamp(positionSeconds, std::int64_t{0}, maxPosition);
+    const std::string watchedTime = std::to_string(watchedPosition);
 
-    const std::string watchedTime =
-        std::to_string(watchedPosition);
+    std::string visitorData;
+    {
+        const std::scoped_lock lock(m_visitorMutex);
+        visitorData = m_visitorData;
+    }
 
     const auto sendTracking = [&](std::string_view baseUrl,
                                   bool isWatchtime) -> Result<void> {
@@ -1019,28 +970,39 @@ Result<void> Api::trackPlayback(
         const auto queryPos = url.find('?');
         const std::string path = url.substr(0, queryPos);
         std::string query;
+        bool hasEl = false;
 
         if (queryPos != std::string::npos) {
             std::string_view existing(
                 url.data() + queryPos + 1,
                 url.size() - queryPos - 1);
 
-            
-           while (!existing.empty()) {
-               const auto separator = existing.find('&');
-               const auto item = existing.substr(0, separator);
-    
-               if (!query.empty()) {
-               query += '&';
-               }
-               query += item;
+            while (!existing.empty()) {
+                const auto separator = existing.find('&');
+                const auto item = existing.substr(0, separator);
+                const auto equals = item.find('=');
+                const auto key = item.substr(0, equals);
 
-               if (separator == std::string_view::npos) {
-               break;
-               }
+                if (key == "el") {
+                    hasEl = true;
+                }
 
-               existing.remove_prefix(separator + 1);
-               }
+                if (key != "cpn" && key != "ver" &&
+                    key != "cmt" && key != "st" &&
+                    key != "et" && key != "state" &&
+                    key != "final") {
+                    if (!query.empty()) {
+                        query += '&';
+                    }
+                    query += item;
+                }
+
+                if (separator == std::string_view::npos) {
+                    break;
+                }
+
+                existing.remove_prefix(separator + 1);
+            }
         }
 
         const auto append = [&](std::string_view parameter) {
@@ -1053,23 +1015,24 @@ Result<void> Api::trackPlayback(
         append("ver=2");
         append("cpn=" + std::string(cpn));
         append("cmt=" + watchedTime);
-        append("el=detailpage");
+        if (!hasEl) {
+            append("el=leanback");
+        }
 
         if (isWatchtime) {
             const auto startPosition = std::clamp(
                 startPositionSeconds,
                 std::int64_t{0},
-                static_cast<std::int64_t>(videoLength));
+                maxPosition);
 
-            if (startPosition >= static_cast<std::int64_t>(watchedPosition)) {
+            if (startPosition >= watchedPosition) {
                 return {};
             }
 
             append("st=" + std::to_string(startPosition));
             append("et=" + watchedTime);
-
-            append("state=playing");
-            if (watchedPosition >= videoLength - 1.0) {
+            append(isPaused ? "state=paused" : "state=playing");
+            if (watchedPosition >= maxPosition - 1) {
                 append("final=1");
             }
         }
@@ -1079,17 +1042,20 @@ Result<void> Api::trackPlayback(
         http::Request request{
             .method = http::Method::Get,
             .url = std::move(url),
+            .headers =
+                {
+                    "User-Agent: " + userAgent(ClientKind::Tv),
+                    "Origin: https://www.youtube.com",
+                    "Referer: https://www.youtube.com/tv",
+                },
             .retryOnStall = false,
         };
 
-        request.headers.push_back("User-Agent: " + userAgent(ClientKind::Android));
-        const auto& profile = clientProfile(ClientKind::Android);
-        request.headers.push_back("X-YouTube-Client-Name: " + std::to_string(profile.id));
-        request.headers.push_back("X-YouTube-Client-Version: " + std::string(profile.version));
+        if (!visitorData.empty()) {
+            request.headers.push_back("X-Goog-Visitor-Id: " + visitorData);
+        }
 
-        __android_log_print(ANDROID_LOG_INFO, "SlopTubeTracking", "FULL URL: %s", request.url.c_str());
-
-            if (m_session.signedIn()) {
+        if (m_session.signedIn()) {
             auto authorization = m_session.authorization();
             if (!authorization) {
                 return std::unexpected(authorization.error());
@@ -1097,19 +1063,7 @@ Result<void> Api::trackPlayback(
 
             request.headers.push_back(
                 "Authorization: " + *authorization);
-
-            __android_log_print(
-                ANDROID_LOG_INFO,
-                "SlopTubeTracking",
-                "OAUTH AUTHORIZATION: PRESENT");
-        } else {
-            __android_log_print(
-                ANDROID_LOG_ERROR,
-                "SlopTubeTracking",
-                "OAUTH AUTHORIZATION: MISSING");
-        }
-
-        if (!youtubeCookies.empty()) {
+        } else if (!youtubeCookies.empty()) {
             request.headers.push_back(
                 "Cookie: " + std::string(youtubeCookies));
         }
