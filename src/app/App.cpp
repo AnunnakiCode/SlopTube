@@ -749,18 +749,19 @@ void App::startPlayback(const std::string& videoId) {
         return;
     }
 
-    m_tasks.run([this, id = videoId] {
+    m_tasks.run([this, id = videoId, cookies = m_youtubeCookies] {
         auto player = m_api.player(id);
 
-        if (player && m_session.signedIn()) {
-            if (auto tracking = m_api.playbackTracking(id, player->cpn)) {
+        if (player && (!cookies.empty() || m_session.signedIn())) {
+            if (auto tracking = m_api.playbackTracking(id, player->cpn, cookies)) {
                 player->playbackTrackingUrl = std::move(tracking->playbackTrackingUrl);
                 player->watchtimeTrackingUrl = std::move(tracking->watchtimeTrackingUrl);
                 __android_log_print(ANDROID_LOG_INFO, "SlopTubeTracking",
-                                    "Using authenticated (TV) tracking URLs");
+                                    "Using authenticated (%s) tracking URLs",
+                                    cookies.empty() ? "TV" : "MWEB+Cookies");
             } else {
                 __android_log_print(ANDROID_LOG_ERROR, "SlopTubeTracking",
-                                    "TV tracking URLs failed: %s",
+                                    "Authenticated tracking URLs failed: %s",
                                     tracking.error().message.c_str());
             }
         }
@@ -869,7 +870,7 @@ void App::trackPlayback() {
 
     if (m_playbackTrackingUrl.empty() ||
         m_trackingCpn.empty() ||
-        !m_session.signedIn()) {
+        (!m_session.signedIn() && m_youtubeCookies.empty())) {
         return;
     }
 
@@ -948,7 +949,7 @@ void App::trackPlayback() {
 void App::flushPlaybackTracking(bool isPaused) {
     if (m_playbackTrackingUrl.empty() ||
         m_trackingCpn.empty() ||
-        !m_session.signedIn()) {
+        (!m_session.signedIn() && m_youtubeCookies.empty())) {
         return;
     }
 
