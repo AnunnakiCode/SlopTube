@@ -289,8 +289,18 @@ protected void onCreate(Bundle state) {
     // --- YouTube login -------------------------------------------------------------------------
 
 public void startYouTubeLogin() {
+    startYouTubeLoginWithUrl("", "");
+}
+
+public void startYouTubeLoginWithUrl(String startUrl, String userCode) {
     runOnUiThread(() -> {
         Intent intent = new Intent(this, YouTubeLoginActivity.class);
+        if (startUrl != null && !startUrl.isEmpty()) {
+            intent.putExtra("startUrl", startUrl);
+        }
+        if (userCode != null && !userCode.isEmpty()) {
+            intent.putExtra("userCode", userCode);
+        }
         try {
             startActivityForResult(intent, YOUTUBE_LOGIN_REQUEST);
         } catch (ActivityNotFoundException | SecurityException unavailable) {
