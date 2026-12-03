@@ -1021,13 +1021,17 @@ Result<PlaybackTracking> Api::playbackTracking(
     // When web cookies are available, fetch the watch page HTML with the user's cookies
     // and extract ytInitialPlayerResponse so the tracking URLs belong to the signed-in session.
     if (!youtubeCookies.empty()) {
+        constexpr std::string_view kWebUserAgent =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
+
         http::Request request{
             .method = http::Method::Get,
             .url = "https://www.youtube.com/watch?v=" + std::string(videoId) +
                    "&bpctr=9999999999&has_verified=1",
             .headers =
                 {
-                    "User-Agent: " + userAgent(ClientKind::Mweb),
+                    "User-Agent: " + std::string(kWebUserAgent),
                     "Accept-Language: " + m_locale.language + ";q=0.9,en;q=0.8",
                     "Cookie: " + std::string(youtubeCookies),
                 },
@@ -1043,6 +1047,13 @@ Result<PlaybackTracking> Api::playbackTracking(
             __android_log_print(ANDROID_LOG_ERROR, "SlopTubeTracking",
                                 "Watch page HTTP %ld", response->status);
         } else {
+            const bool loggedIn =
+                response->body.find("\"LOGGED_IN\":true") != std::string::npos;
+            __android_log_print(loggedIn ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR,
+                                "SlopTubeTracking",
+                                "Watch page LOGGED_IN=%s (body=%zu)",
+                                loggedIn ? "true" : "false",
+                                response->body.size());
             const auto playerJson = extractInitialPlayerResponse(response->body);
             if (playerJson.empty()) {
                 __android_log_print(ANDROID_LOG_ERROR, "SlopTubeTracking",
@@ -1230,7 +1241,7 @@ Result<void> Api::trackPlayback(
         append("fs=0");
         append("volume=100");
         append("muted=0");
-        append("c=" + std::string(activeProfile.name));
+        append(useCookies ? "c=WEB" : "c=" + std::string(activeProfile.name));
         append("cver=" + std::string(activeProfile.version));
         if (!hasEl) {
             append(useCookies ? "el=detailpage" : "el=leanback");
@@ -1260,12 +1271,18 @@ Result<void> Api::trackPlayback(
 
         url = path + '?' + query + fragment;
 
+        constexpr std::string_view kWebUserAgent =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
+
         http::Request request{
             .method = http::Method::Get,
             .url = std::move(url),
             .headers =
                 {
-                    "User-Agent: " + userAgent(activeProfile.kind),
+                    "User-Agent: " +
+                        (useCookies ? std::string(kWebUserAgent)
+                                    : userAgent(activeProfile.kind)),
                     "Origin: https://www.youtube.com",
                     useCookies ? "Referer: https://www.youtube.com/"
                                : "Referer: https://www.youtube.com/tv",
