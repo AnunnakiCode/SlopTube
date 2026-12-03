@@ -1216,11 +1216,24 @@ Result<void> Api::trackPlayback(
             query += parameter;
         };
 
+        const bool useCookies = !youtubeCookies.empty();
+        const auto& activeProfile =
+            clientProfile(useCookies ? ClientKind::Mweb : ClientKind::Tv);
+        const std::int64_t rtSeconds = std::max<std::int64_t>(1, watchedPosition);
+
         append("ver=2");
         append("cpn=" + std::string(cpn));
         append("cmt=" + watchedTime);
+        append("rt=" + std::to_string(rtSeconds));
+        append("lact=" + std::to_string(rtSeconds * 1000));
+        append("fmt=18");
+        append("fs=0");
+        append("volume=100");
+        append("muted=0");
+        append("c=" + std::string(activeProfile.name));
+        append("cver=" + std::string(activeProfile.version));
         if (!hasEl) {
-            append("el=leanback");
+            append(useCookies ? "el=detailpage" : "el=leanback");
         }
 
         if (isWatchtime) {
@@ -1235,22 +1248,24 @@ Result<void> Api::trackPlayback(
 
             append("st=" + std::to_string(startPosition));
             append("et=" + watchedTime);
+            append("rti=" + std::to_string(rtSeconds));
+            append("rtn=" + std::to_string(rtSeconds + 15));
             append(isPaused ? "state=paused" : "state=playing");
             if (hasFiniteLength && watchedPosition >= maxPosition - 1) {
                 append("final=1");
             }
+        } else if (watchedPosition > 0) {
+            append("final=1");
         }
 
         url = path + '?' + query + fragment;
 
-        const bool useCookies = !youtubeCookies.empty();
         http::Request request{
             .method = http::Method::Get,
             .url = std::move(url),
             .headers =
                 {
-                    "User-Agent: " +
-                        userAgent(useCookies ? ClientKind::Mweb : ClientKind::Tv),
+                    "User-Agent: " + userAgent(activeProfile.kind),
                     "Origin: https://www.youtube.com",
                     useCookies ? "Referer: https://www.youtube.com/"
                                : "Referer: https://www.youtube.com/tv",
@@ -1264,9 +1279,6 @@ Result<void> Api::trackPlayback(
 
         if (useCookies) {
             request.headers.push_back("Cookie: " + std::string(youtubeCookies));
-            if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
-                request.headers.push_back("Authorization: " + auth);
-            }
         } else if (m_session.signedIn()) {
             auto authorization = m_session.authorization();
             if (!authorization) {
