@@ -300,20 +300,22 @@ void Platform::openUrl(std::string_view url) {
 }
 
 
-void Platform::openYouTubeLogin() {
+void Platform::openYouTubeLogin(std::string_view startUrl, std::string_view userCode) {
     const LocalFrame frame(m_env);
 
     jobject activity = m_app->activity->clazz;
 
-    jmethodID loginMethod =
-        method(m_env, activity, "startYouTubeLogin", "()V");
+    jmethodID loginMethod = method(
+        m_env, activity, "startYouTubeLoginWithUrl", "(Ljava/lang/String;Ljava/lang/String;)V");
 
     if (loginMethod == nullptr || m_env->ExceptionCheck()) {
         m_env->ExceptionClear();
         return;
     }
 
-    m_env->CallVoidMethod(activity, loginMethod);
+    jstring jUrl = m_env->NewStringUTF(std::string(startUrl).c_str());
+    jstring jCode = m_env->NewStringUTF(std::string(userCode).c_str());
+    m_env->CallVoidMethod(activity, loginMethod, jUrl, jCode);
 
     if (m_env->ExceptionCheck()) {
         m_env->ExceptionDescribe();
