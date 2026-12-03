@@ -1048,13 +1048,16 @@ Result<PlaybackTracking> Api::playbackTracking(
                 __android_log_print(ANDROID_LOG_ERROR, "SlopTubeTracking",
                                     "ytInitialPlayerResponse not found (body=%zu)",
                                     response->body.size());
-            } else if (auto root = json::parse(playerJson)) {
-                if (auto parsed = parser::playbackTracking(*root)) {
-                    return parsed;
-                } else {
-                    __android_log_print(ANDROID_LOG_ERROR, "SlopTubeTracking",
-                                        "Watch page tracking parse failed: %s",
-                                        parsed.error().message.c_str());
+            } else {
+                std::string playerDoc(playerJson);
+                if (auto root = json::parse(playerDoc)) {
+                    if (auto parsed = parser::playbackTracking(*root)) {
+                        return parsed;
+                    } else {
+                        __android_log_print(ANDROID_LOG_ERROR, "SlopTubeTracking",
+                                            "Watch page tracking parse failed: %s",
+                                            parsed.error().message.c_str());
+                    }
                 }
             }
         }
