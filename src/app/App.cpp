@@ -1759,7 +1759,7 @@ void App::drawSignIn(Frame& frame, ImVec2 min, ImVec2 max) {
     const float button = c.measure(theme::kBodySize, tr(Text::OpenPage)).x + c.dp(40);
     if (pillButton(frame, tr(Text::OpenPage), {center.x - button * 0.5f, y},
                    {center.x + button * 0.5f, y + c.dp(theme::kButtonHeight)}, true)) {
-        m_platform.openUrl(code.verificationUrl);
+        m_platform.openYouTubeLogin(code.verificationUrl, code.userCode);
     }
     y += c.dp(theme::kButtonHeight) + c.dp(32);
 
