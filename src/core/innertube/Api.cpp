@@ -328,6 +328,46 @@ Result<std::string> tvSignatureTimestamp(const http::Client& http) {
     return fail("TV player: signatureTimestamp not found");
 }
 
+std::string_view extractInitialPlayerResponse(std::string_view html) {
+    constexpr std::string_view kMarker = "ytInitialPlayerResponse";
+    auto pos = html.find(kMarker);
+    while (pos != std::string_view::npos) {
+        auto brace = html.find('{', pos + kMarker.size());
+        if (brace == std::string_view::npos || brace - pos > 40) {
+            pos = html.find(kMarker, pos + kMarker.size());
+            continue;
+        }
+        int depth = 0;
+        bool inString = false;
+        bool escaped = false;
+        for (std::size_t i = brace; i < html.size(); ++i) {
+            const char ch = html[i];
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (ch == '\\') {
+                    escaped = true;
+                } else if (ch == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (ch == '"') {
+                inString = true;
+            } else if (ch == '{') {
+                ++depth;
+            } else if (ch == '}') {
+                --depth;
+                if (depth == 0) {
+                    return html.substr(brace, i - brace + 1);
+                }
+            }
+        }
+        break;
+    }
+    return {};
+}
+
 std::string_view extractCookie(std::string_view cookies, std::string_view name) {
     while (!cookies.empty()) {
         const auto sep = cookies.find(';');
@@ -978,67 +1018,43 @@ Result<PlaybackTracking> Api::playbackTracking(
     std::string_view cpn,
     std::string_view youtubeCookies) {
 
-    // When web cookies are available, request player tracking URLs as MWEB with SAPISIDHASH
-    // so the returned playback/watchtime URLs are bound to the user's YouTube session.
+    // When web cookies are available, fetch the watch page HTML with the user's cookies
+    // and extract ytInitialPlayerResponse so the tracking URLs belong to the signed-in session.
     if (!youtubeCookies.empty()) {
-        const auto& profile = clientProfile(ClientKind::Mweb);
-        std::string visitorData;
-        {
-            const std::scoped_lock lock(m_visitorMutex);
-            visitorData = m_visitorData;
-        }
-
-        auto body = openBody();
-        body.field("videoId", videoId)
-            .field("cpn", cpn)
-            .field("contentCheckOk", true)
-            .field("racyCheckOk", true);
-        body.beginObject("playbackContext")
-            .beginObject("contentPlaybackContext")
-            .field("html5Preference", "HTML5_PREF_WANTS")
-            .endObject()
-            .endObject();
-        body.beginObject("context").beginObject("client");
-        body.field("clientName", profile.name)
-            .field("clientVersion", profile.version)
-            .field("hl", m_locale.language)
-            .field("gl", m_locale.region);
-        if (!profile.osVersion.empty()) {
-            body.field("osVersion", profile.osVersion);
-        }
-        if (!visitorData.empty()) {
-            body.field("visitorData", visitorData);
-        }
-        body.endObject().endObject().endObject();
-
         http::Request request{
-            .method = http::Method::Post,
-            .url = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+            .method = http::Method::Get,
+            .url = "https://www.youtube.com/watch?v=" + std::string(videoId) +
+                   "&bpctr=9999999999&has_verified=1",
             .headers =
                 {
-                    std::string(http::kJsonContentType),
                     "User-Agent: " + userAgent(ClientKind::Mweb),
-                    "X-YouTube-Client-Name: " + std::to_string(profile.id),
-                    "X-YouTube-Client-Version: " + std::string(profile.version),
-                    "Origin: https://www.youtube.com",
-                    "X-Origin: https://www.youtube.com",
-                    "Referer: https://www.youtube.com/watch?v=" + std::string(videoId),
+                    "Accept-Language: " + m_locale.language + ";q=0.9,en;q=0.8",
                     "Cookie: " + std::string(youtubeCookies),
                 },
-            .body = body.take(),
             .retryOnStall = true,
         };
-        if (!visitorData.empty()) {
-            request.headers.push_back("X-Goog-Visitor-Id: " + visitorData);
-        }
-        if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
-            request.headers.push_back("Authorization: " + auth);
-        }
 
-        if (auto response = m_http.send(request)) {
-            if (auto root = json::parse(response->body)) {
+        auto response = m_http.send(request);
+        if (!response) {
+            __android_log_print(ANDROID_LOG_ERROR, "SlopTubeTracking",
+                                "Watch page request failed: %s",
+                                response.error().message.c_str());
+        } else if (!response->ok()) {
+            __android_log_print(ANDROID_LOG_ERROR, "SlopTubeTracking",
+                                "Watch page HTTP %ld", response->status);
+        } else {
+            const auto playerJson = extractInitialPlayerResponse(response->body);
+            if (playerJson.empty()) {
+                __android_log_print(ANDROID_LOG_ERROR, "SlopTubeTracking",
+                                    "ytInitialPlayerResponse not found (body=%zu)",
+                                    response->body.size());
+            } else if (auto root = json::parse(playerJson)) {
                 if (auto parsed = parser::playbackTracking(*root)) {
                     return parsed;
+                } else {
+                    __android_log_print(ANDROID_LOG_ERROR, "SlopTubeTracking",
+                                        "Watch page tracking parse failed: %s",
+                                        parsed.error().message.c_str());
                 }
             }
         }
@@ -1122,12 +1138,11 @@ Result<void> Api::trackPlayback(
         }
     }
 
-    if (videoLength <= 1.0) {
-        return fail("playback tracking: invalid video length");
-    }
-
-    // Utilizar la posición real alcanzada en el reproductor.
-    const auto maxPosition = static_cast<std::int64_t>(videoLength);
+    // Utilizar la posición real alcanzada en el reproductor (en directos len puede ser 0).
+    const bool hasFiniteLength = videoLength > 1.0;
+    const auto maxPosition = hasFiniteLength
+        ? static_cast<std::int64_t>(videoLength)
+        : std::max<std::int64_t>(positionSeconds, 0);
     const auto watchedPosition = std::clamp(positionSeconds, std::int64_t{0}, maxPosition);
     const std::string watchedTime = std::to_string(watchedPosition);
 
@@ -1218,7 +1233,7 @@ Result<void> Api::trackPlayback(
             append("st=" + std::to_string(startPosition));
             append("et=" + watchedTime);
             append(isPaused ? "state=paused" : "state=playing");
-            if (watchedPosition >= maxPosition - 1) {
+            if (hasFiniteLength && watchedPosition >= maxPosition - 1) {
                 append("final=1");
             }
         }
