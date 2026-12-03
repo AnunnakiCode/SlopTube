@@ -70,7 +70,8 @@ public:
     [[nodiscard]] Result<Player> player(std::string_view videoId);
     [[nodiscard]] Result<PlaybackTracking> playbackTracking(
         std::string_view videoId,
-        std::string_view cpn);
+        std::string_view cpn,
+        std::string_view youtubeCookies = {});
 
     // Sends playback tracking to YouTube.
     [[nodiscard]] Result<void> trackPlayback(
