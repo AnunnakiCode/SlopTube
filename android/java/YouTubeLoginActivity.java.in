@@ -3,16 +3,18 @@ package @SLOPTUBE_APP_ID@;
 
 import android.app.Activity;
 import android.graphics.Color;
+import android.graphics.Insets;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -42,13 +44,15 @@ public final class YouTubeLoginActivity extends Activity {
         }
         deviceFlow = startUrl != null && !startUrl.isEmpty();
 
-        FrameLayout root = new FrameLayout(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.parseColor("#181818"));
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setBackgroundColor(Color.parseColor("#181818"));
-        header.setPadding(24, 16, 24, 16);
+        header.setPadding(32, 24, 32, 24);
 
         status = new TextView(this);
         status.setTextColor(Color.WHITE);
@@ -70,20 +74,30 @@ public final class YouTubeLoginActivity extends Activity {
 
         webView = new WebView(this);
 
-        FrameLayout.LayoutParams headerParams = new FrameLayout.LayoutParams(
+        root.addView(header, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP
-        );
-
-        FrameLayout.LayoutParams webParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(webView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-        );
-        webParams.topMargin = 112;
+                0,
+                1.0f));
 
-        root.addView(webView, webParams);
-        root.addView(header, headerParams);
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            int topInset = 0;
+            int bottomInset = 0;
+            if (Build.VERSION.SDK_INT >= 30) {
+                Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                topInset = bars.top;
+                bottomInset = bars.bottom;
+            } else {
+                topInset = legacyTopInset(insets);
+                bottomInset = legacyBottomInset(insets);
+            }
+            header.setPadding(32, topInset + 20, 32, 20);
+            view.setPadding(0, 0, 0, bottomInset);
+            return insets;
+        });
+
         setContentView(root);
 
         CookieManager cookies = CookieManager.getInstance();
@@ -101,12 +115,45 @@ public final class YouTubeLoginActivity extends Activity {
                 if (url != null && url.contains("youtube.com")) {
                     checkYouTubeSession();
                 } else if (deviceFlow && !movingToYouTube) {
+                    if (!userCode.isEmpty()) {
+                        autofillDeviceCode(view, url);
+                    }
                     checkDeviceSuccess(view, url);
                 }
             }
         });
 
         webView.loadUrl(deviceFlow ? startUrl : YOUTUBE_URL);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static int legacyTopInset(WindowInsets insets) {
+        return insets.getSystemWindowInsetTop();
+    }
+
+    @SuppressWarnings("deprecation")
+    private static int legacyBottomInset(WindowInsets insets) {
+        return insets.getSystemWindowInsetBottom();
+    }
+
+    private void autofillDeviceCode(WebView view, String url) {
+        if (url == null || !url.contains("device")) {
+            return;
+        }
+        String safeCode = userCode.replaceAll("[^A-Za-z0-9-]", "");
+        if (safeCode.isEmpty()) {
+            return;
+        }
+        String script =
+                "(function(){" +
+                "var el=document.querySelector('input[name="user_code"],input#user_code,input[type="text"]');" +
+                "if(!el||el.value){return;}" +
+                "var setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;" +
+                "setter.call(el,'" + safeCode + "');" +
+                "el.dispatchEvent(new Event('input',{bubbles:true}));" +
+                "el.dispatchEvent(new Event('change',{bubbles:true}));" +
+                "})();";
+        view.evaluateJavascript(script, null);
     }
 
     private void checkDeviceSuccess(WebView view, String url) {
