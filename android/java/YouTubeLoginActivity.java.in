@@ -146,7 +146,7 @@ public final class YouTubeLoginActivity extends Activity {
         }
         String script =
                 "(function(){" +
-                "var el=document.querySelector('input[name="user_code"],input#user_code,input[type="text"]');" +
+                "var el=document.querySelector('input[name=user_code],input#user_code,input[type=text]');" +
                 "if(!el||el.value){return;}" +
                 "var setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;" +
                 "setter.call(el,'" + safeCode + "');" +
