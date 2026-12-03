@@ -1,40 +1,76 @@
-
 // Generated from android/java/YouTubeLoginActivity.java.in
 package @SLOPTUBE_APP_ID@;
 
 import android.app.Activity;
+import android.graphics.Color;
 import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.view.Gravity;
-import android.view.ViewGroup;
 
 import java.util.HashMap;
 import java.util.Map;
 
 public final class YouTubeLoginActivity extends Activity {
 
+    private static final String YOUTUBE_URL = "https://www.youtube.com/";
+
     private WebView webView;
     private TextView status;
+    private Button finishButton;
     private boolean sessionSaved = false;
+    private boolean deviceFlow = false;
+    private boolean movingToYouTube = false;
+    private String userCode = "";
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
 
+        String startUrl = getIntent().getStringExtra("startUrl");
+        String codeExtra = getIntent().getStringExtra("userCode");
+        if (codeExtra != null) {
+            userCode = codeExtra;
+        }
+        deviceFlow = startUrl != null && !startUrl.isEmpty();
+
         FrameLayout root = new FrameLayout(this);
 
-        webView = new WebView(this);
-        status = new TextView(this);
-        status.setText("Inicia sesión en tu cuenta de Google");
-        status.setGravity(Gravity.CENTER);
-        status.setPadding(16, 12, 16, 12);
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(Color.parseColor("#181818"));
+        header.setPadding(24, 16, 24, 16);
 
-        FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(
+        status = new TextView(this);
+        status.setTextColor(Color.WHITE);
+        status.setTextSize(14);
+        if (deviceFlow && !userCode.isEmpty()) {
+            status.setText("Código: " + userCode + " — Inicia sesión y autoriza");
+        } else {
+            status.setText("Inicia sesión en tu cuenta de Google");
+        }
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
+        header.addView(status, statusParams);
+
+        finishButton = new Button(this);
+        finishButton.setText("Finalizar");
+        finishButton.setVisibility(deviceFlow ? View.VISIBLE : View.GONE);
+        finishButton.setOnClickListener(v -> moveToYouTubeCookies());
+        header.addView(finishButton);
+
+        webView = new WebView(this);
+
+        FrameLayout.LayoutParams headerParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP
@@ -44,10 +80,10 @@ public final class YouTubeLoginActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
         );
-        webParams.topMargin = 56;
+        webParams.topMargin = 112;
 
         root.addView(webView, webParams);
-        root.addView(status, statusParams);
+        root.addView(header, headerParams);
         setContentView(root);
 
         CookieManager cookies = CookieManager.getInstance();
@@ -62,53 +98,81 @@ public final class YouTubeLoginActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                checkYouTubeSession();
+                if (url != null && url.contains("youtube.com")) {
+                    checkYouTubeSession();
+                } else if (deviceFlow && !movingToYouTube) {
+                    checkDeviceSuccess(view, url);
+                }
             }
         });
 
-        webView.loadUrl("https://www.youtube.com/");
+        webView.loadUrl(deviceFlow ? startUrl : YOUTUBE_URL);
+    }
+
+    private void checkDeviceSuccess(WebView view, String url) {
+        if (url == null) {
+            return;
+        }
+        // Detect Google OAuth device confirmation page and automatically collect YouTube cookies.
+        view.evaluateJavascript(
+                "(function(){var t=(document.body&&document.body.innerText||'').toLowerCase();" +
+                "return t.indexOf('conectado')!==-1||t.indexOf('connected')!==-1||" +
+                "t.indexOf('cerrar esta ventana')!==-1||t.indexOf('close this window')!==-1||" +
+                "t.indexOf('all set')!==-1||t.indexOf('listo')!==-1;})()",
+                value -> {
+                    if ("true".equals(value) && !movingToYouTube && !isFinishing()) {
+                        moveToYouTubeCookies();
+                    }
+                });
+    }
+
+    private void moveToYouTubeCookies() {
+        if (movingToYouTube || isFinishing()) {
+            return;
+        }
+        movingToYouTube = true;
+        status.setText("Sincronizando historial de YouTube...");
+        finishButton.setVisibility(View.GONE);
+        webView.loadUrl(YOUTUBE_URL);
     }
 
     private void checkYouTubeSession() {
         if (sessionSaved || isFinishing()) {
-        return;
+            return;
+        }
+        CookieManager manager = CookieManager.getInstance();
+        String youtubeCookies = manager.getCookie("https://www.youtube.com");
+
+        if (youtubeCookies == null || youtubeCookies.isEmpty()) {
+            status.setText("Inicia sesión en tu cuenta de YouTube");
+            return;
+        }
+
+        Map<String, String> values = new HashMap<>();
+        readCookies(values, youtubeCookies);
+
+        boolean hasSid = values.containsKey("SID");
+        boolean hasSap = values.containsKey("SAPISID")
+                || values.containsKey("__Secure-3PAPISID");
+
+        if (!hasSid || !hasSap) {
+            status.setText("Inicia sesión para conectar tu cuenta");
+            return;
+        }
+
+        try {
+            manager.flush();
+            YouTubeSessionStore.save(this, youtubeCookies);
+            sessionSaved = true;
+
+            status.setText("Cuenta de YouTube conectada");
+            setResult(RESULT_OK);
+            finish();
+        } catch (java.security.GeneralSecurityException error) {
+            status.setText("No se pudo proteger la sesión");
+            setResult(RESULT_CANCELED);
+        }
     }
-    CookieManager manager = CookieManager.getInstance();
-
-    String youtubeCookies =
-            manager.getCookie("https://www.youtube.com");
-
-    if (youtubeCookies == null || youtubeCookies.isEmpty()) {
-        status.setText("Inicia sesión en tu cuenta de YouTube");
-        return;
-    }
-
-    Map<String, String> values = new HashMap<>();
-    readCookies(values, youtubeCookies);
-
-    boolean hasSid = values.containsKey("SID");
-    boolean hasSap = values.containsKey("SAPISID")
-            || values.containsKey("__Secure-3PAPISID");
-
-    if (!hasSid || !hasSap) {
-        status.setText("Inicia sesión para conectar tu cuenta");
-        return;
-    }
-
-    try {
-        manager.flush();
-        YouTubeSessionStore.save(this, youtubeCookies);
-        sessionSaved = true;
-
-        status.setText("Cuenta de YouTube conectada");
-        setResult(RESULT_OK);
-        finish();
-
-    } catch (java.security.GeneralSecurityException error) {
-        status.setText("No se pudo proteger la sesión");
-        setResult(RESULT_CANCELED);
-    }
-}
 
     private static void readCookies(
             Map<String, String> destination,
@@ -117,33 +181,16 @@ public final class YouTubeLoginActivity extends Activity {
         if (cookieString == null || cookieString.isEmpty()) {
             return;
         }
-
-        for (String item : cookieString.split(";")) {
-            String[] pair = item.trim().split("=", 2);
-            if (pair.length == 2) {
-                destination.put(pair[0], pair[1]);
+        String[] parts = cookieString.split(";");
+        for (String part : parts) {
+            int eq = part.indexOf('=');
+            if (eq > 0) {
+                String key = part.substring(0, eq).trim();
+                String value = part.substring(eq + 1).trim();
+                if (!key.isEmpty() && !value.isEmpty()) {
+                    destination.put(key, value);
+                }
             }
         }
-    }
-
-    @SuppressWarnings("deprecation")
-    @Override
-    public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
-        } else {
-            setResult(RESULT_CANCELED);
-            super.onBackPressed();
-        }
-    }
-
-    @Override
-    protected void onDestroy() {
-        if (webView != null) {
-            webView.stopLoading();
-            webView.destroy();
-            webView = null;
-        }
-        super.onDestroy();
     }
 }
