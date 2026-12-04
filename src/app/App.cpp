@@ -1115,7 +1115,7 @@ void App::onSignedIn() {
     }
     reloadAccountFeeds();
     refreshProfile();
-    selectTab(Tab::You);
+    selectTab(Tab::Home);
 }
 
 void App::reloadAccountFeeds() {
