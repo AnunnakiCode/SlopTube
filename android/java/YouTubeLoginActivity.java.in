@@ -108,8 +108,8 @@ public final class YouTubeLoginActivity extends Activity {
                 topInset = legacyTopInset(insets);
                 bottomInset = legacyBottomInset(insets);
             }
-            headerBar.setPadding(32, topInset + 20, 32, 20);
-            view.setPadding(0, 0, 0, bottomInset);
+            headerBar.setPadding(32, 20, 32, 20);
+            view.setPadding(0, topInset, 0, bottomInset);
             return insets;
         });
 
