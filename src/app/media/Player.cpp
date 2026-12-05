@@ -1239,6 +1239,7 @@ void Player::decodeLoop(Session& session) {
     std::int64_t audioDiscardUs = 0;
     std::int64_t videoDiscardUs = 0;
     bool firstFrameShown = false;
+    int droppedVideoFrames = 0;
 
     while (!session.stopRequested) {
         bool progressed = false;
@@ -1470,8 +1471,15 @@ void Player::decodeLoop(Session& session) {
             } else if (session.clockBaseUs >= 0) {
                 const std::int64_t clock = session.clockUs();
                 if (video.pending.presentationUs <= clock + kRenderAheadUs) {
-                    const bool late = video.pending.presentationUs < clock - kLateDropUs;
-                    AMediaCodec_releaseOutputBuffer(videoCodec, index, !late && !m_videoHidden);
+                    const std::int64_t lateThreshold =
+                        main->live ? kLateDropUs * 5 : kLateDropUs;
+                    bool late = video.pending.presentationUs < clock - lateThreshold;
+                    if (late && main->live && droppedVideoFrames >= 10) {
+                        late = false;
+                    }
+                    const bool render = !late && !m_videoHidden;
+                    droppedVideoFrames = render ? 0 : droppedVideoFrames + 1;
+                    AMediaCodec_releaseOutputBuffer(videoCodec, index, render);
                     video.pending.index = -1;
                     progressed = true;
                 }
