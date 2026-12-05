@@ -189,6 +189,11 @@ bool HttpSource::fetch(std::int64_t index, Block& out) const {
     for (int attempt = 0; attempt < kFetchAttempts && !m_cancelled; ++attempt) {
         const auto start = std::chrono::steady_clock::now();
         http::Request req{.url = url, .cancelled = &m_cancelled};
+        if (m_url.find("c=ANDROID_VR") != std::string::npos ||
+            m_url.find("c=IOS") != std::string::npos) {
+            req.method = http::Method::Post;
+            req.body.assign({'x', '\0'});
+        }
         if (m_url.find("c=ANDROID_VR") != std::string::npos) {
             req.headers.push_back(
                 "User-Agent: " + innertube::userAgent(innertube::ClientKind::AndroidVr));
