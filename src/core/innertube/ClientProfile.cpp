@@ -81,6 +81,21 @@ constexpr std::array kProfiles{
         .androidSdkVersion = 0,
         .acceptsOAuth = false,
     },
+    ClientProfile{
+        .kind = ClientKind::AndroidVr,
+        .name = "ANDROID_VR",
+        .id = 28,
+        .version = "1.65.10",
+        .userAgentFormat =
+            "com.google.android.apps.youtube.vr.oculus/{version} "
+            "(Linux; U; Android {os}; eureka-user Build/SQ3A.220605.009.A1) gzip",
+        .deviceMake = "Oculus",
+        .deviceModel = "Quest 3",
+        .osName = "Android",
+        .osVersion = "12L",
+        .androidSdkVersion = 32,
+        .acceptsOAuth = false,
+    },
 };
 
 // Without a PO token, TV refuses playback and the ANDROID, ANDROID_VR and IOS adaptive streams
