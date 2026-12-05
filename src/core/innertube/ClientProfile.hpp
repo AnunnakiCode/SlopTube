@@ -13,6 +13,7 @@ enum class ClientKind : std::uint8_t {
     Ios,
     Mweb,
     VisionOs,
+    AndroidVr,
 };
 
 // Identity an InnerTube request presents to the server.
