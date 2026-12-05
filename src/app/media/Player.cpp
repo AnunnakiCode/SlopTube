@@ -1498,7 +1498,10 @@ void Player::decodeLoop(Session& session) {
         }
 
         if (main && main->live) {
-            const std::int64_t nowSteady = steadyMicros();
+            const std::int64_t nowSteady =
+                std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch())
+                    .count();
             if (nowSteady - lastLiveLogUs >= 2'000'000) {
                 lastLiveLogUs = nowSteady;
                 __android_log_print(
