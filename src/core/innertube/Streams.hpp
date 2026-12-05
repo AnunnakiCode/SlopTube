@@ -20,10 +20,19 @@ struct Quality {
     std::int64_t bitrate = 0; // Video bits per second.
 };
 
+// One entry of the audio track menu.
+struct AudioTrack {
+    std::string id;
+    std::string label;
+    std::size_t audio = 0; // Index into Player::formats.
+    bool isDefault = false;
+};
+
 struct Streams {
     std::vector<Quality> qualities; // Best first; empty when nothing is playable.
     // Separate audio stream shared by every quality; absent for progressive (muxed) streams.
     std::optional<std::size_t> audio;
+    std::vector<AudioTrack> audioTracks;
 };
 
 struct StreamLimits {
