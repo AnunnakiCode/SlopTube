@@ -2,6 +2,7 @@
 
 #include "app/util/Guard.hpp"
 #include "core/http/Client.hpp"
+#include "core/innertube/ClientProfile.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -187,7 +188,18 @@ bool HttpSource::fetch(std::int64_t index, Block& out) const {
 
     for (int attempt = 0; attempt < kFetchAttempts && !m_cancelled; ++attempt) {
         const auto start = std::chrono::steady_clock::now();
-        auto response = m_http.send({.url = url, .cancelled = &m_cancelled});
+        http::Request req{.url = url, .cancelled = &m_cancelled};
+        if (m_url.find("c=ANDROID_VR") != std::string::npos) {
+            req.headers.push_back(
+                "User-Agent: " + innertube::userAgent(innertube::ClientKind::AndroidVr));
+        } else if (m_url.find("c=IOS") != std::string::npos) {
+            req.headers.push_back(
+                "User-Agent: " + innertube::userAgent(innertube::ClientKind::Ios));
+        } else if (m_url.find("c=VISIONOS") != std::string::npos) {
+            req.headers.push_back(
+                "User-Agent: " + innertube::userAgent(innertube::ClientKind::VisionOs));
+        }
+        auto response = m_http.send(req);
         if (response && response->ok()) {
             out = std::move(response->body);
             // Short blocks measure latency, and local files are not the network.
