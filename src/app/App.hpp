@@ -142,6 +142,7 @@ enum class PlayerMenu : std::uint8_t {
     None,
     Settings, // Quality and playback speed.
     Quality,
+    AudioTrack,
     Speed,
     Subtitles,
     Translations, // Languages to machine-translate subtitles into.
