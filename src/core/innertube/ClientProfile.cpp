@@ -70,14 +70,14 @@ constexpr std::array kProfiles{
         .kind = ClientKind::VisionOs,
         .name = "VISIONOS",
         .id = 101,
-        .version = "0.1",
-        // Vision Pro's Safari presents itself as desktop Safari.
-        .userAgentFormat = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
-                           "(KHTML, like Gecko) Version/18.0 Safari/605.1.15",
-        .deviceMake = {},
-        .deviceModel = {},
-        .osName = {},
-        .osVersion = {},
+        .version = "1.02",
+        .userAgentFormat =
+            "com.google.visionos.youtube/{version}(RealityDevice14,1; U; CPU visionOS "
+            "25_6_0 like Mac OS X; GB)",
+        .deviceMake = "Apple",
+        .deviceModel = "RealityDevice14,1",
+        .osName = "visionOS",
+        .osVersion = "25.6.0.23O471",
         .androidSdkVersion = 0,
         .acceptsOAuth = false,
     },
