@@ -1001,41 +1001,43 @@ Result<Player> Api::player(std::string_view videoId) {
         if (parsed) {
             parsed->cpn = cpn;
             if (client == ClientKind::VisionOs) {
-                auto dubBody = openBody();
-                dubBody.field("videoId", videoId)
-                    .field("cpn", cpn)
-                    .field("contentCheckOk", true)
-                    .field("racyCheckOk", true);
-                auto dubRoot = post(Endpoint::Player, ClientKind::AndroidVr, std::move(dubBody));
-                if (!dubRoot) {
-                    auto iosBody = openBody();
-                    iosBody.field("videoId", videoId)
+                for (const auto dubClient : {ClientKind::AndroidVr, ClientKind::Ios}) {
+                    auto dubBody = openBody();
+                    dubBody.field("videoId", videoId)
                         .field("cpn", cpn)
                         .field("contentCheckOk", true)
                         .field("racyCheckOk", true);
-                    dubRoot = post(Endpoint::Player, ClientKind::Ios, std::move(iosBody));
-                }
-                if (dubRoot) {
-                    if (auto dubParsed = parser::player(*dubRoot)) {
-                        const std::size_t baseCount = parsed->formats.size();
-                        for (auto& fmt : dubParsed->formats) {
-                            if (fmt.hasVideo() || !fmt.hasAudio() || fmt.audioTrackId.empty()) {
-                                continue;
-                            }
-                            bool inVisionOs = false;
-                            for (std::size_t i = 0; i < baseCount; ++i) {
-                                const Format& existing = parsed->formats[i];
-                                if (!existing.hasVideo() && existing.hasAudio() &&
-                                    existing.audioTrackId == fmt.audioTrackId) {
-                                    inVisionOs = true;
-                                    break;
-                                }
-                            }
-                            if (!inVisionOs) {
-                                fmt.defaultAudio = false;
-                                parsed->formats.push_back(std::move(fmt));
+                    auto dubRoot = post(Endpoint::Player, dubClient, std::move(dubBody));
+                    if (!dubRoot) {
+                        continue;
+                    }
+                    auto dubParsed = parser::player(*dubRoot);
+                    if (!dubParsed) {
+                        continue;
+                    }
+                    const std::size_t baseCount = parsed->formats.size();
+                    bool added = false;
+                    for (auto& fmt : dubParsed->formats) {
+                        if (fmt.hasVideo() || !fmt.hasAudio() || fmt.audioTrackId.empty()) {
+                            continue;
+                        }
+                        bool inVisionOs = false;
+                        for (std::size_t i = 0; i < baseCount; ++i) {
+                            const Format& existing = parsed->formats[i];
+                            if (!existing.hasVideo() && existing.hasAudio() &&
+                                existing.audioTrackId == fmt.audioTrackId) {
+                                inVisionOs = true;
+                                break;
                             }
                         }
+                        if (!inVisionOs) {
+                            fmt.defaultAudio = false;
+                            parsed->formats.push_back(std::move(fmt));
+                            added = true;
+                        }
+                    }
+                    if (added) {
+                        break;
                     }
                 }
             }
