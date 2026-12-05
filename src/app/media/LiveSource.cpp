@@ -100,7 +100,16 @@ bool LiveSource::ended() const {
 
 std::int64_t LiveSource::headSequence() const {
     // Without a sequence number the server sends the newest segment.
-    http::Request req{.url = m_url, .cancelled = &m_cancelled};
+    std::string url = m_url;
+    if (url.find("&rn=") == std::string::npos) {
+        url += "&rn=0";
+    }
+    http::Request req{
+        .method = http::Method::Post,
+        .url = std::move(url),
+        .body = {'x', '\0'},
+        .cancelled = &m_cancelled,
+    };
     if (m_url.find("c=VISIONOS") != std::string::npos) {
         req.headers.push_back(
             "User-Agent: " + innertube::userAgent(innertube::ClientKind::VisionOs));
@@ -123,6 +132,7 @@ void LiveSource::fetchLoop() {
         }
     }
     int misses = 0;
+    std::int64_t requestNumber = 1;
     while (m_next >= 0 && misses < m_maxMisses) {
         {
             std::unique_lock lock(m_mutex);
@@ -137,8 +147,17 @@ void LiveSource::fetchLoop() {
         std::string url = m_url;
         url += kSequenceParameter;
         url += std::to_string(m_next);
+        if (url.find("&rn=") == std::string::npos) {
+            url += "&rn=";
+            url += std::to_string(requestNumber++);
+        }
         // At the edge the server holds this until the segment exists, up to a segment's length.
-        http::Request req{.url = url, .cancelled = &m_cancelled};
+        http::Request req{
+            .method = http::Method::Post,
+            .url = std::move(url),
+            .body = {'x', '\0'},
+            .cancelled = &m_cancelled,
+        };
         if (m_url.find("c=VISIONOS") != std::string::npos) {
             req.headers.push_back(
                 "User-Agent: " + innertube::userAgent(innertube::ClientKind::VisionOs));
