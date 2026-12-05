@@ -67,8 +67,8 @@ int leadingNumber(std::string_view text) {
     return value;
 }
 
-std::optional<std::size_t> bestAudio(const std::vector<Format>& formats) {
-    std::optional<std::size_t> best;
+std::vector<AudioTrack> audioTracksOf(const std::vector<Format>& formats) {
+    std::vector<AudioTrack> result;
     const auto key = [&](const Format& f) {
         // Smaller is better: original track, uncompressed dynamics, codec, then stereo bitrates
         // from high to low before surround ones.
@@ -82,11 +82,33 @@ std::optional<std::size_t> bestAudio(const std::vector<Format>& formats) {
             codecRank(format, kAudioCodecs) == kUnsupported) {
             continue;
         }
-        if (!best || key(format) < key(formats[*best])) {
-            best = i;
+        const std::string trackId = format.audioTrackId;
+        const std::string trackLabel =
+            format.audioTrackName.empty() ? std::string("Default") : format.audioTrackName;
+        const auto same = std::ranges::find_if(result, [&](const AudioTrack& track) {
+            return !trackId.empty() ? track.id == trackId : track.label == trackLabel;
+        });
+        if (same == result.end()) {
+            result.push_back(AudioTrack{
+                .id = trackId,
+                .label = trackLabel,
+                .audio = i,
+                .isDefault = format.defaultAudio,
+            });
+        } else {
+            if (key(format) < key(formats[same->audio])) {
+                same->audio = i;
+            }
+            same->isDefault = same->isDefault || format.defaultAudio;
         }
     }
-    return best;
+    std::ranges::sort(result, [](const AudioTrack& a, const AudioTrack& b) {
+        if (a.isDefault != b.isDefault) {
+            return a.isDefault;
+        }
+        return a.label < b.label;
+    });
+    return result;
 }
 
 // One quality per label among formats accepted by `eligible`.
@@ -129,14 +151,16 @@ std::vector<Quality> qualities(const std::vector<Format>& formats, Eligible elig
 
 Streams selectStreams(const Player& player, StreamLimits limits) {
     Streams streams;
-    streams.audio = bestAudio(player.formats);
-    if (streams.audio) {
+    streams.audioTracks = audioTracksOf(player.formats);
+    if (!streams.audioTracks.empty()) {
+        streams.audio = streams.audioTracks.front().audio;
         streams.qualities = qualities(player.formats, [](const Format& f) {
             return !f.hasAudio() && codecRank(f, kVideoCodecs) != kUnsupported;
         });
     }
     if (streams.qualities.empty()) {
         streams.audio.reset();
+        streams.audioTracks.clear();
         streams.qualities = qualities(player.formats, [](const Format& f) { return f.hasAudio(); });
     }
     if (limits.maxLines > 0 && streams.qualities.size() > 1) {
