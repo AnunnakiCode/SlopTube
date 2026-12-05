@@ -1001,15 +1001,15 @@ Result<Player> Api::player(std::string_view videoId) {
         if (parsed) {
             parsed->cpn = cpn;
             if (client == ClientKind::VisionOs) {
-                auto iosBody = openBody();
-                iosBody.field("videoId", videoId)
+                auto dubBody = openBody();
+                dubBody.field("videoId", videoId)
                     .field("cpn", cpn)
                     .field("contentCheckOk", true)
                     .field("racyCheckOk", true);
-                if (auto iosRoot = post(Endpoint::Player, ClientKind::Ios, std::move(iosBody))) {
-                    if (auto iosParsed = parser::player(*iosRoot)) {
+                if (auto dubRoot = post(Endpoint::Player, ClientKind::Android, std::move(dubBody))) {
+                    if (auto dubParsed = parser::player(*dubRoot)) {
                         const std::size_t baseCount = parsed->formats.size();
-                        for (auto& fmt : iosParsed->formats) {
+                        for (auto& fmt : dubParsed->formats) {
                             if (fmt.hasVideo() || !fmt.hasAudio() || fmt.audioTrackId.empty()) {
                                 continue;
                             }
@@ -1023,6 +1023,7 @@ Result<Player> Api::player(std::string_view videoId) {
                                 }
                             }
                             if (!inVisionOs) {
+                                fmt.defaultAudio = false;
                                 parsed->formats.push_back(std::move(fmt));
                             }
                         }
