@@ -2260,7 +2260,7 @@ void App::drawPlayerMenu(Frame& frame, ImVec2 min, ImVec2 max) {
         targets.push_back(PlayerMenu::Quality);
 
         const auto audioTracks = m_player.audioTracks();
-        if (!audioTracks.empty()) {
+        if (audioTracks.size() > 1) {
             std::string audioLabel(tr(Text::AudioTrack));
             if (const auto currentAudio = m_player.currentAudioTrack();
                 currentAudio && *currentAudio < audioTracks.size()) {
