@@ -722,6 +722,22 @@ std::unique_ptr<Player::Session> Player::start(innertube::Player info, bool paus
     if (streams.qualities.empty()) {
         return nullptr;
     }
+    for (const auto& f : info.formats) {
+        if (!f.hasVideo() && f.hasAudio()) {
+            __android_log_print(ANDROID_LOG_INFO, "SlopTubeAudio",
+                                "format itag=%d mime=%s trackId=%s name=%s default=%d len=%lld",
+                                f.itag, f.mimeType.c_str(), f.audioTrackId.c_str(),
+                                f.audioTrackName.c_str(), f.defaultAudio ? 1 : 0,
+                                static_cast<long long>(f.contentLength));
+        }
+    }
+    __android_log_print(ANDROID_LOG_INFO, "SlopTubeAudio", "audioTracks count=%zu",
+                        streams.audioTracks.size());
+    for (std::size_t i = 0; i < streams.audioTracks.size(); ++i) {
+        __android_log_print(ANDROID_LOG_INFO, "SlopTubeAudio", "track[%zu] id=%s label=%s",
+                            i, streams.audioTracks[i].id.c_str(),
+                            streams.audioTracks[i].label.c_str());
+    }
     const std::size_t quality = preferredQuality(streams, info);
     auto session = std::make_unique<Session>(std::move(info), std::move(streams), quality, paused);
     Session& running = *session;
