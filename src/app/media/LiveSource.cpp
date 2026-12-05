@@ -3,6 +3,7 @@
 #include "app/media/Log.hpp"
 #include "app/util/Guard.hpp"
 #include "core/http/Client.hpp"
+#include "core/innertube/ClientProfile.hpp"
 
 #include <android/log.h>
 
@@ -99,7 +100,12 @@ bool LiveSource::ended() const {
 
 std::int64_t LiveSource::headSequence() const {
     // Without a sequence number the server sends the newest segment.
-    auto response = m_http.send({.url = m_url, .cancelled = &m_cancelled});
+    http::Request req{.url = m_url, .cancelled = &m_cancelled};
+    if (m_url.find("c=VISIONOS") != std::string::npos) {
+        req.headers.push_back(
+            "User-Agent: " + innertube::userAgent(innertube::ClientKind::VisionOs));
+    }
+    auto response = m_http.send(req);
     if (!response || !response->ok()) {
         return -1;
     }
@@ -132,7 +138,12 @@ void LiveSource::fetchLoop() {
         url += kSequenceParameter;
         url += std::to_string(m_next);
         // At the edge the server holds this until the segment exists, up to a segment's length.
-        auto response = m_http.send({.url = url, .cancelled = &m_cancelled});
+        http::Request req{.url = url, .cancelled = &m_cancelled};
+        if (m_url.find("c=VISIONOS") != std::string::npos) {
+            req.headers.push_back(
+                "User-Agent: " + innertube::userAgent(innertube::ClientKind::VisionOs));
+        }
+        auto response = m_http.send(req);
         if (response && response->ok() && !response->body.empty()) {
             misses = 0;
             {
