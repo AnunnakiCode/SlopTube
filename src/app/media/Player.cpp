@@ -1240,7 +1240,6 @@ void Player::decodeLoop(Session& session) {
     std::int64_t videoDiscardUs = 0;
     bool firstFrameShown = false;
     int droppedVideoFrames = 0;
-    bool videoWaitingSegment = false;
 
     while (!session.stopRequested) {
         bool progressed = false;
@@ -1381,18 +1380,16 @@ void Player::decodeLoop(Session& session) {
         if (m_repaint.exchange(false)) {
             firstFrameShown = false; // The next frame is shown at once, paused or not.
         }
+        const bool paused = session.paused;
+        session.audio.setRunning(!paused && session.clockBaseUs >= 0);
+
         // Feed compressed samples to the decoders.
         if (main) {
             progressed |= pump(*main);
-            videoWaitingSegment =
-                main->live && main->exhausted() && !main->live->ended();
         }
-        if (audioInput && !videoWaitingSegment) {
+        if (audioInput) {
             progressed |= pump(*audioInput);
         }
-
-        const bool paused = session.paused;
-        session.audio.setRunning(!paused && !videoWaitingSegment && session.clockBaseUs >= 0);
 
         // Move decoded PCM into the output ring.
         AMediaCodec* audioCodec = audio.codec.get();
@@ -1492,7 +1489,7 @@ void Player::decodeLoop(Session& session) {
         const bool videoDone = !video.active() || (video.outputEnded && video.pending.index < 0);
         const bool ended =
             audio.outputEnded && audio.pending.index < 0 && session.audio.drained() && videoDone;
-        session.buffering = !paused && !ended && (videoWaitingSegment || (!audio.inputEnded && session.audio.drained()));
+        session.buffering = !paused && !ended && !audio.inputEnded && session.audio.drained();
         if (ended) {
             session.state = PlayerState::Ended;
         } else if (session.clockBaseUs >= 0) {
