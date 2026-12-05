@@ -1006,7 +1006,16 @@ Result<Player> Api::player(std::string_view videoId) {
                     .field("cpn", cpn)
                     .field("contentCheckOk", true)
                     .field("racyCheckOk", true);
-                if (auto dubRoot = post(Endpoint::Player, ClientKind::Ios, std::move(dubBody))) {
+                auto dubRoot = post(Endpoint::Player, ClientKind::AndroidVr, std::move(dubBody));
+                if (!dubRoot) {
+                    auto iosBody = openBody();
+                    iosBody.field("videoId", videoId)
+                        .field("cpn", cpn)
+                        .field("contentCheckOk", true)
+                        .field("racyCheckOk", true);
+                    dubRoot = post(Endpoint::Player, ClientKind::Ios, std::move(iosBody));
+                }
+                if (dubRoot) {
                     if (auto dubParsed = parser::player(*dubRoot)) {
                         const std::size_t baseCount = parsed->formats.size();
                         for (auto& fmt : dubParsed->formats) {
