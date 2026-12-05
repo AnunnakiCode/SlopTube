@@ -260,6 +260,8 @@ void appendFormats(Element streamingData, std::string_view key, std::vector<Form
             .drc = json::boolean(entry, "/isDrc"),
             .defaultAudio = json::string(entry, "/audioTrack/id").empty() ||
                             json::boolean(entry, "/audioTrack/audioIsDefault"),
+            .audioTrackId = std::string(json::string(entry, "/audioTrack/id")),
+            .audioTrackName = std::string(json::string(entry, "/audioTrack/displayName")),
             .segmentSeconds = static_cast<int>(json::integer(entry, "/targetDurationSec")),
             .dvrSeconds = static_cast<int>(json::integer(entry, "/maxDvrDurationSec")),
         });
