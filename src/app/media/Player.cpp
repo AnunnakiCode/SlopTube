@@ -1240,6 +1240,7 @@ void Player::decodeLoop(Session& session) {
     std::int64_t videoDiscardUs = 0;
     bool firstFrameShown = false;
     int droppedVideoFrames = 0;
+    std::int64_t lastLiveLogUs = 0;
 
     while (!session.stopRequested) {
         bool progressed = false;
@@ -1494,6 +1495,24 @@ void Player::decodeLoop(Session& session) {
             session.state = PlayerState::Ended;
         } else if (session.clockBaseUs >= 0) {
             session.state = paused ? PlayerState::Paused : PlayerState::Playing;
+        }
+
+        if (main && main->live) {
+            const std::int64_t nowSteady = steadyMicros();
+            if (nowSteady - lastLiveLogUs >= 2'000'000) {
+                lastLiveLogUs = nowSteady;
+                __android_log_print(
+                    ANDROID_LOG_INFO, "SlopTubeLive",
+                    "clock=%lldms vPend=%lldms vSeq=%lld aSeq=%lld vEx=%d vInEnd=%d vOutEnd=%d",
+                    static_cast<long long>(session.clockUs() / 1000),
+                    static_cast<long long>(video.pending.index >= 0
+                                               ? video.pending.presentationUs / 1000
+                                               : -1),
+                    static_cast<long long>(main->sequence),
+                    static_cast<long long>(audioInput ? audioInput->sequence : -1),
+                    main->exhausted() ? 1 : 0, video.inputEnded ? 1 : 0,
+                    video.outputEnded ? 1 : 0);
+            }
         }
 
         if (!progressed) {
