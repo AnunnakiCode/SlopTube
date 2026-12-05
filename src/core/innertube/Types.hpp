@@ -141,6 +141,8 @@ struct Format {
     std::string qualityLabel; // Server-side name such as "720p60"; empty for audio.
     bool drc = false;         // Audio with dynamic range compression applied.
     bool defaultAudio = true; // Original language among dubbed audio tracks.
+    std::string audioTrackId;
+    std::string audioTrackName;
     // Live streams: media time of one segment, fetched with "&sq=<number>"; 0 for files.
     int segmentSeconds = 0;
     int dvrSeconds = 0; // Live: how far behind the edge segments can be played.
