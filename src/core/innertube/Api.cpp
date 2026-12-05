@@ -1000,6 +1000,35 @@ Result<Player> Api::player(std::string_view videoId) {
 
         if (parsed) {
             parsed->cpn = cpn;
+            if (client == ClientKind::VisionOs) {
+                auto iosBody = openBody();
+                iosBody.field("videoId", videoId)
+                    .field("cpn", cpn)
+                    .field("contentCheckOk", true)
+                    .field("racyCheckOk", true);
+                if (auto iosRoot = post(Endpoint::Player, ClientKind::Ios, std::move(iosBody))) {
+                    if (auto iosParsed = parser::player(*iosRoot)) {
+                        const std::size_t baseCount = parsed->formats.size();
+                        for (auto& fmt : iosParsed->formats) {
+                            if (fmt.hasVideo() || !fmt.hasAudio() || fmt.audioTrackId.empty()) {
+                                continue;
+                            }
+                            bool inVisionOs = false;
+                            for (std::size_t i = 0; i < baseCount; ++i) {
+                                const Format& existing = parsed->formats[i];
+                                if (!existing.hasVideo() && existing.hasAudio() &&
+                                    existing.audioTrackId == fmt.audioTrackId) {
+                                    inVisionOs = true;
+                                    break;
+                                }
+                            }
+                            if (!inVisionOs) {
+                                parsed->formats.push_back(std::move(fmt));
+                            }
+                        }
+                    }
+                }
+            }
             return parsed;
         }
 
