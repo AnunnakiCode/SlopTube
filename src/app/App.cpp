@@ -403,6 +403,7 @@ void App::goBack() {
             m_watch.menu = PlayerMenu::Subtitles;
             break;
         case PlayerMenu::Quality:
+        case PlayerMenu::AudioTrack:
         case PlayerMenu::Speed:
             m_watch.menu = PlayerMenu::Settings;
             break;
@@ -2242,7 +2243,7 @@ void App::drawPlayerMenu(Frame& frame, ImVec2 min, ImVec2 max) {
     case PlayerMenu::None:
         return;
     case PlayerMenu::Settings: {
-        // Quality, then speed (not for a live stream, which plays at the pace it is made).
+        std::vector<PlayerMenu> targets;
         const auto qualities = m_player.qualities();
         const std::optional<std::size_t> current = m_player.currentQuality();
         std::string quality(tr(Text::Quality));
@@ -2256,13 +2257,39 @@ void App::drawPlayerMenu(Frame& frame, ImVec2 min, ImVec2 max) {
             }
         }
         rows.push_back({std::move(quality), false, true});
+        targets.push_back(PlayerMenu::Quality);
+
+        const auto audioTracks = m_player.audioTracks();
+        if (audioTracks.size() > 1) {
+            std::string audioLabel(tr(Text::AudioTrack));
+            if (const auto currentAudio = m_player.currentAudioTrack();
+                currentAudio && *currentAudio < audioTracks.size()) {
+                audioLabel += " · " + audioTracks[*currentAudio].label;
+            }
+            rows.push_back({std::move(audioLabel), false, true});
+            targets.push_back(PlayerMenu::AudioTrack);
+        }
+
         if (!m_player.live()) {
             rows.push_back(
                 {std::string(tr(Text::PlaybackSpeed)) + " · " + speedLabel(m_speed), false, true});
+            targets.push_back(PlayerMenu::Speed);
         }
         if (const auto tapped = drawMenu(frame, min, max, tr(Text::Settings), rows)) {
-            m_watch.menu = *tapped == 0 ? PlayerMenu::Quality : PlayerMenu::Speed;
+            m_watch.menu = targets[*tapped];
             m_watch.menuScroller.reset();
+        }
+        break;
+    }
+    case PlayerMenu::AudioTrack: {
+        const auto audioTracks = m_player.audioTracks();
+        const std::optional<std::size_t> currentAudio = m_player.currentAudioTrack();
+        for (std::size_t index = 0; index < audioTracks.size(); ++index) {
+            rows.push_back({audioTracks[index].label, currentAudio == index});
+        }
+        if (const auto tapped = drawMenu(frame, min, max, tr(Text::AudioTrack), rows)) {
+            m_player.selectAudioTrack(*tapped);
+            m_watch.menu = PlayerMenu::None;
         }
         break;
     }
