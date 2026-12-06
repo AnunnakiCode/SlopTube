@@ -19,7 +19,7 @@ namespace sloptube::app::media {
 
 // Playback starts this many segments behind the live edge, so the next one is always out before
 // it is needed (about 15 s with 5 s segments, as the official app).
-inline constexpr std::int64_t kLiveStartBehindSegments = 3;
+inline constexpr std::int64_t kLiveStartBehindSegments = 6;
 
 // Failed fetches (2 s apart) before a stream counts as ended: a broadcast that stopped, or, for a
 // source opened by a seek, segments the server no longer keeps, which must not hold playback up.
