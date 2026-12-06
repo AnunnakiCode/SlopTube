@@ -1300,8 +1300,11 @@ void Player::decodeLoop(Session& session) {
                 if (std::abs(nowUs - preparedAtUs) > kSwitchResyncUs) {
                     AMediaExtractor_seekTo(extractor, nowUs, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
                 }
-                videoDiscardUs = nowUs;
+                videoDiscardUs = prepared->live ? 0 : nowUs;
                 firstFrameShown = false;
+                droppedVideoFrames = 0;
+                lastLivePtsUs = -1;
+                lastLiveRenderUs = 0;
                 {
                     const std::scoped_lock lock(session.switchMutex);
                     session.retired.push_back(std::move(main));
