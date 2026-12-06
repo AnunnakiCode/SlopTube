@@ -1241,6 +1241,8 @@ void Player::decodeLoop(Session& session) {
     bool firstFrameShown = false;
     int droppedVideoFrames = 0;
     std::int64_t lastLiveLogUs = 0;
+    std::int64_t lastLivePtsUs = -1;
+    std::int64_t lastLiveRenderUs = 0;
 
     while (!session.stopRequested) {
         bool progressed = false;
@@ -1471,16 +1473,36 @@ void Player::decodeLoop(Session& session) {
                 firstFrameShown = true;
             } else if (session.clockBaseUs >= 0) {
                 const std::int64_t clock = session.clockUs();
-                if (video.pending.presentationUs <= clock + kRenderAheadUs) {
-                    const std::int64_t lateThreshold =
-                        main->live ? 3'000'000 : kLateDropUs;
-                    bool late = video.pending.presentationUs < clock - lateThreshold;
-                    if (late && main->live && droppedVideoFrames >= 1) {
-                        late = false;
+                if (main->live) {
+                    const std::int64_t nowSteady =
+                        std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+                    const std::int64_t pts = video.pending.presentationUs;
+                    const std::int64_t ptsDelta =
+                        (lastLivePtsUs >= 0 && pts > lastLivePtsUs &&
+                         pts - lastLivePtsUs < 250'000)
+                            ? (pts - lastLivePtsUs)
+                            : 0;
+                    const std::int64_t minElapsed = (ptsDelta * 90) / 100;
+                    const bool pacedReady =
+                        lastLiveRenderUs == 0 || (nowSteady - lastLiveRenderUs) >= minElapsed;
+                    if (pts <= clock + kRenderAheadUs && pacedReady) {
+                        bool late = pts < clock - 2'000'000;
+                        if (late && droppedVideoFrames >= 1) {
+                            late = false;
+                        }
+                        const bool render = !late && !m_videoHidden;
+                        droppedVideoFrames = render ? 0 : droppedVideoFrames + 1;
+                        AMediaCodec_releaseOutputBuffer(videoCodec, index, render);
+                        video.pending.index = -1;
+                        lastLivePtsUs = pts;
+                        lastLiveRenderUs = nowSteady;
+                        progressed = true;
                     }
-                    const bool render = !late && !m_videoHidden;
-                    droppedVideoFrames = render ? 0 : droppedVideoFrames + 1;
-                    AMediaCodec_releaseOutputBuffer(videoCodec, index, render);
+                } else if (video.pending.presentationUs <= clock + kRenderAheadUs) {
+                    const bool late = video.pending.presentationUs < clock - kLateDropUs;
+                    AMediaCodec_releaseOutputBuffer(videoCodec, index, !late && !m_videoHidden);
                     video.pending.index = -1;
                     progressed = true;
                 }
