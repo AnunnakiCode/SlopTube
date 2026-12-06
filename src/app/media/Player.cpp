@@ -1473,9 +1473,9 @@ void Player::decodeLoop(Session& session) {
                 const std::int64_t clock = session.clockUs();
                 if (video.pending.presentationUs <= clock + kRenderAheadUs) {
                     const std::int64_t lateThreshold =
-                        main->live ? kLateDropUs * 5 : kLateDropUs;
+                        main->live ? 3'000'000 : kLateDropUs;
                     bool late = video.pending.presentationUs < clock - lateThreshold;
-                    if (late && main->live && droppedVideoFrames >= 10) {
+                    if (late && main->live && droppedVideoFrames >= 1) {
                         late = false;
                     }
                     const bool render = !late && !m_videoHidden;
