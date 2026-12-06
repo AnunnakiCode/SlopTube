@@ -21,7 +21,7 @@ constexpr std::string_view kSequenceParameter = "&sq=";
 // Every segment carries an emsg box whose text names its sequence number.
 constexpr std::string_view kSequenceField = "Sequence-Number: ";
 constexpr std::size_t kSequenceSearchBytes = 4096;
-constexpr std::ptrdiff_t kReadAheadSegments = 5;
+constexpr std::ptrdiff_t kReadAheadSegments = 6;
 constexpr std::ptrdiff_t kBriefReadAheadSegments = 1;
 // A segment past the edge is held by the server until it exists, then sent; one asked for too
 // early is answered with no content. A stream that keeps failing has ended.
