@@ -38,7 +38,7 @@ class Api {
 public:
     Api(const http::Client& http, auth::Session& session, Locale locale);
 
-    [[nodiscard]] Result<Page> feed(Feed feed);
+    [[nodiscard]] Result<Page> feed(Feed feed, std::string_view youtubeCookies = {});
     [[nodiscard]] Result<Page> search(std::string_view query, const SearchFilters& filters = {});
     // Completions of a partly typed query, best first (the suggestion service, not InnerTube).
     [[nodiscard]] Result<std::vector<std::string>> searchSuggestions(std::string_view query);
@@ -66,7 +66,7 @@ public:
     // Playlists of the signed-in account that "Save" offers for `videoId`.
     [[nodiscard]] Result<std::vector<PlaylistOption>> saveOptions(std::string_view videoId);
     // Next page of `page`; requires a non-empty `page.continuation`.
-    [[nodiscard]] Result<Page> continuation(const Page& page);
+    [[nodiscard]] Result<Page> continuation(const Page& page, std::string_view youtubeCookies = {});
     [[nodiscard]] Result<Player> player(std::string_view videoId);
     [[nodiscard]] Result<PlaybackTracking> playbackTracking(
         std::string_view videoId,
