@@ -1166,6 +1166,9 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
             }
             if (feed->keep) {
                 std::erase_if(result->items, [&](const auto& item) { return !feed->keep(item); });
+                if (result->items.empty()) {
+                    result->continuation.clear();
+                }
             }
             if (append) {
                 innertube::appendPage(feed->page, std::move(*result));
