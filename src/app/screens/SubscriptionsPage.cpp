@@ -73,28 +73,7 @@ void App::filterSubscriptions(int filter) {
         feed->keep = keep;
     }
     load(feed, [this, cookies = m_youtubeCookies, filter] {
-        auto page = m_api.subscriptions(filter, cookies);
-        if (!page || filter == 0) {
-            return page;
-        }
-        // Fetch up to 2 extra continuation pages so all 24h uploads and live streams load.
-        for (int extra = 0; extra < 2 && !page->continuation.empty(); ++extra) {
-            innertube::Page cursor{.continuation = page->continuation, .source = page->source};
-            auto next = m_api.continuation(cursor, cookies);
-            if (!next || next->items.empty()) {
-                page->continuation.clear();
-                break;
-            }
-            page->continuation = std::move(next->continuation);
-            for (auto& item : next->items) {
-                const bool seen = std::ranges::any_of(
-                    page->items, [&](const auto& existing) { return existing.id == item.id; });
-                if (!seen) {
-                    page->items.push_back(std::move(item));
-                }
-            }
-        }
-        return page;
+        return m_api.subscriptions(filter, cookies);
     });
 }
 
