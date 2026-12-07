@@ -21,7 +21,7 @@ namespace {
 
 // 480x360 frame that every video has; the 16:9 picture sits inside its letterbox.
 constexpr std::string_view kThumbnailPrefix = "https://i.ytimg.com/vi/";
-constexpr std::string_view kThumbnailSuffix = "/hqdefault.jpg";
+constexpr std::string_view kThumbnailSuffix = "/maxresdefault.jpg";
 
 // Avatar URLs carry their size as "=s<pixels>" followed by more options or the end.
 constexpr std::string_view kAvatarSizeMarker = "=s";
@@ -135,6 +135,22 @@ const Texture* Thumbnails::get(const std::string& url, int maxWidth) {
             return;
         }
         auto response = http.send({.url = url});
+        if ((!response || !response->ok()) && url.ends_with(kThumbnailSuffix) &&
+            !cancelled->load()) {
+            const std::string_view base =
+                std::string_view(url).substr(0, url.size() - kThumbnailSuffix.size());
+            for (const std::string_view fallback : {"/sddefault.jpg", "/hqdefault.jpg"}) {
+                if (cancelled->load()) {
+                    return;
+                }
+                std::string fallbackUrl(base);
+                fallbackUrl += fallback;
+                response = http.send({.url = fallbackUrl});
+                if (response && response->ok()) {
+                    break;
+                }
+            }
+        }
         auto decoded = std::make_shared<Decoded>();
         if (!response || !response->ok() || cancelled->load() ||
             !decode(response->body, width, *decoded)) {
