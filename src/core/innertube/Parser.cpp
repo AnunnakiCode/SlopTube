@@ -872,6 +872,10 @@ Item contextVideo(Element node) {
     Item item{
         .id = std::string(json::string(node, "/videoId")),
         .title = text(node, "/headline"),
+        .channel = text(node, "/shortBylineText"),
+        .thumbnail = lastThumbnail(node, "/thumbnail/thumbnails"),
+        .avatar = absoluteUrl(lastThumbnail(
+            node, "/channelThumbnail/channelThumbnailWithLinkRenderer/thumbnail/thumbnails")),
         .channelId = linkedChannel(node),
     };
     item.badge = text(node, "/lengthText");
