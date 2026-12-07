@@ -476,7 +476,8 @@ std::string sha1Hex(std::string_view input) {
     return out;
 }
 
-std::string sapisidAuthorization(std::string_view cookies) {
+std::string sapisidAuthorization(std::string_view cookies,
+                                 std::string_view origin = "https://www.youtube.com") {
     auto sapisid = extractCookie(cookies, "SAPISID");
     if (sapisid.empty()) {
         sapisid = extractCookie(cookies, "__Secure-3PAPISID");
@@ -485,8 +486,25 @@ std::string sapisidAuthorization(std::string_view cookies) {
         return {};
     }
     const std::string ts = std::to_string(static_cast<long long>(std::time(nullptr)));
-    const std::string digest = sha1Hex(ts + " " + std::string(sapisid) + " https://www.youtube.com");
+    const std::string digest = sha1Hex(ts + " " + std::string(sapisid) + " " + std::string(origin));
     return "SAPISIDHASH " + ts + "_" + digest;
+}
+
+std::string chipTextLower(json::Element node) {
+    std::string out;
+    if (const auto s = json::string(node, "/text/simpleText"); !s.empty()) {
+        out = s;
+    } else {
+        simdjson::dom::array runs;
+        if (!node.at_pointer("/text/runs").get_array().get(runs)) {
+            for (const auto run : runs) {
+                out += json::string(run, "/text");
+            }
+        }
+    }
+    std::ranges::transform(out, out.begin(),
+                           [](char ch) { return ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch; });
+    return out;
 }
 
 } // namespace
@@ -564,6 +582,136 @@ Result<Page> Api::feed(Feed feed, std::string_view youtubeCookies) {
         }
     }
     return browse(kFeedBrowseIds[std::to_underlying(feed)]);
+}
+
+Result<Page> Api::subscriptions(int filter, std::string_view youtubeCookies) {
+    if (!youtubeCookies.empty()) {
+        const auto& profile = clientProfile(ClientKind::Mweb);
+        const auto sendMwebBrowse = [&](std::string_view continuation, std::string_view params) {
+            auto body = openBody();
+            if (!continuation.empty()) {
+                body.field("continuation", continuation);
+            } else {
+                body.field("browseId", "FEsubscriptions");
+                if (!params.empty()) {
+                    body.field("params", params);
+                }
+            }
+            body.beginObject("context").beginObject("client");
+            body.field("clientName", profile.name)
+                .field("clientVersion", profile.version)
+                .field("hl", m_locale.language)
+                .field("gl", m_locale.region);
+            if (!profile.osVersion.empty()) {
+                body.field("osVersion", profile.osVersion);
+            }
+            body.endObject().endObject().endObject();
+
+            http::Request request{
+                .method = http::Method::Post,
+                .url = "https://m.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                .headers =
+                    {
+                        std::string(http::kJsonContentType),
+                        "User-Agent: " + userAgent(ClientKind::Mweb),
+                        "X-YouTube-Client-Name: " + std::to_string(profile.id),
+                        "X-YouTube-Client-Version: " + std::string(profile.version),
+                        "Origin: https://m.youtube.com",
+                        "X-Origin: https://m.youtube.com",
+                        "Referer: https://m.youtube.com/feed/subscriptions",
+                        "X-Goog-AuthUser: 0",
+                        "Cookie: " + std::string(youtubeCookies),
+                    },
+                .body = body.take(),
+                .retryOnStall = true,
+            };
+            if (const auto auth = sapisidAuthorization(youtubeCookies, "https://m.youtube.com");
+                !auth.empty()) {
+                request.headers.push_back("Authorization: " + auth);
+            }
+            return m_http.send(request);
+        };
+
+        if (auto response = sendMwebBrowse("", ""); response && response->ok()) {
+            if (auto root = json::parse(response->body)) {
+                if (filter == 0) {
+                    Page page = parser::channelTab(*root, std::nullopt);
+                    __android_log_print(ANDROID_LOG_INFO, "SlopTubeSubs",
+                                        "MWEB subs all items=%zu", page.items.size());
+                    if (!page.items.empty()) {
+                        page.source = Endpoint::ChannelTab;
+                        return page;
+                    }
+                } else {
+                    std::string chipCont;
+                    std::string chipParams;
+                    std::vector<std::pair<std::string, std::string>> chipsByOrder;
+                    json::forEachKey(*root, "chipCloudChipRenderer", [&](json::Element chip) {
+                        const std::string label = chipTextLower(chip);
+                        const std::string cont(
+                            json::string(chip, "/navigationEndpoint/continuationCommand/token"));
+                        const std::string params(
+                            json::string(chip, "/navigationEndpoint/browseEndpoint/params"));
+                        if (!json::boolean(chip, "/isSelected") &&
+                            (!cont.empty() || !params.empty())) {
+                            chipsByOrder.emplace_back(cont, params);
+                        }
+                        auto matches = [&]() {
+                            if (filter == 1) {
+                                return label.find("hoy") != std::string::npos ||
+                                       label.find("today") != std::string::npos ||
+                                       label.find("aujourd") != std::string::npos;
+                            }
+                            if (filter == 2) {
+                                return label.find("video") != std::string::npos ||
+                                       label.find("vidéo") != std::string::npos;
+                            }
+                            if (filter == 3) {
+                                return label.find("short") != std::string::npos;
+                            }
+                            if (filter == 4) {
+                                return label.find("vivo") != std::string::npos ||
+                                       label.find("direct") != std::string::npos ||
+                                       label.find("live") != std::string::npos ||
+                                       label.find("tiempo real") != std::string::npos;
+                            }
+                            return false;
+                        };
+                        if (chipCont.empty() && chipParams.empty() && matches() &&
+                            (!cont.empty() || !params.empty())) {
+                            chipCont = cont;
+                            chipParams = params;
+                        }
+                    });
+                    if (chipCont.empty() && chipParams.empty() &&
+                        static_cast<std::size_t>(filter - 1) < chipsByOrder.size()) {
+                        chipCont = chipsByOrder[static_cast<std::size_t>(filter - 1)].first;
+                        chipParams = chipsByOrder[static_cast<std::size_t>(filter - 1)].second;
+                    }
+                    if (!chipCont.empty() || !chipParams.empty()) {
+                        if (auto chipResp = sendMwebBrowse(chipCont, chipParams);
+                            chipResp && chipResp->ok()) {
+                            if (auto chipRoot = json::parse(chipResp->body)) {
+                                Page page = parser::channelTab(*chipRoot, std::nullopt);
+                                __android_log_print(ANDROID_LOG_INFO, "SlopTubeSubs",
+                                                    "MWEB chip(%d) items=%zu cont=%s",
+                                                    filter, page.items.size(),
+                                                    page.continuation.empty() ? "NO" : "YES");
+                                if (!page.items.empty()) {
+                                    page.source = Endpoint::ChannelTab;
+                                    return page;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            __android_log_print(ANDROID_LOG_ERROR, "SlopTubeSubs", "MWEB subs HTTP %ld",
+                                response ? response->status : -1L);
+        }
+    }
+    return feed(Feed::Subscriptions, youtubeCookies);
 }
 
 Result<Page> Api::search(std::string_view query, const SearchFilters& filters) {
@@ -1021,6 +1169,54 @@ Result<Page> Api::continuation(const Page& page, std::string_view youtubeCookies
     }
     if (page.source == Endpoint::ChannelTab) {
         if (!youtubeCookies.empty()) {
+            // Try MWEB authenticated continuation first (for MWEB subscriptions & chip feeds).
+            {
+                const auto& profile = clientProfile(ClientKind::Mweb);
+                auto mbody = openBody();
+                mbody.field("continuation", page.continuation);
+                mbody.beginObject("context").beginObject("client");
+                mbody.field("clientName", profile.name)
+                    .field("clientVersion", profile.version)
+                    .field("hl", m_locale.language)
+                    .field("gl", m_locale.region);
+                if (!profile.osVersion.empty()) {
+                    mbody.field("osVersion", profile.osVersion);
+                }
+                mbody.endObject().endObject().endObject();
+
+                http::Request mreq{
+                    .method = http::Method::Post,
+                    .url = "https://m.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                    .headers =
+                        {
+                            std::string(http::kJsonContentType),
+                            "User-Agent: " + userAgent(ClientKind::Mweb),
+                            "X-YouTube-Client-Name: " + std::to_string(profile.id),
+                            "X-YouTube-Client-Version: " + std::string(profile.version),
+                            "Origin: https://m.youtube.com",
+                            "X-Origin: https://m.youtube.com",
+                            "Referer: https://m.youtube.com/feed/subscriptions",
+                            "X-Goog-AuthUser: 0",
+                            "Cookie: " + std::string(youtubeCookies),
+                        },
+                    .body = mbody.take(),
+                    .retryOnStall = true,
+                };
+                if (const auto auth =
+                        sapisidAuthorization(youtubeCookies, "https://m.youtube.com");
+                    !auth.empty()) {
+                    mreq.headers.push_back("Authorization: " + auth);
+                }
+                if (auto mresp = m_http.send(mreq); mresp && mresp->ok()) {
+                    if (auto mroot = json::parse(mresp->body)) {
+                        Page next = parser::channelTab(*mroot, std::nullopt);
+                        if (!next.items.empty()) {
+                            next.source = Endpoint::ChannelTab;
+                            return next;
+                        }
+                    }
+                }
+            }
             constexpr std::string_view kWebUserAgent =
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                 "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
