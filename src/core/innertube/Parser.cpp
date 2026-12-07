@@ -1030,11 +1030,25 @@ Page channelTab(Element root, std::optional<ChannelTab> tab) {
                              add(contextVideo(node));
                          } else if (!content["shortsLockupViewModel"].get(node)) {
                              add(shortsLockup(node));
+                         } else if (!content["lockupViewModel"].get(node)) {
+                             if (auto item = lockup(node)) {
+                                 add(std::move(*item));
+                             }
                          }
                      },
                      {"header"});
     json::forEachKey(root, "compactPlaylistRenderer",
                      [&](Element node) { add(compactPlaylist(node)); }, {"header"});
+    if (page.items.empty()) {
+        json::forEachKey(
+            root, "lockupViewModel",
+            [&](Element node) {
+                if (auto item = lockup(node)) {
+                    add(std::move(*item));
+                }
+            },
+            {"header"});
+    }
     json::forEachKey(root, "continuationItemRenderer",
                      [&](Element node) {
                          page.continuation =
