@@ -584,136 +584,9 @@ Result<Page> Api::feed(Feed feed, std::string_view youtubeCookies) {
     return browse(kFeedBrowseIds[std::to_underlying(feed)]);
 }
 
-Result<Page> Api::subscriptions(int filter, std::string_view youtubeCookies) {
-    if (!youtubeCookies.empty()) {
-        const auto& profile = clientProfile(ClientKind::Mweb);
-        const auto sendMwebBrowse = [&](std::string_view continuation, std::string_view params) {
-            auto body = openBody();
-            if (!continuation.empty()) {
-                body.field("continuation", continuation);
-            } else {
-                body.field("browseId", "FEsubscriptions");
-                if (!params.empty()) {
-                    body.field("params", params);
-                }
-            }
-            body.beginObject("context").beginObject("client");
-            body.field("clientName", profile.name)
-                .field("clientVersion", profile.version)
-                .field("hl", m_locale.language)
-                .field("gl", m_locale.region);
-            if (!profile.osVersion.empty()) {
-                body.field("osVersion", profile.osVersion);
-            }
-            body.endObject().endObject().endObject();
-
-            http::Request request{
-                .method = http::Method::Post,
-                .url = "https://m.youtube.com/youtubei/v1/browse?prettyPrint=false",
-                .headers =
-                    {
-                        std::string(http::kJsonContentType),
-                        "User-Agent: " + userAgent(ClientKind::Mweb),
-                        "X-YouTube-Client-Name: " + std::to_string(profile.id),
-                        "X-YouTube-Client-Version: " + std::string(profile.version),
-                        "Origin: https://m.youtube.com",
-                        "X-Origin: https://m.youtube.com",
-                        "Referer: https://m.youtube.com/feed/subscriptions",
-                        "X-Goog-AuthUser: 0",
-                        "Cookie: " + std::string(youtubeCookies),
-                    },
-                .body = body.take(),
-                .retryOnStall = true,
-            };
-            if (const auto auth = sapisidAuthorization(youtubeCookies, "https://m.youtube.com");
-                !auth.empty()) {
-                request.headers.push_back("Authorization: " + auth);
-            }
-            return m_http.send(request);
-        };
-
-        if (auto response = sendMwebBrowse("", ""); response && response->ok()) {
-            if (auto root = json::parse(response->body)) {
-                if (filter == 0) {
-                    Page page = parser::channelTab(*root, std::nullopt);
-                    __android_log_print(ANDROID_LOG_INFO, "SlopTubeSubs",
-                                        "MWEB subs all items=%zu", page.items.size());
-                    if (!page.items.empty()) {
-                        page.source = Endpoint::ChannelTab;
-                        return page;
-                    }
-                } else {
-                    std::string chipCont;
-                    std::string chipParams;
-                    std::vector<std::pair<std::string, std::string>> chipsByOrder;
-                    json::forEachKey(*root, "chipCloudChipRenderer", [&](json::Element chip) {
-                        const std::string label = chipTextLower(chip);
-                        const std::string cont(
-                            json::string(chip, "/navigationEndpoint/continuationCommand/token"));
-                        const std::string params(
-                            json::string(chip, "/navigationEndpoint/browseEndpoint/params"));
-                        if (!json::boolean(chip, "/isSelected") &&
-                            (!cont.empty() || !params.empty())) {
-                            chipsByOrder.emplace_back(cont, params);
-                        }
-                        auto matches = [&]() {
-                            if (filter == 1) {
-                                return label.find("hoy") != std::string::npos ||
-                                       label.find("today") != std::string::npos ||
-                                       label.find("aujourd") != std::string::npos;
-                            }
-                            if (filter == 2) {
-                                return label.find("video") != std::string::npos ||
-                                       label.find("vidéo") != std::string::npos;
-                            }
-                            if (filter == 3) {
-                                return label.find("short") != std::string::npos;
-                            }
-                            if (filter == 4) {
-                                return label.find("vivo") != std::string::npos ||
-                                       label.find("direct") != std::string::npos ||
-                                       label.find("live") != std::string::npos ||
-                                       label.find("tiempo real") != std::string::npos;
-                            }
-                            return false;
-                        };
-                        if (chipCont.empty() && chipParams.empty() && matches() &&
-                            (!cont.empty() || !params.empty())) {
-                            chipCont = cont;
-                            chipParams = params;
-                        }
-                    });
-                    if (chipCont.empty() && chipParams.empty() &&
-                        static_cast<std::size_t>(filter - 1) < chipsByOrder.size()) {
-                        chipCont = chipsByOrder[static_cast<std::size_t>(filter - 1)].first;
-                        chipParams = chipsByOrder[static_cast<std::size_t>(filter - 1)].second;
-                    }
-                    if (!chipCont.empty() || !chipParams.empty()) {
-                        if (auto chipResp = sendMwebBrowse(chipCont, chipParams);
-                            chipResp && chipResp->ok()) {
-                            if (auto chipRoot = json::parse(chipResp->body)) {
-                                Page page = parser::channelTab(*chipRoot, std::nullopt);
-                                __android_log_print(ANDROID_LOG_INFO, "SlopTubeSubs",
-                                                    "MWEB chip(%d) items=%zu cont=%s",
-                                                    filter, page.items.size(),
-                                                    page.continuation.empty() ? "NO" : "YES");
-                                if (!page.items.empty()) {
-                                    page.source = Endpoint::ChannelTab;
-                                    return page;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            __android_log_print(ANDROID_LOG_ERROR, "SlopTubeSubs", "MWEB subs HTTP %ld",
-                                response ? response->status : -1L);
-        }
-    }
+Result<Page> Api::subscriptions(int /*filter*/, std::string_view youtubeCookies) {
     return feed(Feed::Subscriptions, youtubeCookies);
 }
-
 Result<Page> Api::search(std::string_view query, const SearchFilters& filters) {
     auto body = openBody();
     body.field("query", query);
@@ -1299,26 +1172,44 @@ Result<Player> Api::player(std::string_view videoId) {
     std::string failures;
 
     for (const auto client : playerFallbackOrder()) {
-        auto body = openBody();
-
-        body.field("videoId", videoId)
-            .field("cpn", cpn)
-            .field("contentCheckOk", true)
-            .field("racyCheckOk", true);
-
-        auto root = post(Endpoint::Player, client, std::move(body));
-
-        if (!root) {
-            return std::unexpected(root.error());
+        bool hadVisitor = false;
+        {
+            const std::scoped_lock lock(m_visitorMutex);
+            hadVisitor = !m_visitorData.empty();
         }
+        auto tryClient = [&]() -> Result<Player> {
+            auto body = openBody();
+            body.field("videoId", videoId)
+                .field("cpn", cpn)
+                .field("contentCheckOk", true)
+                .field("racyCheckOk", true);
 
-        auto parsed = parser::player(*root);
+            auto root = post(Endpoint::Player, client, std::move(body));
+            if (!root) {
+                return std::unexpected(root.error());
+            }
+            auto parsed = parser::player(*root);
+            if (parsed) {
+                parsed->cpn = cpn;
+                return parsed;
+            }
+            return std::unexpected(parsed.error());
+        };
 
+        auto parsed = tryClient();
+        if (!parsed && client == ClientKind::VisionOs && !hadVisitor) {
+            bool nowHasVisitor = false;
+            {
+                const std::scoped_lock lock(m_visitorMutex);
+                nowHasVisitor = !m_visitorData.empty();
+            }
+            if (nowHasVisitor) {
+                parsed = tryClient();
+            }
+        }
         if (parsed) {
-            parsed->cpn = cpn;
             return parsed;
         }
-
         failures += clientProfile(client).name;
         failures += ": ";
         failures += parsed.error().message;
