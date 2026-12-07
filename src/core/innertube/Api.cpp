@@ -513,18 +513,28 @@ Result<Page> Api::feed(Feed feed, std::string_view youtubeCookies) {
                 },
             .retryOnStall = true,
         };
+        Page webPage;
         if (auto response = m_http.send(webRequest); response && response->ok()) {
             const auto dataJson = extractInitialJson(response->body, "ytInitialData");
             if (!dataJson.empty()) {
                 std::string doc(dataJson);
                 if (auto root = json::parse(doc)) {
-                    Page page = parser::channelTab(*root, std::nullopt);
-                    if (!page.items.empty()) {
-                        page.source = Endpoint::ChannelTab;
-                        return page;
+                    webPage = parser::channelTab(*root, std::nullopt);
+                }
+            }
+        }
+        if (!webPage.items.empty()) {
+            if (auto tvPage = browse(kFeedBrowseIds[std::to_underlying(feed)])) {
+                for (auto& item : tvPage->items) {
+                    const bool seen = std::ranges::any_of(
+                        webPage.items, [&](const auto& existing) { return existing.id == item.id; });
+                    if (!seen) {
+                        webPage.items.push_back(std::move(item));
                     }
                 }
             }
+            webPage.source = Endpoint::ChannelTab;
+            return webPage;
         }
     }
     return browse(kFeedBrowseIds[std::to_underlying(feed)]);
