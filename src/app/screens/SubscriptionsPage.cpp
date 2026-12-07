@@ -30,12 +30,22 @@ struct Filter {
 
 // "Today" from the server's own relative dates ("il y a 3 heures", "5 hours ago").
 bool today(const innertube::Item& item) {
+    if (item.kind == innertube::ItemKind::Live) {
+        return true;
+    }
     std::string detail = item.detail;
     std::ranges::transform(detail, detail.begin(),
                            [](char ch) { return ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch; });
     for (const std::string_view unit : {"second", "minute", "heure", "hour",
-                                      "segundo", "minuto", "hora", "ahora", "momento"}) {
+                                        "segundo", "minuto", "hora", "ahora", "momento",
+                                        " min", " seg"}) {
         if (detail.find(unit) != std::string::npos) {
+            return true;
+        }
+    }
+    // Abbreviated Spanish/English/French hours & seconds: e.g. "hace 3 h" or "3 h" at end.
+    for (const std::string_view suffix : {" h", " s"}) {
+        if (detail.ends_with(suffix) || detail.find(std::string(suffix) + " ") != std::string::npos) {
             return true;
         }
     }
