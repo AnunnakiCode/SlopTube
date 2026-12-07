@@ -33,7 +33,8 @@ bool today(const innertube::Item& item) {
     std::string detail = item.detail;
     std::ranges::transform(detail, detail.begin(),
                            [](char ch) { return ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch; });
-    for (const std::string_view unit : {"second", "minute", "heure", "hour"}) {
+    for (const std::string_view unit : {"second", "minute", "heure", "hour",
+                                      "segundo", "minuto", "hora", "ahora", "momento"}) {
         if (detail.find(unit) != std::string::npos) {
             return true;
         }
