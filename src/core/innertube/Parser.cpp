@@ -1040,6 +1040,10 @@ Page channelTab(Element root, std::optional<ChannelTab> tab) {
     json::forEachKey(root, "compactPlaylistRenderer",
                      [&](Element node) { add(compactPlaylist(node)); }, {"header"});
     if (page.items.empty()) {
+        json::forEachKey(root, "videoWithContextRenderer",
+                         [&](Element node) { add(contextVideo(node)); }, {"header"});
+    }
+    if (page.items.empty()) {
         json::forEachKey(
             root, "lockupViewModel",
             [&](Element node) {
