@@ -72,7 +72,9 @@ void App::filterSubscriptions(int filter) {
     if (const auto keep = kSubscriptionFilters[static_cast<std::size_t>(filter)].keep) {
         feed->keep = keep;
     }
-    load(feed, [this] { return m_api.feed(innertube::Feed::Subscriptions); });
+    load(feed, [this, cookies = m_youtubeCookies] {
+        return m_api.feed(innertube::Feed::Subscriptions, cookies);
+    });
 }
 
 void App::drawSubscriptions(Frame& frame, ImVec2 min, ImVec2 max) {
