@@ -328,13 +328,12 @@ Result<std::string> tvSignatureTimestamp(const http::Client& http) {
     return fail("TV player: signatureTimestamp not found");
 }
 
-std::string_view extractInitialPlayerResponse(std::string_view html) {
-    constexpr std::string_view kMarker = "ytInitialPlayerResponse";
-    auto pos = html.find(kMarker);
+std::string_view extractInitialJson(std::string_view html, std::string_view marker) {
+    auto pos = html.find(marker);
     while (pos != std::string_view::npos) {
-        auto brace = html.find('{', pos + kMarker.size());
+        auto brace = html.find('{', pos + marker.size());
         if (brace == std::string_view::npos || brace - pos > 40) {
-            pos = html.find(kMarker, pos + kMarker.size());
+            pos = html.find(marker, pos + marker.size());
             continue;
         }
         int depth = 0;
@@ -366,6 +365,10 @@ std::string_view extractInitialPlayerResponse(std::string_view html) {
         break;
     }
     return {};
+}
+
+std::string_view extractInitialPlayerResponse(std::string_view html) {
+    return extractInitialJson(html, "ytInitialPlayerResponse");
 }
 
 std::string_view extractCookie(std::string_view cookies, std::string_view name) {
@@ -495,56 +498,31 @@ Api::Api(const http::Client& http, auth::Session& session, Locale locale)
 
 Result<Page> Api::feed(Feed feed, std::string_view youtubeCookies) {
     if (feed == Feed::Subscriptions && !youtubeCookies.empty()) {
-        const auto& profile = clientProfile(ClientKind::Mweb);
-        std::string visitorData;
-        {
-            const std::scoped_lock lock(m_visitorMutex);
-            visitorData = m_visitorData;
-        }
-        auto body = openBody();
-        body.field("browseId", kFeedBrowseIds[std::to_underlying(feed)]);
-        body.beginObject("context").beginObject("client");
-        body.field("clientName", profile.name)
-            .field("clientVersion", profile.version)
-            .field("hl", m_locale.language)
-            .field("gl", m_locale.region);
-        if (!profile.osVersion.empty()) {
-            body.field("osVersion", profile.osVersion);
-        }
-        if (!visitorData.empty()) {
-            body.field("visitorData", visitorData);
-        }
-        body.endObject().endObject().endObject();
+        constexpr std::string_view kWebUserAgent =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
 
-        http::Request request{
-            .method = http::Method::Post,
-            .url = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+        http::Request webRequest{
+            .method = http::Method::Get,
+            .url = "https://www.youtube.com/feed/subscriptions",
             .headers =
                 {
-                    std::string(http::kJsonContentType),
-                    "User-Agent: " + userAgent(ClientKind::Mweb),
-                    "X-YouTube-Client-Name: " + std::to_string(profile.id),
-                    "X-YouTube-Client-Version: " + std::string(profile.version),
-                    "Origin: https://www.youtube.com",
-                    "X-Origin: https://www.youtube.com",
-                    "Referer: https://www.youtube.com/feed/subscriptions",
+                    "User-Agent: " + std::string(kWebUserAgent),
+                    "Accept-Language: " + m_locale.language + ";q=0.9,en;q=0.8",
                     "Cookie: " + std::string(youtubeCookies),
                 },
-            .body = body.take(),
             .retryOnStall = true,
         };
-        if (!visitorData.empty()) {
-            request.headers.push_back("X-Goog-Visitor-Id: " + visitorData);
-        }
-        if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
-            request.headers.push_back("Authorization: " + auth);
-        }
-        if (auto response = m_http.send(request); response && response->ok()) {
-            if (auto root = json::parse(response->body)) {
-                Page page = parser::channelTab(*root, std::nullopt);
-                if (!page.items.empty()) {
-                    page.source = Endpoint::ChannelTab;
-                    return page;
+        if (auto response = m_http.send(webRequest); response && response->ok()) {
+            const auto dataJson = extractInitialJson(response->body, "ytInitialData");
+            if (!dataJson.empty()) {
+                std::string doc(dataJson);
+                if (auto root = json::parse(doc)) {
+                    Page page = parser::channelTab(*root, std::nullopt);
+                    if (!page.items.empty()) {
+                        page.source = Endpoint::ChannelTab;
+                        return page;
+                    }
                 }
             }
         }
@@ -1007,7 +985,10 @@ Result<Page> Api::continuation(const Page& page, std::string_view youtubeCookies
     }
     if (page.source == Endpoint::ChannelTab) {
         if (!youtubeCookies.empty()) {
-            const auto& profile = clientProfile(ClientKind::Mweb);
+            constexpr std::string_view kWebUserAgent =
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
+            constexpr std::string_view kWebVersion = "2.20261023.01.00";
             std::string visitorData;
             {
                 const std::scoped_lock lock(m_visitorMutex);
@@ -1016,13 +997,10 @@ Result<Page> Api::continuation(const Page& page, std::string_view youtubeCookies
             auto body = openBody();
             body.field("continuation", page.continuation);
             body.beginObject("context").beginObject("client");
-            body.field("clientName", profile.name)
-                .field("clientVersion", profile.version)
+            body.field("clientName", "WEB")
+                .field("clientVersion", kWebVersion)
                 .field("hl", m_locale.language)
                 .field("gl", m_locale.region);
-            if (!profile.osVersion.empty()) {
-                body.field("osVersion", profile.osVersion);
-            }
             if (!visitorData.empty()) {
                 body.field("visitorData", visitorData);
             }
@@ -1034,9 +1012,9 @@ Result<Page> Api::continuation(const Page& page, std::string_view youtubeCookies
                 .headers =
                     {
                         std::string(http::kJsonContentType),
-                        "User-Agent: " + userAgent(ClientKind::Mweb),
-                        "X-YouTube-Client-Name: " + std::to_string(profile.id),
-                        "X-YouTube-Client-Version: " + std::string(profile.version),
+                        "User-Agent: " + std::string(kWebUserAgent),
+                        "X-YouTube-Client-Name: 1",
+                        "X-YouTube-Client-Version: " + std::string(kWebVersion),
                         "Origin: https://www.youtube.com",
                         "X-Origin: https://www.youtube.com",
                         "Referer: https://www.youtube.com/feed/subscriptions",
