@@ -493,7 +493,62 @@ Api::Api(const http::Client& http, auth::Session& session, Locale locale)
     , m_session(session)
     , m_locale(std::move(locale)) {}
 
-Result<Page> Api::feed(Feed feed) {
+Result<Page> Api::feed(Feed feed, std::string_view youtubeCookies) {
+    if (feed == Feed::Subscriptions && !youtubeCookies.empty()) {
+        const auto& profile = clientProfile(ClientKind::Mweb);
+        std::string visitorData;
+        {
+            const std::scoped_lock lock(m_visitorMutex);
+            visitorData = m_visitorData;
+        }
+        auto body = openBody();
+        body.field("browseId", kFeedBrowseIds[std::to_underlying(feed)]);
+        body.beginObject("context").beginObject("client");
+        body.field("clientName", profile.name)
+            .field("clientVersion", profile.version)
+            .field("hl", m_locale.language)
+            .field("gl", m_locale.region);
+        if (!profile.osVersion.empty()) {
+            body.field("osVersion", profile.osVersion);
+        }
+        if (!visitorData.empty()) {
+            body.field("visitorData", visitorData);
+        }
+        body.endObject().endObject().endObject();
+
+        http::Request request{
+            .method = http::Method::Post,
+            .url = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+            .headers =
+                {
+                    std::string(http::kJsonContentType),
+                    "User-Agent: " + userAgent(ClientKind::Mweb),
+                    "X-YouTube-Client-Name: " + std::to_string(profile.id),
+                    "X-YouTube-Client-Version: " + std::string(profile.version),
+                    "Origin: https://www.youtube.com",
+                    "X-Origin: https://www.youtube.com",
+                    "Referer: https://www.youtube.com/feed/subscriptions",
+                    "Cookie: " + std::string(youtubeCookies),
+                },
+            .body = body.take(),
+            .retryOnStall = true,
+        };
+        if (!visitorData.empty()) {
+            request.headers.push_back("X-Goog-Visitor-Id: " + visitorData);
+        }
+        if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
+            request.headers.push_back("Authorization: " + auth);
+        }
+        if (auto response = m_http.send(request); response && response->ok()) {
+            if (auto root = json::parse(response->body)) {
+                Page page = parser::channelTab(*root, std::nullopt);
+                if (!page.items.empty()) {
+                    page.source = Endpoint::ChannelTab;
+                    return page;
+                }
+            }
+        }
+    }
     return browse(kFeedBrowseIds[std::to_underlying(feed)]);
 }
 
@@ -946,11 +1001,64 @@ Result<void> Api::reply(std::string_view videoId, std::string_view commentId,
     return {};
 }
 
-Result<Page> Api::continuation(const Page& page) {
+Result<Page> Api::continuation(const Page& page, std::string_view youtubeCookies) {
     if (page.source == Endpoint::ReelSequence) {
         return reelSequence(page.continuation);
     }
     if (page.source == Endpoint::ChannelTab) {
+        if (!youtubeCookies.empty()) {
+            const auto& profile = clientProfile(ClientKind::Mweb);
+            std::string visitorData;
+            {
+                const std::scoped_lock lock(m_visitorMutex);
+                visitorData = m_visitorData;
+            }
+            auto body = openBody();
+            body.field("continuation", page.continuation);
+            body.beginObject("context").beginObject("client");
+            body.field("clientName", profile.name)
+                .field("clientVersion", profile.version)
+                .field("hl", m_locale.language)
+                .field("gl", m_locale.region);
+            if (!profile.osVersion.empty()) {
+                body.field("osVersion", profile.osVersion);
+            }
+            if (!visitorData.empty()) {
+                body.field("visitorData", visitorData);
+            }
+            body.endObject().endObject().endObject();
+
+            http::Request request{
+                .method = http::Method::Post,
+                .url = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                .headers =
+                    {
+                        std::string(http::kJsonContentType),
+                        "User-Agent: " + userAgent(ClientKind::Mweb),
+                        "X-YouTube-Client-Name: " + std::to_string(profile.id),
+                        "X-YouTube-Client-Version: " + std::string(profile.version),
+                        "Origin: https://www.youtube.com",
+                        "X-Origin: https://www.youtube.com",
+                        "Referer: https://www.youtube.com/feed/subscriptions",
+                        "Cookie: " + std::string(youtubeCookies),
+                    },
+                .body = body.take(),
+                .retryOnStall = true,
+            };
+            if (!visitorData.empty()) {
+                request.headers.push_back("X-Goog-Visitor-Id: " + visitorData);
+            }
+            if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
+                request.headers.push_back("Authorization: " + auth);
+            }
+            if (auto response = m_http.send(request); response && response->ok()) {
+                if (auto root = json::parse(response->body)) {
+                    Page next = parser::channelTab(*root, std::nullopt);
+                    next.source = Endpoint::ChannelTab;
+                    return next;
+                }
+            }
+        }
         auto body = openBody();
         body.field("continuation", page.continuation);
         auto root = checked(Endpoint::ChannelTab, ClientKind::Mweb, std::move(body));
