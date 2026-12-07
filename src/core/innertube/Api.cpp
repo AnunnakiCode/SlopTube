@@ -523,14 +523,40 @@ Result<Page> Api::feed(Feed feed, std::string_view youtubeCookies) {
                 }
             }
         }
+        __android_log_print(ANDROID_LOG_INFO, "SlopTubeSubs",
+                            "WEB feed items=%zu cont=%s",
+                            webPage.items.size(),
+                            webPage.continuation.empty() ? "NO" : "YES");
         if (!webPage.items.empty()) {
             if (auto tvPage = browse(kFeedBrowseIds[std::to_underlying(feed)])) {
+                __android_log_print(ANDROID_LOG_INFO, "SlopTubeSubs",
+                                    "TV feed items=%zu", tvPage->items.size());
+                std::vector<Item> freshTv;
+                std::vector<Item> restTv;
                 for (auto& item : tvPage->items) {
                     const bool seen = std::ranges::any_of(
                         webPage.items, [&](const auto& existing) { return existing.id == item.id; });
-                    if (!seen) {
-                        webPage.items.push_back(std::move(item));
+                    if (seen) {
+                        continue;
                     }
+                    const bool isFresh = item.kind == ItemKind::Live ||
+                                         item.detail.find("min") != std::string::npos ||
+                                         item.detail.find("seg") != std::string::npos ||
+                                         item.detail.find("ahora") != std::string::npos ||
+                                         item.detail.find("sec") != std::string::npos;
+                    if (isFresh) {
+                        freshTv.push_back(std::move(item));
+                    } else {
+                        restTv.push_back(std::move(item));
+                    }
+                }
+                if (!freshTv.empty()) {
+                    webPage.items.insert(webPage.items.begin(),
+                                         std::make_move_iterator(freshTv.begin()),
+                                         std::make_move_iterator(freshTv.end()));
+                }
+                for (auto& item : restTv) {
+                    webPage.items.push_back(std::move(item));
                 }
             }
             webPage.source = Endpoint::ChannelTab;
@@ -999,11 +1025,6 @@ Result<Page> Api::continuation(const Page& page, std::string_view youtubeCookies
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                 "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
             constexpr std::string_view kWebVersion = "2.20261023.01.00";
-            std::string visitorData;
-            {
-                const std::scoped_lock lock(m_visitorMutex);
-                visitorData = m_visitorData;
-            }
             auto body = openBody();
             body.field("continuation", page.continuation);
             body.beginObject("context").beginObject("client");
@@ -1011,9 +1032,6 @@ Result<Page> Api::continuation(const Page& page, std::string_view youtubeCookies
                 .field("clientVersion", kWebVersion)
                 .field("hl", m_locale.language)
                 .field("gl", m_locale.region);
-            if (!visitorData.empty()) {
-                body.field("visitorData", visitorData);
-            }
             body.endObject().endObject().endObject();
 
             http::Request request{
@@ -1028,23 +1046,29 @@ Result<Page> Api::continuation(const Page& page, std::string_view youtubeCookies
                         "Origin: https://www.youtube.com",
                         "X-Origin: https://www.youtube.com",
                         "Referer: https://www.youtube.com/feed/subscriptions",
+                        "X-Goog-AuthUser: 0",
                         "Cookie: " + std::string(youtubeCookies),
                     },
                 .body = body.take(),
                 .retryOnStall = true,
             };
-            if (!visitorData.empty()) {
-                request.headers.push_back("X-Goog-Visitor-Id: " + visitorData);
-            }
             if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
                 request.headers.push_back("Authorization: " + auth);
             }
             if (auto response = m_http.send(request); response && response->ok()) {
                 if (auto root = json::parse(response->body)) {
                     Page next = parser::channelTab(*root, std::nullopt);
+                    __android_log_print(ANDROID_LOG_INFO, "SlopTubeSubs",
+                                        "WEB cont items=%zu next=%s",
+                                        next.items.size(),
+                                        next.continuation.empty() ? "NO" : "YES");
                     next.source = Endpoint::ChannelTab;
                     return next;
                 }
+            } else {
+                __android_log_print(ANDROID_LOG_ERROR, "SlopTubeSubs",
+                                    "WEB cont HTTP %ld",
+                                    response ? response->status : -1L);
             }
         }
         auto body = openBody();
