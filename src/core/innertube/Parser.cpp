@@ -167,7 +167,15 @@ std::optional<Item> tile(Element node) {
                         joined += text(part, "/lineItemRenderer/text");
                     }
                 }
-                (index++ == 0 ? item.channel : item.detail) = std::move(joined);
+                if (index == 0) {
+                    item.channel = std::move(joined);
+                } else if (!joined.empty()) {
+                    if (!item.detail.empty()) {
+                        item.detail += kMetaSeparator;
+                    }
+                    item.detail += joined;
+                }
+                ++index;
             }
         }
     }
@@ -228,6 +236,9 @@ std::optional<Item> lockup(Element node) {
         item.thumbnail = lastThumbnail(image, "/image/sources");
         json::forEachKey(image, "thumbnailBadgeViewModel", [&](Element badge) {
             item.badge = std::string(json::string(badge, "/text"));
+            if (json::string(badge, "/badgeStyle") == "THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE") {
+                item.kind = ItemKind::Live;
+            }
         });
     }
     if (item.kind == ItemKind::Channel) {
@@ -867,6 +878,40 @@ bool showsTab(Element root, ChannelTab tab) {
     return shown;
 }
 
+// WEB channel/subscriptions videos and lives (`videoRenderer`, `gridVideoRenderer`).
+Item webVideo(Element node) {
+    Item item{
+        .id = std::string(json::string(node, "/videoId")),
+        .title = text(node, "/title"),
+        .channel = text(node, "/shortBylineText"),
+        .thumbnail = lastThumbnail(node, "/thumbnail/thumbnails"),
+        .avatar = absoluteUrl(lastThumbnail(
+            node, "/channelThumbnailSupportedRenderers/channelThumbnailWithLinkRenderer/thumbnail/thumbnails")),
+        .channelId = linkedChannel(node),
+    };
+    if (item.channel.empty()) {
+        item.channel = text(node, "/ownerText");
+    }
+    if (item.channel.empty()) {
+        item.channel = text(node, "/longBylineText");
+    }
+    item.badge = text(node, "/lengthText");
+    json::forEachKey(node, "thumbnailOverlayTimeStatusRenderer", [&](Element overlay) {
+        if (json::string(overlay, "/style") == "LIVE") {
+            item.kind = ItemKind::Live;
+            item.badge = text(overlay, "/text");
+        }
+    });
+    item.detail = text(node, "/shortViewCountText");
+    if (const auto published = text(node, "/publishedTimeText"); !published.empty()) {
+        if (!item.detail.empty()) {
+            item.detail += kMetaSeparator;
+        }
+        item.detail += published;
+    }
+    return item;
+}
+
 // MWEB channel videos and lives (`videoWithContextRenderer`).
 Item contextVideo(Element node) {
     Item item{
@@ -1028,6 +1073,10 @@ Page channelTab(Element root, std::optional<ChannelTab> tab) {
                          Element node;
                          if (!content["videoWithContextRenderer"].get(node)) {
                              add(contextVideo(node));
+                         } else if (!content["videoRenderer"].get(node)) {
+                             add(webVideo(node));
+                         } else if (!content["gridVideoRenderer"].get(node)) {
+                             add(webVideo(node));
                          } else if (!content["shortsLockupViewModel"].get(node)) {
                              add(shortsLockup(node));
                          } else if (!content["lockupViewModel"].get(node)) {
@@ -1042,6 +1091,14 @@ Page channelTab(Element root, std::optional<ChannelTab> tab) {
     if (page.items.empty()) {
         json::forEachKey(root, "videoWithContextRenderer",
                          [&](Element node) { add(contextVideo(node)); }, {"header"});
+    }
+    if (page.items.empty()) {
+        json::forEachKey(root, "videoRenderer",
+                         [&](Element node) { add(webVideo(node)); }, {"header"});
+    }
+    if (page.items.empty()) {
+        json::forEachKey(root, "gridVideoRenderer",
+                         [&](Element node) { add(webVideo(node)); }, {"header"});
     }
     if (page.items.empty()) {
         json::forEachKey(
