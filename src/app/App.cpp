@@ -1132,7 +1132,9 @@ void App::reloadAccountFeeds() {
     if (signedIn) {
         for (const auto& [tab, source] : kTabFeedSources) {
             load(m_tabFeeds[std::to_underlying(tab)],
-                 [this, source] { return m_api.feed(source); });
+                 [this, source, cookies = m_youtubeCookies] {
+                     return m_api.feed(source, cookies);
+                 });
         }
     }
     load(m_tabFeeds[std::to_underlying(Tab::Shorts)], [this] { return m_api.shorts(); });
@@ -1181,7 +1183,9 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
 
 void App::loadMore(const std::shared_ptr<Feed>& feed) {
     innertube::Page cursor{.continuation = feed->page.continuation, .source = feed->page.source};
-    load(feed, [this, cursor = std::move(cursor)] { return m_api.continuation(cursor); });
+    load(feed, [this, cursor = std::move(cursor), cookies = m_youtubeCookies] {
+        return m_api.continuation(cursor, cookies);
+    });
 }
 
 // --- Frame --------------------------------------------------------------------------------------
