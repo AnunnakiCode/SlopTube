@@ -1112,8 +1112,11 @@ Page channelTab(Element root, std::optional<ChannelTab> tab) {
     }
     json::forEachKey(root, "continuationItemRenderer",
                      [&](Element node) {
-                         page.continuation =
-                             json::string(node, "/continuationEndpoint/continuationCommand/token");
+                         if (const auto tok = json::string(
+                                 node, "/continuationEndpoint/continuationCommand/token");
+                             !tok.empty()) {
+                             page.continuation = tok;
+                         }
                      },
                      {"header", "chipBarViewModel"});
     return page;
