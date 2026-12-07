@@ -175,8 +175,12 @@ std::optional<Item> tile(Element node) {
     Element header;
     if (!node.at_pointer("/header/tileHeaderRenderer").get(header)) {
         item.thumbnail = lastThumbnail(header, "/thumbnail/thumbnails");
-        json::forEachKey(header, "thumbnailOverlayTimeStatusRenderer",
-                         [&](Element overlay) { item.badge = text(overlay, "/text"); });
+        json::forEachKey(header, "thumbnailOverlayTimeStatusRenderer", [&](Element overlay) {
+            item.badge = text(overlay, "/text");
+            if (json::string(overlay, "/style") == "LIVE") {
+                item.kind = ItemKind::Live;
+            }
+        });
     }
     if (item.kind == ItemKind::Channel) {
         item.avatar = item.thumbnail;
