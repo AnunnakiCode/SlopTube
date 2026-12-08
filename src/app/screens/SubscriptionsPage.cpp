@@ -60,7 +60,20 @@ constexpr std::array kSubscriptionFilters{
     Filter{Text::Shorts,
            [](const innertube::Item& item) { return item.kind == innertube::ItemKind::Short; }},
     Filter{Text::LiveTab,
-           [](const innertube::Item& item) { return item.kind == innertube::ItemKind::Live; }},
+           [](const innertube::Item& item) {
+               if (item.kind == innertube::ItemKind::Live) {
+                   return true;
+               }
+               if (item.kind == innertube::ItemKind::Playlist) {
+                   std::string b = item.badge;
+                   std::ranges::transform(b, b.begin(), [](char ch) {
+                       return ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch;
+                   });
+                   return b.find("estaci") != std::string::npos ||
+                          b.find("station") != std::string::npos;
+               }
+               return false;
+           }},
 };
 
 } // namespace
@@ -74,7 +87,7 @@ void App::filterSubscriptions(int filter) {
     }
     load(feed, [this, cookies = m_youtubeCookies, filter] {
         auto page = m_api.subscriptions(filter, cookies);
-        if (!page || filter == 0) {
+        if (!page || filter == 0 || filter == 4) {
             return page;
         }
         // Fetch up to 4 WEB continuation pages for Hoy / En vivo / Videos / Shorts so all
