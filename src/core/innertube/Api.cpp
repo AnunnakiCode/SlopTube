@@ -630,7 +630,7 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
                     if (ch.id.empty()) {
                         continue;
                     }
-                    auto streams = channelTab(ch.id, ChannelTab::Streams);
+                    auto streams = channelTab(ch.id, ChannelTab::Live);
                     if (!streams) {
                         continue;
                     }
