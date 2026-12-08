@@ -5,6 +5,7 @@
 #include "core/json/Json.hpp"
 #include "core/util/Result.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <span>
@@ -144,6 +145,9 @@ private:
     Locale m_locale;
     std::mutex m_visitorMutex;
     std::string m_visitorData;
+    std::mutex m_liveCacheMutex;
+    Page m_cachedLivePage;
+    std::chrono::steady_clock::time_point m_cachedLiveAt{};
 };
 
 // Appends the continuation page `next` to `page`. Some feeds (the account's playlists) answer
