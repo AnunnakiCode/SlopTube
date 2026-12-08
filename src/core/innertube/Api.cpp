@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <thread>
 #include <cctype>
 #include <charconv>
 #include <cstdint>
@@ -579,8 +581,96 @@ Result<Page> Api::feed(Feed feed, std::string_view youtubeCookies) {
     return browse(kFeedBrowseIds[std::to_underlying(feed)]);
 }
 
-Result<Page> Api::subscriptions(int /*filter*/, std::string_view youtubeCookies) {
+Result<Page> Api::subscriptions(int filter, std::string_view youtubeCookies) {
+    if (filter == 4) {
+        return liveSubscriptions(youtubeCookies);
+    }
     return feed(Feed::Subscriptions, youtubeCookies);
+}
+
+Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
+    Page combined;
+    if (auto base = feed(Feed::Subscriptions, youtubeCookies)) {
+        combined = std::move(*base);
+        for (int extra = 0; extra < 2 && !combined.continuation.empty(); ++extra) {
+            Page cursor{.continuation = combined.continuation, .source = combined.source};
+            auto next = continuation(cursor, youtubeCookies);
+            if (!next || next->items.empty()) {
+                combined.continuation.clear();
+                break;
+            }
+            combined.continuation = std::move(next->continuation);
+            for (auto& item : next->items) {
+                const bool seen = std::ranges::any_of(
+                    combined.items, [&](const auto& existing) { return existing.id == item.id; });
+                if (!seen) {
+                    combined.items.push_back(std::move(item));
+                }
+            }
+        }
+    }
+
+    // Also scan subscribed channels' Streams tabs in parallel (6 workers) to surface 24/7 live
+    // streams that started weeks/months ago (e.g. Airz, 24/7 news) and fell off FEsubscriptions.
+    if (auto channels = feed(Feed::Channels); channels && !channels->items.empty()) {
+        const std::size_t limit = std::min<std::size_t>(channels->items.size(), 60);
+        std::atomic<std::size_t> nextIndex{0};
+        std::mutex mergeMutex;
+        const std::size_t workerCount = std::min<std::size_t>(6, limit);
+        std::vector<std::thread> workers;
+        workers.reserve(workerCount);
+        for (std::size_t w = 0; w < workerCount; ++w) {
+            workers.emplace_back([&] {
+                while (true) {
+                    const std::size_t idx = nextIndex.fetch_add(1);
+                    if (idx >= limit) {
+                        break;
+                    }
+                    const auto& ch = channels->items[idx];
+                    if (ch.id.empty()) {
+                        continue;
+                    }
+                    auto streams = channelTab(ch.id, ChannelTab::Streams);
+                    if (!streams) {
+                        continue;
+                    }
+                    std::vector<Item> liveItems;
+                    for (auto& item : streams->items) {
+                        if (item.kind != ItemKind::Live) {
+                            continue;
+                        }
+                        if (item.channel.empty()) {
+                            item.channel = ch.title;
+                        }
+                        if (item.channelId.empty()) {
+                            item.channelId = ch.id;
+                        }
+                        if (item.avatar.empty()) {
+                            item.avatar = ch.avatar;
+                        }
+                        liveItems.push_back(std::move(item));
+                    }
+                    if (!liveItems.empty()) {
+                        const std::scoped_lock lock(mergeMutex);
+                        for (auto& item : liveItems) {
+                            const bool seen = std::ranges::any_of(
+                                combined.items,
+                                [&](const auto& existing) { return existing.id == item.id; });
+                            if (!seen) {
+                                combined.items.push_back(std::move(item));
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        for (auto& t : workers) {
+            t.join();
+        }
+    }
+
+    combined.continuation.clear();
+    return combined;
 }
 Result<Page> Api::search(std::string_view query, const SearchFilters& filters) {
     auto body = openBody();
