@@ -350,6 +350,7 @@ private:
     // Subscriptions (SubscriptionsPage.cpp): the channels row, the filter chips, the feed.
     void drawSubscriptions(Frame& frame, ImVec2 min, ImVec2 max);
     void filterSubscriptions(int filter);
+    void selectHomeChip(int index);
 
     // The bell (NotificationsPage.cpp).
     void openNotifications();
@@ -710,6 +711,9 @@ private:
     int m_subscriptionsFilter = 0;                 // Chip of Subscriptions (kSubscriptionFilters).
     Scroller m_channelsScroller{Axis::Horizontal}; // The channels row of Subscriptions.
     Scroller m_subscriptionChipsScroller{Axis::Horizontal};
+    std::vector<innertube::FeedChip> m_homeChips;
+    int m_homeChipIndex = 0;
+    Scroller m_homeChipsScroller{Axis::Horizontal};
     float m_profileHeight = 0;     // Of the "You" header, measured on the previous frame.
     bool m_libraryByTitle = false; // "Library" sorted by title.
     innertube::Item m_actionItem;  // Of the ⋮ menu.
