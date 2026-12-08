@@ -589,6 +589,14 @@ Result<Page> Api::subscriptions(int filter, std::string_view youtubeCookies) {
 }
 
 Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
+    {
+        const std::scoped_lock lock(m_liveCacheMutex);
+        const auto now = std::chrono::steady_clock::now();
+        if (!m_cachedLivePage.items.empty() &&
+            (now - m_cachedLiveAt) < std::chrono::minutes(5)) {
+            return m_cachedLivePage;
+        }
+    }
     Page combined;
     if (auto base = feed(Feed::Subscriptions, youtubeCookies)) {
         combined = std::move(*base);
@@ -616,7 +624,7 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
         const std::size_t limit = std::min<std::size_t>(channels->items.size(), 60);
         std::atomic<std::size_t> nextIndex{0};
         std::mutex mergeMutex;
-        const std::size_t workerCount = std::min<std::size_t>(6, limit);
+        const std::size_t workerCount = std::min<std::size_t>(3, limit);
         std::vector<std::thread> workers;
         workers.reserve(workerCount);
         for (std::size_t w = 0; w < workerCount; ++w) {
@@ -670,6 +678,11 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
     }
 
     combined.continuation.clear();
+    if (!combined.items.empty()) {
+        const std::scoped_lock lock(m_liveCacheMutex);
+        m_cachedLivePage = combined;
+        m_cachedLiveAt = std::chrono::steady_clock::now();
+    }
     return combined;
 }
 Result<Page> Api::search(std::string_view query, const SearchFilters& filters) {
