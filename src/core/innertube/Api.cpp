@@ -621,11 +621,28 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
     // Also scan subscribed channels' Live tabs (authenticated WEB first, MWEB fallback) with
     // gentle pacing (2 workers, 80ms gap) so YouTube does not throttle anonymous MWEB bursts.
     std::size_t channelLiveFound = 0;
+    std::vector<Item> allChannels;
     if (auto channels = feed(Feed::Channels); channels && !channels->items.empty()) {
-        const std::size_t limit = std::min<std::size_t>(channels->items.size(), 60);
+        allChannels = std::move(channels->items);
+        std::string chCont = std::move(channels->continuation);
+        const Endpoint chSrc = channels->source;
+        for (int cp = 0; cp < 4 && !chCont.empty() && allChannels.size() < 180; ++cp) {
+            Page cursor{.continuation = chCont, .source = chSrc};
+            auto nextCh = continuation(cursor);
+            if (!nextCh || nextCh->items.empty()) {
+                break;
+            }
+            chCont = std::move(nextCh->continuation);
+            for (auto& c : nextCh->items) {
+                allChannels.push_back(std::move(c));
+            }
+        }
+    }
+    if (!allChannels.empty()) {
+        const std::size_t limit = std::min<std::size_t>(allChannels.size(), 180);
         std::atomic<std::size_t> nextIndex{0};
         std::mutex mergeMutex;
-        const std::size_t workerCount = std::min<std::size_t>(4, limit);
+        const std::size_t workerCount = std::min<std::size_t>(6, limit);
         std::vector<std::thread> workers;
         workers.reserve(workerCount);
         for (std::size_t w = 0; w < workerCount; ++w) {
@@ -638,7 +655,7 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
                     if (idx >= limit) {
                         break;
                     }
-                    const auto& ch = channels->items[idx];
+                    const auto& ch = allChannels[idx];
                     if (ch.id.empty()) {
                         continue;
                     }
@@ -666,7 +683,7 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
                             .endObject()
                             .endObject()
                             .field("browseId", ch.id)
-                            .field("params", kChannelTabParams[std::to_underlying(ChannelTab::Live)])
+                            .field("params", "EgdzdHJlYW1z8gYECgJ6AA==")
                             .endObject();
 
                         http::Request req{
