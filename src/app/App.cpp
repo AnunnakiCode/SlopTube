@@ -18,6 +18,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <fstream>
 #include <filesystem>
 #include <format>
 #include <ranges>
@@ -240,6 +241,10 @@ setYouTubeCookiesHandler([this](std::string cookies) {
             "SlopTubeTracking",
             "COOKIES RECEIVED: %s",
             m_youtubeCookies.empty() ? "NO" : "YES");
+        if (!m_youtubeCookies.empty()) {
+            std::ofstream out(m_dataDirectory / "youtube_cookies.txt", std::ios::trunc);
+            out << m_youtubeCookies;
+        }
         if (!m_youtubeCookies.empty() && m_session.signedIn()) {
             if (m_homeChips.empty()) {
                 load(m_tabFeeds[std::to_underlying(Tab::Home)], [this, cookies = m_youtubeCookies] {
