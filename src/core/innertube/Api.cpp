@@ -581,15 +581,67 @@ Result<Page> Api::feed(Feed feed, std::string_view youtubeCookies) {
     return browse(kFeedBrowseIds[std::to_underlying(feed)]);
 }
 
-Result<Page> Api::subscriptions(int filter, std::string_view youtubeCookies) {
+Result<Page> Api::subscriptions(int filter, std::string_view youtubeCookies, bool forceRefresh) {
     if (filter == 4) {
-        return liveSubscriptions(youtubeCookies);
+        return liveSubscriptions(youtubeCookies, forceRefresh);
     }
-    return feed(Feed::Subscriptions, youtubeCookies);
+    auto checkSubsCache = [&](Page& out) -> bool {
+        if (forceRefresh) {
+            return false;
+        }
+        const std::scoped_lock lock(m_subsCacheMutex);
+        const auto now = std::chrono::steady_clock::now();
+        if (m_subsCacheReady && (now - m_cachedSubsAt) < std::chrono::minutes(3)) {
+            out = m_cachedSubsPage;
+            return true;
+        }
+        return false;
+    };
+
+    Page cached;
+    if (checkSubsCache(cached)) {
+        return cached;
+    }
+
+    const std::scoped_lock scanLock(m_subsScanMutex);
+    if (checkSubsCache(cached)) {
+        return cached;
+    }
+
+    auto page = feed(Feed::Subscriptions, youtubeCookies);
+    if (!page) {
+        return page;
+    }
+    for (int extra = 0; extra < 3 && !page->continuation.empty(); ++extra) {
+        Page cursor{.continuation = page->continuation, .source = page->source};
+        auto next = continuation(cursor, youtubeCookies);
+        if (!next || next->items.empty()) {
+            page->continuation.clear();
+            break;
+        }
+        page->continuation = std::move(next->continuation);
+        for (auto& item : next->items) {
+            const bool seen = std::ranges::any_of(
+                page->items, [&](const auto& existing) { return existing.id == item.id; });
+            if (!seen) {
+                page->items.push_back(std::move(item));
+            }
+        }
+    }
+    if (!page->items.empty()) {
+        const std::scoped_lock lock(m_subsCacheMutex);
+        m_cachedSubsPage = *page;
+        m_subsCacheReady = true;
+        m_cachedSubsAt = std::chrono::steady_clock::now();
+    }
+    return page;
 }
 
-Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
+Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies, bool forceRefresh) {
     auto checkCache = [&](Page& out) -> bool {
+        if (forceRefresh) {
+            return false;
+        }
         const std::scoped_lock lock(m_liveCacheMutex);
         const auto now = std::chrono::steady_clock::now();
         if (m_liveCacheReady && (now - m_cachedLiveAt) < std::chrono::minutes(10)) {
