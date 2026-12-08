@@ -240,6 +240,11 @@ setYouTubeCookiesHandler([this](std::string cookies) {
             "SlopTubeTracking",
             "COOKIES RECEIVED: %s",
             m_youtubeCookies.empty() ? "NO" : "YES");
+        if (!m_youtubeCookies.empty() && m_session.signedIn()) {
+            m_tasks.run([this, cookies = m_youtubeCookies] {
+                (void)m_api.liveSubscriptions(cookies);
+            });
+        }
     });
 });
 
