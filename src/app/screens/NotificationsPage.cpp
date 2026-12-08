@@ -50,12 +50,19 @@ Text notificationAge(std::string_view detail) {
     std::string time = notificationTime(detail);
     std::ranges::transform(time, time.begin(),
                            [](char ch) { return ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch; });
-    for (const std::string_view unit : {"second", "minute", "heure", "hour"}) {
+    for (const std::string_view unit :
+         {"second", "minute", "heure", "hour", "segundo", "minuto", "hora", "ahora", "momento"}) {
         if (time.find(unit) != std::string::npos) {
             return Text::NotificationsToday;
         }
     }
-    if (time.find("jour") != std::string::npos || time.find("day") != std::string::npos) {
+    for (const std::string_view suffix : {" min", " h", " s"}) {
+        if (time.ends_with(suffix) || time.find(std::string(suffix) + " ") != std::string::npos) {
+            return Text::NotificationsToday;
+        }
+    }
+    if (time.find("jour") != std::string::npos || time.find("day") != std::string::npos ||
+        time.find("día") != std::string::npos || time.find("dia") != std::string::npos) {
         const auto digit =
             std::ranges::find_if(time, [](char ch) { return ch >= '0' && ch <= '9'; });
         const int days = digit == time.end() ? 1 : *digit - '0';
