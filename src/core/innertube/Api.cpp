@@ -516,67 +516,62 @@ Api::Api(const http::Client& http, auth::Session& session, Locale locale)
 
 Result<Page> Api::feed(Feed feed, std::string_view youtubeCookies) {
     if (feed == Feed::Subscriptions && !youtubeCookies.empty()) {
-        constexpr std::string_view kWebUserAgent =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
+        // BilaiTube's exact WEB desktop InnerTube request for FEsubscriptions.
+        constexpr std::string_view kWebVersion = "2.20250122.04.00";
+        auto body = openBody();
+        body.beginObject("context")
+            .beginObject("client")
+            .field("hl", m_locale.language)
+            .field("gl", m_locale.region)
+            .field("clientName", "WEB")
+            .field("clientVersion", kWebVersion)
+            .field("originalUrl", "https://www.youtube.com")
+            .field("platform", "DESKTOP")
+            .field("utcOffsetMinutes", std::int64_t{0})
+            .endObject()
+            .beginObject("request")
+            .beginArray("internalExperimentFlags")
+            .endArray()
+            .field("useSsl", true)
+            .endObject()
+            .beginObject("user")
+            .field("lockedSafetyMode", false)
+            .endObject()
+            .endObject()
+            .field("browseId", kFeedBrowseIds[std::to_underlying(feed)])
+            .endObject();
 
-        http::Request webRequest{
-            .method = http::Method::Get,
-            .url = "https://www.youtube.com/feed/subscriptions",
+        http::Request request{
+            .method = http::Method::Post,
+            .url = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
             .headers =
                 {
-                    "User-Agent: " + std::string(kWebUserAgent),
-                    "Accept-Language: " + m_locale.language + ";q=0.9,en;q=0.8",
+                    std::string(http::kJsonContentType),
+                    "Origin: https://www.youtube.com",
+                    "Referer: https://www.youtube.com",
+                    "X-Origin: https://www.youtube.com",
+                    "X-YouTube-Client-Name: 1",
+                    "X-YouTube-Client-Version: " + std::string(kWebVersion),
+                    "DNT: 1",
                     "Cookie: " + std::string(youtubeCookies),
                 },
+            .body = body.take(),
             .retryOnStall = true,
         };
+        if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
+            request.headers.push_back("Authorization: " + auth);
+        }
         Page webPage;
-        if (auto response = m_http.send(webRequest); response && response->ok()) {
-            const auto dataJson = extractInitialJson(response->body, "ytInitialData");
-            if (!dataJson.empty()) {
-                std::string doc(dataJson);
-                if (auto root = json::parse(doc)) {
-                    webPage = parser::channelTab(*root, std::nullopt);
-                }
+        if (auto response = m_http.send(request); response && response->ok()) {
+            if (auto root = json::parse(response->body)) {
+                webPage = parser::channelTab(*root, std::nullopt);
             }
         }
         __android_log_print(ANDROID_LOG_INFO, "SlopTubeSubs",
-                            "WEB feed items=%zu cont=%s",
+                            "BilaiTube WEB FEsubscriptions items=%zu cont=%s",
                             webPage.items.size(),
                             webPage.continuation.empty() ? "NO" : "YES");
         if (!webPage.items.empty()) {
-            if (auto tvPage = browse(kFeedBrowseIds[std::to_underlying(feed)])) {
-                __android_log_print(ANDROID_LOG_INFO, "SlopTubeSubs",
-                                    "TV feed items=%zu", tvPage->items.size());
-                std::vector<Item> freshTv;
-                std::vector<Item> restTv;
-                for (auto& item : tvPage->items) {
-                    const bool seen = std::ranges::any_of(
-                        webPage.items, [&](const auto& existing) { return existing.id == item.id; });
-                    if (seen) {
-                        continue;
-                    }
-                    const bool isFresh = item.kind == ItemKind::Live ||
-                                         item.detail.find("min") != std::string::npos ||
-                                         item.detail.find("seg") != std::string::npos ||
-                                         item.detail.find("ahora") != std::string::npos ||
-                                         item.detail.find("sec") != std::string::npos;
-                    if (isFresh) {
-                        freshTv.push_back(std::move(item));
-                    } else {
-                        restTv.push_back(std::move(item));
-                    }
-                }
-                if (!freshTv.empty()) {
-                    webPage.items.insert(webPage.items.begin(),
-                                         std::make_move_iterator(freshTv.begin()),
-                                         std::make_move_iterator(freshTv.end()));
-                }
-                for (auto& item : restTv) {
-                    webPage.items.push_back(std::move(item));
-                }
-            }
             webPage.source = Endpoint::ChannelTab;
             return webPage;
         }
@@ -1042,66 +1037,29 @@ Result<Page> Api::continuation(const Page& page, std::string_view youtubeCookies
     }
     if (page.source == Endpoint::ChannelTab) {
         if (!youtubeCookies.empty()) {
-            // Try MWEB authenticated continuation first (for MWEB subscriptions & chip feeds).
-            {
-                const auto& profile = clientProfile(ClientKind::Mweb);
-                auto mbody = openBody();
-                mbody.field("continuation", page.continuation);
-                mbody.beginObject("context").beginObject("client");
-                mbody.field("clientName", profile.name)
-                    .field("clientVersion", profile.version)
-                    .field("hl", m_locale.language)
-                    .field("gl", m_locale.region);
-                if (!profile.osVersion.empty()) {
-                    mbody.field("osVersion", profile.osVersion);
-                }
-                mbody.endObject().endObject().endObject();
-
-                http::Request mreq{
-                    .method = http::Method::Post,
-                    .url = "https://m.youtube.com/youtubei/v1/browse?prettyPrint=false",
-                    .headers =
-                        {
-                            std::string(http::kJsonContentType),
-                            "User-Agent: " + userAgent(ClientKind::Mweb),
-                            "X-YouTube-Client-Name: " + std::to_string(profile.id),
-                            "X-YouTube-Client-Version: " + std::string(profile.version),
-                            "Origin: https://m.youtube.com",
-                            "X-Origin: https://m.youtube.com",
-                            "Referer: https://m.youtube.com/feed/subscriptions",
-                            "X-Goog-AuthUser: 0",
-                            "Cookie: " + std::string(youtubeCookies),
-                        },
-                    .body = mbody.take(),
-                    .retryOnStall = true,
-                };
-                if (const auto auth =
-                        sapisidAuthorization(youtubeCookies, "https://m.youtube.com");
-                    !auth.empty()) {
-                    mreq.headers.push_back("Authorization: " + auth);
-                }
-                if (auto mresp = m_http.send(mreq); mresp && mresp->ok()) {
-                    if (auto mroot = json::parse(mresp->body)) {
-                        Page next = parser::channelTab(*mroot, std::nullopt);
-                        if (!next.items.empty()) {
-                            next.source = Endpoint::ChannelTab;
-                            return next;
-                        }
-                    }
-                }
-            }
-            constexpr std::string_view kWebUserAgent =
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
-            constexpr std::string_view kWebVersion = "2.20261023.01.00";
+            constexpr std::string_view kWebVersion = "2.20250122.04.00";
             auto body = openBody();
-            body.field("continuation", page.continuation);
-            body.beginObject("context").beginObject("client");
-            body.field("clientName", "WEB")
-                .field("clientVersion", kWebVersion)
+            body.beginObject("context")
+                .beginObject("client")
                 .field("hl", m_locale.language)
-                .field("gl", m_locale.region);
-            body.endObject().endObject().endObject();
+                .field("gl", m_locale.region)
+                .field("clientName", "WEB")
+                .field("clientVersion", kWebVersion)
+                .field("originalUrl", "https://www.youtube.com")
+                .field("platform", "DESKTOP")
+                .field("utcOffsetMinutes", std::int64_t{0})
+                .endObject()
+                .beginObject("request")
+                .beginArray("internalExperimentFlags")
+                .endArray()
+                .field("useSsl", true)
+                .endObject()
+                .beginObject("user")
+                .field("lockedSafetyMode", false)
+                .endObject()
+                .endObject()
+                .field("continuation", page.continuation)
+                .endObject();
 
             http::Request request{
                 .method = http::Method::Post,
@@ -1109,13 +1067,12 @@ Result<Page> Api::continuation(const Page& page, std::string_view youtubeCookies
                 .headers =
                     {
                         std::string(http::kJsonContentType),
-                        "User-Agent: " + std::string(kWebUserAgent),
+                        "Origin: https://www.youtube.com",
+                        "Referer: https://www.youtube.com",
+                        "X-Origin: https://www.youtube.com",
                         "X-YouTube-Client-Name: 1",
                         "X-YouTube-Client-Version: " + std::string(kWebVersion),
-                        "Origin: https://www.youtube.com",
-                        "X-Origin: https://www.youtube.com",
-                        "Referer: https://www.youtube.com/feed/subscriptions",
-                        "X-Goog-AuthUser: 0",
+                        "DNT: 1",
                         "Cookie: " + std::string(youtubeCookies),
                     },
                 .body = body.take(),
@@ -1128,7 +1085,7 @@ Result<Page> Api::continuation(const Page& page, std::string_view youtubeCookies
                 if (auto root = json::parse(response->body)) {
                     Page next = parser::channelTab(*root, std::nullopt);
                     __android_log_print(ANDROID_LOG_INFO, "SlopTubeSubs",
-                                        "WEB cont items=%zu next=%s",
+                                        "BilaiTube WEB cont items=%zu next=%s",
                                         next.items.size(),
                                         next.continuation.empty() ? "NO" : "YES");
                     next.source = Endpoint::ChannelTab;
@@ -1136,7 +1093,7 @@ Result<Page> Api::continuation(const Page& page, std::string_view youtubeCookies
                 }
             } else {
                 __android_log_print(ANDROID_LOG_ERROR, "SlopTubeSubs",
-                                    "WEB cont HTTP %ld",
+                                    "BilaiTube WEB cont HTTP %ld",
                                     response ? response->status : -1L);
             }
         }
