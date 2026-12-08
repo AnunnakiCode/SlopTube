@@ -593,7 +593,7 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
         const std::scoped_lock lock(m_liveCacheMutex);
         const auto now = std::chrono::steady_clock::now();
         if (!m_cachedLivePage.items.empty() &&
-            (now - m_cachedLiveAt) < std::chrono::minutes(5)) {
+            (now - m_cachedLiveAt) < std::chrono::minutes(10)) {
             return m_cachedLivePage;
         }
     }
@@ -625,7 +625,7 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
         const std::size_t limit = std::min<std::size_t>(channels->items.size(), 60);
         std::atomic<std::size_t> nextIndex{0};
         std::mutex mergeMutex;
-        const std::size_t workerCount = std::min<std::size_t>(2, limit);
+        const std::size_t workerCount = std::min<std::size_t>(4, limit);
         std::vector<std::thread> workers;
         workers.reserve(workerCount);
         for (std::size_t w = 0; w < workerCount; ++w) {
@@ -643,7 +643,7 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
                         continue;
                     }
                     Page streamsPage;
-                    bool gotStreams = false;
+                    bool webOk = false;
                     if (!youtubeCookies.empty()) {
                         auto body = openBody();
                         body.beginObject("context")
@@ -692,18 +692,17 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
                         if (auto resp = m_http.send(req); resp && resp->ok()) {
                             if (auto root = json::parse(resp->body)) {
                                 streamsPage = parser::channelTab(*root, std::nullopt);
-                                gotStreams = !streamsPage.items.empty();
+                                webOk = true;
                             }
                         }
                     }
-                    if (!gotStreams) {
+                    if (!webOk) {
                         if (auto fallback = channelTab(ch.id, ChannelTab::Live)) {
                             streamsPage = std::move(*fallback);
-                            gotStreams = !streamsPage.items.empty();
                         }
                     }
-                    std::this_thread::sleep_for(std::chrono::milliseconds(80));
-                    if (!gotStreams) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                    if (streamsPage.items.empty()) {
                         continue;
                     }
                     std::vector<Item> liveItems;
@@ -727,8 +726,11 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
                         channelLiveFound += liveItems.size();
                         for (auto& item : liveItems) {
                             const bool seen = std::ranges::any_of(
-                                combined.items,
-                                [&](const auto& existing) { return existing.id == item.id; });
+                                combined.items, [&](const auto& existing) {
+                                    return existing.id == item.id ||
+                                           (!item.title.empty() && existing.title == item.title &&
+                                            existing.channel == item.channel);
+                                });
                             if (!seen) {
                                 combined.items.push_back(std::move(item));
                             }
