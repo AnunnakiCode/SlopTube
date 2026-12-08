@@ -232,7 +232,9 @@ std::optional<Item> lockup(Element node) {
     }
 
     Element image;
-    if (!node.at_pointer("/contentImage/thumbnailViewModel").get(image)) {
+    if (!node.at_pointer("/contentImage/thumbnailViewModel").get(image) ||
+        !node.at_pointer("/contentImage/collectionThumbnailViewModel/primaryThumbnail/thumbnailViewModel")
+             .get(image)) {
         item.thumbnail = lastThumbnail(image, "/image/sources");
         json::forEachKey(image, "thumbnailBadgeViewModel", [&](Element badge) {
             item.badge = std::string(json::string(badge, "/text"));
