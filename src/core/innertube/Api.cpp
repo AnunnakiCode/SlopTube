@@ -637,11 +637,8 @@ Result<Page> Api::subscriptions(int filter, std::string_view youtubeCookies, boo
     return page;
 }
 
-Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies, bool forceRefresh) {
+Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies, bool /*forceRefresh*/) {
     auto checkCache = [&](Page& out) -> bool {
-        if (forceRefresh) {
-            return false;
-        }
         const std::scoped_lock lock(m_liveCacheMutex);
         const auto now = std::chrono::steady_clock::now();
         if (m_liveCacheReady && (now - m_cachedLiveAt) < std::chrono::minutes(10)) {
