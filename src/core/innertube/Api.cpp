@@ -661,7 +661,7 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
         const std::size_t limit = std::min<std::size_t>(allChannels.size(), 180);
         std::atomic<std::size_t> nextIndex{0};
         std::mutex mergeMutex;
-        const std::size_t workerCount = std::min<std::size_t>(6, limit);
+        const std::size_t workerCount = std::min<std::size_t>(10, limit);
         std::vector<std::thread> workers;
         workers.reserve(workerCount);
         for (std::size_t w = 0; w < workerCount; ++w) {
@@ -736,8 +736,8 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
                         if (auto fallback = channelTab(ch.id, ChannelTab::Live)) {
                             streamsPage = std::move(*fallback);
                         }
+                        std::this_thread::sleep_for(std::chrono::milliseconds(20));
                     }
-                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
                     if (streamsPage.items.empty()) {
                         continue;
                     }
