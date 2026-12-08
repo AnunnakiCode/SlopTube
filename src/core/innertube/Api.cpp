@@ -618,17 +618,21 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
         }
     }
 
-    // Also scan subscribed channels' Streams tabs in parallel (6 workers) to surface 24/7 live
-    // streams that started weeks/months ago (e.g. Airz, 24/7 news) and fell off FEsubscriptions.
+    // Also scan subscribed channels' Live tabs (authenticated WEB first, MWEB fallback) with
+    // gentle pacing (2 workers, 80ms gap) so YouTube does not throttle anonymous MWEB bursts.
+    std::size_t channelLiveFound = 0;
     if (auto channels = feed(Feed::Channels); channels && !channels->items.empty()) {
         const std::size_t limit = std::min<std::size_t>(channels->items.size(), 60);
         std::atomic<std::size_t> nextIndex{0};
         std::mutex mergeMutex;
-        const std::size_t workerCount = std::min<std::size_t>(3, limit);
+        const std::size_t workerCount = std::min<std::size_t>(2, limit);
         std::vector<std::thread> workers;
         workers.reserve(workerCount);
         for (std::size_t w = 0; w < workerCount; ++w) {
             workers.emplace_back([&] {
+                constexpr std::string_view kWebVersion = "2.20250122.04.00";
+                const std::string auth =
+                    youtubeCookies.empty() ? std::string() : sapisidAuthorization(youtubeCookies);
                 while (true) {
                     const std::size_t idx = nextIndex.fetch_add(1);
                     if (idx >= limit) {
@@ -638,12 +642,72 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
                     if (ch.id.empty()) {
                         continue;
                     }
-                    auto streams = channelTab(ch.id, ChannelTab::Live);
-                    if (!streams) {
+                    Page streamsPage;
+                    bool gotStreams = false;
+                    if (!youtubeCookies.empty()) {
+                        auto body = openBody();
+                        body.beginObject("context")
+                            .beginObject("client")
+                            .field("hl", m_locale.language)
+                            .field("gl", m_locale.region)
+                            .field("clientName", "WEB")
+                            .field("clientVersion", kWebVersion)
+                            .field("originalUrl", "https://www.youtube.com")
+                            .field("platform", "DESKTOP")
+                            .field("utcOffsetMinutes", std::int64_t{0})
+                            .endObject()
+                            .beginObject("request")
+                            .beginArray("internalExperimentFlags")
+                            .endArray()
+                            .field("useSsl", true)
+                            .endObject()
+                            .beginObject("user")
+                            .field("lockedSafetyMode", false)
+                            .endObject()
+                            .endObject()
+                            .field("browseId", ch.id)
+                            .field("params", kChannelTabParams[std::to_underlying(ChannelTab::Live)])
+                            .endObject();
+
+                        http::Request req{
+                            .method = http::Method::Post,
+                            .url = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                            .headers =
+                                {
+                                    std::string(http::kJsonContentType),
+                                    "Origin: https://www.youtube.com",
+                                    "Referer: https://www.youtube.com",
+                                    "X-Origin: https://www.youtube.com",
+                                    "X-YouTube-Client-Name: 1",
+                                    "X-YouTube-Client-Version: " + std::string(kWebVersion),
+                                    "DNT: 1",
+                                    "Cookie: " + std::string(youtubeCookies),
+                                },
+                            .body = body.take(),
+                            .retryOnStall = true,
+                        };
+                        if (!auth.empty()) {
+                            req.headers.push_back("Authorization: " + auth);
+                        }
+                        if (auto resp = m_http.send(req); resp && resp->ok()) {
+                            if (auto root = json::parse(resp->body)) {
+                                streamsPage = parser::channelTab(*root, std::nullopt);
+                                gotStreams = !streamsPage.items.empty();
+                            }
+                        }
+                    }
+                    if (!gotStreams) {
+                        if (auto fallback = channelTab(ch.id, ChannelTab::Live)) {
+                            streamsPage = std::move(*fallback);
+                            gotStreams = !streamsPage.items.empty();
+                        }
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+                    if (!gotStreams) {
                         continue;
                     }
                     std::vector<Item> liveItems;
-                    for (auto& item : streams->items) {
+                    for (auto& item : streamsPage.items) {
                         if (item.kind != ItemKind::Live) {
                             continue;
                         }
@@ -660,6 +724,7 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
                     }
                     if (!liveItems.empty()) {
                         const std::scoped_lock lock(mergeMutex);
+                        channelLiveFound += liveItems.size();
                         for (auto& item : liveItems) {
                             const bool seen = std::ranges::any_of(
                                 combined.items,
@@ -678,7 +743,7 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
     }
 
     combined.continuation.clear();
-    if (!combined.items.empty()) {
+    if (!combined.items.empty() && channelLiveFound > 0) {
         const std::scoped_lock lock(m_liveCacheMutex);
         m_cachedLivePage = combined;
         m_cachedLiveAt = std::chrono::steady_clock::now();
