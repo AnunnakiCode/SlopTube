@@ -123,8 +123,15 @@ enum class ChannelTab : std::uint8_t {
     return playlistId.starts_with("RD");
 }
 
+struct FeedChip {
+    std::string title;
+    std::string token; // Empty for "All" / default chip.
+    bool selected = false;
+};
+
 struct Page {
     std::vector<Item> items;
+    std::vector<FeedChip> chips;
     std::string continuation; // Empty when there are no further pages.
     Endpoint source = Endpoint::Browse;
 };
