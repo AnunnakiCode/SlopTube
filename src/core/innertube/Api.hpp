@@ -145,8 +145,10 @@ private:
     Locale m_locale;
     std::mutex m_visitorMutex;
     std::string m_visitorData;
+    std::mutex m_liveScanMutex;
     std::mutex m_liveCacheMutex;
     Page m_cachedLivePage;
+    bool m_liveCacheReady = false;
     std::chrono::steady_clock::time_point m_cachedLiveAt{};
 };
 
