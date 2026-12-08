@@ -242,6 +242,7 @@ setYouTubeCookiesHandler([this](std::string cookies) {
             m_youtubeCookies.empty() ? "NO" : "YES");
         if (!m_youtubeCookies.empty() && m_session.signedIn()) {
             m_tasks.run([this, cookies = m_youtubeCookies] {
+                (void)m_api.subscriptions(0, cookies, true);
                 (void)m_api.liveSubscriptions(cookies);
             });
         }
