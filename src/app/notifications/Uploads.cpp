@@ -46,8 +46,12 @@ std::vector<Upload> newUploads(const std::filesystem::path& dataDirectory,
     if (!session.signedIn()) {
         return {};
     }
+    std::string youtubeCookies;
+    if (std::ifstream cookieIn(dataDirectory / "youtube_cookies.txt"); cookieIn) {
+        std::getline(cookieIn, youtubeCookies, '\0');
+    }
     innertube::Api api(http, session, std::move(locale));
-    auto page = api.feed(innertube::Feed::Subscriptions);
+    auto page = api.feed(innertube::Feed::Subscriptions, youtubeCookies);
     if (!page) {
         return {};
     }
