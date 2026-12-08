@@ -589,14 +589,6 @@ Result<Page> Api::subscriptions(int filter, std::string_view youtubeCookies) {
 }
 
 Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
-    {
-        const std::scoped_lock lock(m_liveCacheMutex);
-        const auto now = std::chrono::steady_clock::now();
-        if (!m_cachedLivePage.items.empty() &&
-            (now - m_cachedLiveAt) < std::chrono::minutes(10)) {
-            return m_cachedLivePage;
-        }
-    }
     Page combined;
     if (auto base = feed(Feed::Subscriptions, youtubeCookies)) {
         combined = std::move(*base);
@@ -618,9 +610,36 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
         }
     }
 
-    // Also scan subscribed channels' Live tabs (authenticated WEB first, MWEB fallback) with
-    // gentle pacing (2 workers, 80ms gap) so YouTube does not throttle anonymous MWEB bursts.
-    std::size_t channelLiveFound = 0;
+    // Use cached 24/7 channel-tab streams if fresh (< 10 min) so new lives from FEsubscriptions
+    // appear immediately without re-scanning 180 channels every time.
+    Page cachedChannelLives;
+    bool haveCachedChannelLives = false;
+    {
+        const std::scoped_lock lock(m_liveCacheMutex);
+        const auto now = std::chrono::steady_clock::now();
+        if (!m_cachedLivePage.items.empty() &&
+            (now - m_cachedLiveAt) < std::chrono::minutes(10)) {
+            cachedChannelLives = m_cachedLivePage;
+            haveCachedChannelLives = true;
+        }
+    }
+
+    if (haveCachedChannelLives) {
+        for (auto& item : cachedChannelLives.items) {
+            const bool seen = std::ranges::any_of(combined.items, [&](const auto& existing) {
+                return existing.id == item.id ||
+                       (!item.title.empty() && existing.title == item.title &&
+                        existing.channel == item.channel);
+            });
+            if (!seen) {
+                combined.items.push_back(std::move(item));
+            }
+        }
+        combined.continuation.clear();
+        return combined;
+    }
+
+    Page channelLivesOnly;
     std::vector<Item> allChannels;
     if (auto channels = feed(Feed::Channels); channels && !channels->items.empty()) {
         allChannels = std::move(channels->items);
@@ -740,8 +759,8 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
                     }
                     if (!liveItems.empty()) {
                         const std::scoped_lock lock(mergeMutex);
-                        channelLiveFound += liveItems.size();
                         for (auto& item : liveItems) {
+                            channelLivesOnly.items.push_back(item);
                             const bool seen = std::ranges::any_of(
                                 combined.items, [&](const auto& existing) {
                                     return existing.id == item.id ||
@@ -762,9 +781,9 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies) {
     }
 
     combined.continuation.clear();
-    if (!combined.items.empty() && channelLiveFound > 0) {
+    if (!channelLivesOnly.items.empty()) {
         const std::scoped_lock lock(m_liveCacheMutex);
-        m_cachedLivePage = combined;
+        m_cachedLivePage = std::move(channelLivesOnly);
         m_cachedLiveAt = std::chrono::steady_clock::now();
     }
     return combined;
