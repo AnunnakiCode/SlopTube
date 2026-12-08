@@ -612,7 +612,8 @@ Result<Page> Api::subscriptions(int filter, std::string_view youtubeCookies, boo
     if (!page) {
         return page;
     }
-    for (int extra = 0; extra < 3 && !page->continuation.empty(); ++extra) {
+    const int maxExtra = forceRefresh ? 1 : 3;
+    for (int extra = 0; extra < maxExtra && !page->continuation.empty(); ++extra) {
         Page cursor{.continuation = page->continuation, .source = page->source};
         auto next = continuation(cursor, youtubeCookies);
         if (!next || next->items.empty()) {
@@ -630,6 +631,15 @@ Result<Page> Api::subscriptions(int filter, std::string_view youtubeCookies, boo
     }
     if (!page->items.empty()) {
         const std::scoped_lock lock(m_subsCacheMutex);
+        if (forceRefresh && m_subsCacheReady) {
+            for (auto& oldItem : m_cachedSubsPage.items) {
+                const bool seen = std::ranges::any_of(
+                    page->items, [&](const auto& existing) { return existing.id == oldItem.id; });
+                if (!seen) {
+                    page->items.push_back(std::move(oldItem));
+                }
+            }
+        }
         m_cachedSubsPage = *page;
         m_subsCacheReady = true;
         m_cachedSubsAt = std::chrono::steady_clock::now();
