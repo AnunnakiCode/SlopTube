@@ -1110,6 +1110,28 @@ Page channelTab(Element root, std::optional<ChannelTab> tab) {
             },
             {"header"});
     }
+    json::forEachKey(root, "feedFilterChipBarRenderer", [&](Element bar) {
+        simdjson::dom::array contents;
+        if (bar["contents"].get_array().get(contents)) {
+            return;
+        }
+        for (const auto entry : contents) {
+            Element chip;
+            if (entry["chipCloudChipRenderer"].get(chip)) {
+                continue;
+            }
+            std::string title = text(chip, "/text");
+            if (title.empty()) {
+                continue;
+            }
+            page.chips.push_back(FeedChip{
+                .title = std::move(title),
+                .token = std::string(
+                    json::string(chip, "/navigationEndpoint/continuationCommand/token")),
+                .selected = json::boolean(chip, "/isSelected"),
+            });
+        }
+    });
     json::forEachKey(root, "continuationItemRenderer",
                      [&](Element node) {
                          if (const auto tok = json::string(
