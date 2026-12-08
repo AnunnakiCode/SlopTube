@@ -1192,6 +1192,20 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
                 feed == m_tabFeeds[std::to_underlying(Tab::Home)]) {
                 m_homeChips = result->chips;
             }
+            if (feed == m_tabFeeds[std::to_underlying(Tab::Subscriptions)] &&
+                !result->items.empty()) {
+                const auto seenPath = m_platform.dataDirectory() / kNotifiedFile;
+                std::error_code ec;
+                if (!std::filesystem::exists(seenPath, ec)) {
+                    std::ofstream out(seenPath, std::ios::trunc);
+                    for (const auto& item : result->items) {
+                        if (item.kind == innertube::ItemKind::Video ||
+                            item.kind == innertube::ItemKind::Live) {
+                            out << item.id << '\n';
+                        }
+                    }
+                }
+            }
             if (append) {
                 innertube::appendPage(feed->page, std::move(*result));
             } else {
