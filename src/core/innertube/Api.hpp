@@ -40,8 +40,10 @@ public:
     Api(const http::Client& http, auth::Session& session, Locale locale);
 
     [[nodiscard]] Result<Page> feed(Feed feed, std::string_view youtubeCookies = {});
-    [[nodiscard]] Result<Page> subscriptions(int filter, std::string_view youtubeCookies = {});
-    [[nodiscard]] Result<Page> liveSubscriptions(std::string_view youtubeCookies = {});
+    [[nodiscard]] Result<Page> subscriptions(int filter, std::string_view youtubeCookies = {},
+                                             bool forceRefresh = false);
+    [[nodiscard]] Result<Page> liveSubscriptions(std::string_view youtubeCookies = {},
+                                                 bool forceRefresh = false);
     [[nodiscard]] Result<Page> search(std::string_view query, const SearchFilters& filters = {});
     // Completions of a partly typed query, best first (the suggestion service, not InnerTube).
     [[nodiscard]] Result<std::vector<std::string>> searchSuggestions(std::string_view query);
@@ -145,6 +147,11 @@ private:
     Locale m_locale;
     std::mutex m_visitorMutex;
     std::string m_visitorData;
+    std::mutex m_subsScanMutex;
+    std::mutex m_subsCacheMutex;
+    Page m_cachedSubsPage;
+    bool m_subsCacheReady = false;
+    std::chrono::steady_clock::time_point m_cachedSubsAt{};
     std::mutex m_liveScanMutex;
     std::mutex m_liveCacheMutex;
     Page m_cachedLivePage;
