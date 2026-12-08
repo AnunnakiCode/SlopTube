@@ -40,6 +40,7 @@ public:
     Api(const http::Client& http, auth::Session& session, Locale locale);
 
     [[nodiscard]] Result<Page> feed(Feed feed, std::string_view youtubeCookies = {});
+    [[nodiscard]] Result<Page> homeChip(std::string_view token, std::string_view youtubeCookies = {});
     [[nodiscard]] Result<Page> subscriptions(int filter, std::string_view youtubeCookies = {},
                                              bool forceRefresh = false);
     [[nodiscard]] Result<Page> liveSubscriptions(std::string_view youtubeCookies = {},
