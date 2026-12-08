@@ -57,6 +57,10 @@ public final class UploadsJob extends JobService {
                         .setPeriodic(PERIOD_MS)
                         .setPersisted(true)
                         .build());
+        scheduler.schedule(new JobInfo.Builder(JOB_ID + 1, new ComponentName(context, UploadsJob.class))
+                        .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                        .setMinimumLatency(1_000L)
+                        .build());
     }
 
     @Override
