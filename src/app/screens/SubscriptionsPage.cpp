@@ -79,7 +79,12 @@ constexpr std::array kSubscriptionFilters{
 } // namespace
 
 void App::filterSubscriptions(int filter) {
-    const bool forceRefresh = (m_subscriptionsFilter == filter);
+    // Tapping an already-active filter chip (Hoy, Videos, Shorts, En vivo) returns to Todos,
+    // matching the official YouTube app; tapping any chip performs a fast refresh.
+    if (m_subscriptionsFilter == filter && filter != 0) {
+        filter = 0;
+    }
+    const bool forceRefresh = true;
     m_subscriptionsFilter = filter;
     auto& feed = m_tabFeeds[std::to_underlying(Tab::Subscriptions)];
     feed = std::make_shared<Feed>();
@@ -196,7 +201,7 @@ void App::drawSubscriptions(Frame& frame, ImVec2 min, ImVec2 max) {
                     const bool selected = m_subscriptionsFilter == static_cast<int>(i);
                     if (chipButton(f, tr(kSubscriptionFilters[i].label), {x, chipsTop}, selected,
                                    x) &&
-                        (!selected || i == 4) && !m_subscriptionChipsScroller.moving()) {
+                        !m_subscriptionChipsScroller.moving()) {
                         later([this, i] { filterSubscriptions(static_cast<int>(i)); });
                     }
                 }
