@@ -79,43 +79,15 @@ constexpr std::array kSubscriptionFilters{
 } // namespace
 
 void App::filterSubscriptions(int filter) {
+    const bool forceRefresh = (m_subscriptionsFilter == filter);
     m_subscriptionsFilter = filter;
     auto& feed = m_tabFeeds[std::to_underlying(Tab::Subscriptions)];
     feed = std::make_shared<Feed>();
     if (const auto keep = kSubscriptionFilters[static_cast<std::size_t>(filter)].keep) {
         feed->keep = keep;
     }
-    load(feed, [this, cookies = m_youtubeCookies, filter] {
-        auto page = m_api.subscriptions(filter, cookies);
-        if (!page || filter == 0 || filter == 4) {
-            return page;
-        }
-        // Fetch up to 4 WEB continuation pages for Hoy / En vivo / Videos / Shorts so all
-        // 24h uploads and active live streams beyond Page 1 are included.
-        for (int extra = 0; extra < 4 && !page->continuation.empty(); ++extra) {
-            innertube::Page cursor{.continuation = page->continuation, .source = page->source};
-            auto next = m_api.continuation(cursor, cookies);
-            if (!next || next->items.empty()) {
-                page->continuation.clear();
-                break;
-            }
-            page->continuation = std::move(next->continuation);
-            bool anyTodayOnPage = false;
-            for (auto& item : next->items) {
-                if (filter == 1 && today(item)) {
-                    anyTodayOnPage = true;
-                }
-                const bool seen = std::ranges::any_of(
-                    page->items, [&](const auto& existing) { return existing.id == item.id; });
-                if (!seen) {
-                    page->items.push_back(std::move(item));
-                }
-            }
-            if (filter == 1 && !anyTodayOnPage) {
-                break;
-            }
-        }
-        return page;
+    load(feed, [this, cookies = m_youtubeCookies, filter, forceRefresh] {
+        return m_api.subscriptions(filter, cookies, forceRefresh);
     });
 }
 
