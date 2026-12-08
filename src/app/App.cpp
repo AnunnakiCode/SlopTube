@@ -241,6 +241,11 @@ setYouTubeCookiesHandler([this](std::string cookies) {
             "COOKIES RECEIVED: %s",
             m_youtubeCookies.empty() ? "NO" : "YES");
         if (!m_youtubeCookies.empty() && m_session.signedIn()) {
+            if (m_homeChips.empty()) {
+                load(m_tabFeeds[std::to_underlying(Tab::Home)], [this, cookies = m_youtubeCookies] {
+                    return m_api.feed(innertube::Feed::Home, cookies);
+                });
+            }
             m_tasks.run([this, cookies = m_youtubeCookies] {
                 (void)m_api.subscriptions(0, cookies, true);
                 (void)m_api.liveSubscriptions(cookies);
@@ -1161,7 +1166,7 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
     const bool append = feed->loaded && !feed->page.items.empty();
     m_tasks.run([this, target = std::weak_ptr(feed), request = std::move(request), append] {
         auto result = request();
-        m_tasks.post([target, append, result = std::move(result)]() mutable {
+        m_tasks.post([this, target, append, result = std::move(result)]() mutable {
             const auto feed = target.lock();
             if (!feed) {
                 return;
@@ -1178,12 +1183,35 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
                     result->continuation.clear();
                 }
             }
+            if (!result->chips.empty() &&
+                feed == m_tabFeeds[std::to_underlying(Tab::Home)]) {
+                m_homeChips = result->chips;
+            }
             if (append) {
                 innertube::appendPage(feed->page, std::move(*result));
             } else {
                 feed->page = std::move(*result);
             }
         });
+    });
+}
+
+void App::selectHomeChip(int index) {
+    if (m_homeChips.empty()) {
+        return;
+    }
+    if (m_homeChipIndex == index && index != 0) {
+        index = 0;
+    }
+    m_homeChipIndex = index;
+    const std::string token =
+        (index >= 0 && static_cast<std::size_t>(index) < m_homeChips.size())
+            ? m_homeChips[static_cast<std::size_t>(index)].token
+            : std::string();
+    auto& feed = m_tabFeeds[std::to_underlying(Tab::Home)];
+    feed = std::make_shared<Feed>();
+    load(feed, [this, token, cookies = m_youtubeCookies] {
+        return m_api.homeChip(token, cookies);
     });
 }
 
@@ -1495,8 +1523,38 @@ void App::drawTab(Frame& frame, ImVec2 min, ImVec2 max) {
                 loadPosts();
                 addPostInserts(frame.canvas, width, shelves);
             }
+            ListHeader homeHeader;
+            if (m_tab == Tab::Home && !m_homeChips.empty()) {
+                const Canvas& hc = frame.canvas;
+                homeHeader.height = hc.dp(theme::kChipHeight + 16);
+                homeHeader.draw = [&](Frame& f, ImVec2 top, float w) {
+                    const Canvas& c = f.canvas;
+                    const Canvas medium = c.with(Weight::Medium);
+                    const float chipsTop = top.y + c.dp(8);
+                    const ImVec2 chipsMin{top.x, chipsTop};
+                    const ImVec2 chipsMax{top.x + w, chipsTop + c.dp(theme::kChipHeight)};
+                    float chipsWidth = c.dp(12) * 2;
+                    for (const auto& chip : m_homeChips) {
+                        chipsWidth += medium.measure(theme::kBodySize, chip.title).x +
+                                      c.dp(theme::kGutter) * 2 + c.dp(8);
+                    }
+                    m_homeChipsScroller.update(f.touch, chipsMin, chipsMax, chipsWidth, f.seconds,
+                                               c.dp(1));
+                    f.animating |= m_homeChipsScroller.moving();
+                    c.list()->PushClipRect(chipsMin, chipsMax, true);
+                    float x = top.x + c.dp(12) - m_homeChipsScroller.offset();
+                    for (std::size_t i = 0; i < m_homeChips.size(); ++i) {
+                        const bool selected = m_homeChipIndex == static_cast<int>(i);
+                        if (chipButton(f, m_homeChips[i].title, {x, chipsTop}, selected, x) &&
+                            !m_homeChipsScroller.moving()) {
+                            later([this, i] { selectHomeChip(static_cast<int>(i)); });
+                        }
+                    }
+                    c.list()->PopClipRect();
+                };
+            }
             drawFeed(frame, m_tabFeeds[std::to_underlying(m_tab)], ItemStyle::Card, feedMin,
-                     feedMax, {}, shelves);
+                     feedMax, homeHeader, shelves);
         }
         break;
     case Tab::You:
