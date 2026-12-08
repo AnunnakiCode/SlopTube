@@ -224,7 +224,7 @@ void App::drawSubscriptions(Frame& frame, ImVec2 min, ImVec2 max) {
                     const bool selected = m_subscriptionsFilter == static_cast<int>(i);
                     if (chipButton(f, tr(kSubscriptionFilters[i].label), {x, chipsTop}, selected,
                                    x) &&
-                        !selected && !m_subscriptionChipsScroller.moving()) {
+                        !m_subscriptionChipsScroller.moving()) {
                         later([this, i] { filterSubscriptions(static_cast<int>(i)); });
                     }
                 }
