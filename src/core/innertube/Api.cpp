@@ -517,7 +517,7 @@ Api::Api(const http::Client& http, auth::Session& session, Locale locale)
     , m_locale(std::move(locale)) {}
 
 Result<Page> Api::feed(Feed feed, std::string_view youtubeCookies) {
-    if (feed == Feed::Subscriptions && !youtubeCookies.empty()) {
+    if ((feed == Feed::Subscriptions || feed == Feed::Home) && !youtubeCookies.empty()) {
         // BilaiTube's exact WEB desktop InnerTube request for FEsubscriptions.
         constexpr std::string_view kWebVersion = "2.20250122.04.00";
         auto body = openBody();
@@ -579,6 +579,14 @@ Result<Page> Api::feed(Feed feed, std::string_view youtubeCookies) {
         }
     }
     return browse(kFeedBrowseIds[std::to_underlying(feed)]);
+}
+
+Result<Page> Api::homeChip(std::string_view token, std::string_view youtubeCookies) {
+    if (token.empty()) {
+        return feed(Feed::Home, youtubeCookies);
+    }
+    Page cursor{.continuation = std::string(token), .source = Endpoint::ChannelTab};
+    return continuation(cursor, youtubeCookies);
 }
 
 Result<Page> Api::subscriptions(int filter, std::string_view youtubeCookies, bool forceRefresh) {
