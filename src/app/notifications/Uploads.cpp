@@ -5,6 +5,8 @@
 #include "core/auth/Session.hpp"
 #include "core/http/Client.hpp"
 
+#include <android/log.h>
+
 #include <algorithm>
 #include <fstream>
 #include <unordered_set>
@@ -32,27 +34,30 @@ std::vector<std::string> readLines(const std::filesystem::path& path) {
 
 std::vector<Upload> newUploads(const std::filesystem::path& dataDirectory,
                                innertube::Locale locale) {
+    std::string youtubeCookies;
+    if (std::ifstream cookieIn(dataDirectory / "youtube_cookies.txt"); cookieIn) {
+        std::getline(cookieIn, youtubeCookies, '\0');
+    }
+
     // A copy of the session: a token refreshed here is saved there, so the app's file is never
     // written by two processes, nor overwritten with what the app changed meanwhile.
     const std::filesystem::path sessionCopy = dataDirectory / kUploadsSessionFile;
     std::error_code error;
     std::filesystem::copy_file(dataDirectory / kSessionFile, sessionCopy,
                                std::filesystem::copy_options::overwrite_existing, error);
-    if (error) {
-        return {};
-    }
+
     const http::Client http({.caPath = std::string(Platform::trustedCertificates())});
     auth::Session session(http, sessionCopy);
-    if (!session.signedIn()) {
+    if (!session.signedIn() && youtubeCookies.empty()) {
+        __android_log_print(ANDROID_LOG_INFO, "SlopTubeUploads", "not signed in and no cookies");
         return {};
     }
-    std::string youtubeCookies;
-    if (std::ifstream cookieIn(dataDirectory / "youtube_cookies.txt"); cookieIn) {
-        std::getline(cookieIn, youtubeCookies, '\0');
-    }
+
     innertube::Api api(http, session, std::move(locale));
     auto page = api.feed(innertube::Feed::Subscriptions, youtubeCookies);
     if (!page) {
+        __android_log_print(ANDROID_LOG_WARN, "SlopTubeUploads", "feed failed: %s",
+                            page.error().message.c_str());
         return {};
     }
 
@@ -79,6 +84,10 @@ std::vector<Upload> newUploads(const std::filesystem::path& dataDirectory,
     for (const std::string& id : seen) {
         out << id << '\n';
     }
+    __android_log_print(ANDROID_LOG_INFO, "SlopTubeUploads",
+                        "feed=%zu cookies=%zu first=%d new=%zu",
+                        page->items.size(), youtubeCookies.size(), firstCheck ? 1 : 0,
+                        uploads.size());
     return uploads;
 }
 
