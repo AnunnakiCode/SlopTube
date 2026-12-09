@@ -23,6 +23,7 @@ constexpr std::string_view kSequenceField = "Sequence-Number: ";
 constexpr std::size_t kSequenceSearchBytes = 4096;
 constexpr std::ptrdiff_t kReadAheadSegments = 6;
 constexpr std::ptrdiff_t kBriefReadAheadSegments = 1;
+constexpr int kFetchWorkers = 2;
 // A segment past the edge is held by the server until it exists, then sent; one asked for too
 // early is answered with no content. A stream that keeps failing has ended.
 constexpr auto kRetryDelay = 2s;
@@ -39,27 +40,52 @@ std::int64_t sequenceOf(std::string_view segment) {
     return value;
 }
 
+void addClientHeaders(http::Request& req, std::string_view url) {
+    if (url.find("c=VISIONOS") != std::string_view::npos) {
+        req.headers.push_back(
+            "User-Agent: " + innertube::userAgent(innertube::ClientKind::VisionOs));
+    } else if (url.find("c=ANDROID_VR") != std::string_view::npos) {
+        req.headers.push_back(
+            "User-Agent: " + innertube::userAgent(innertube::ClientKind::AndroidVr));
+    } else if (url.find("c=IOS") != std::string_view::npos) {
+        req.headers.push_back(
+            "User-Agent: " + innertube::userAgent(innertube::ClientKind::Ios));
+    }
+}
+
 } // namespace
 
 LiveSource::LiveSource(const http::Client& http, std::string url, std::int64_t first, int maxMisses)
     : m_http(http)
     , m_url(std::move(url))
-    , m_next(first)
+    , m_initial(first)
     , m_maxMisses(maxMisses) {
-    m_fetcher = std::thread([this] {
-        if (!guarded("live source", [this] { fetchLoop(); })) {
-            {
-                const std::scoped_lock lock(m_mutex);
-                m_ended = true;
+    if (m_initial >= 0) {
+        m_nextConsume = m_initial;
+        m_nextFetch = m_initial;
+        m_initialized = true;
+    }
+    m_fetchers.reserve(kFetchWorkers);
+    for (int i = 0; i < kFetchWorkers; ++i) {
+        m_fetchers.emplace_back([this, i] {
+            if (!guarded("live source", [this, i] { fetchLoop(i); })) {
+                {
+                    const std::scoped_lock lock(m_mutex);
+                    m_ended = true;
+                }
+                m_changed.notify_all();
             }
-            m_changed.notify_all();
-        }
-    });
+        });
+    }
 }
 
 LiveSource::~LiveSource() {
     cancel();
-    m_fetcher.join();
+    for (auto& t : m_fetchers) {
+        if (t.joinable()) {
+            t.join();
+        }
+    }
 }
 
 void LiveSource::cancel() {
@@ -81,21 +107,29 @@ void LiveSource::setBriefReadAhead(bool brief) {
 std::optional<Segment> LiveSource::take(bool wait) {
     std::unique_lock lock(m_mutex);
     if (wait) {
-        m_changed.wait(lock, [&] { return m_cancelled || m_ended || !m_ready.empty(); });
+        m_changed.wait(lock, [&] {
+            return m_cancelled || m_ended ||
+                   (m_initialized && m_ready.contains(m_nextConsume));
+        });
     }
-    if (m_cancelled || m_ready.empty()) {
+    if (m_cancelled || !m_initialized) {
         return std::nullopt;
     }
-    Segment segment = std::move(m_ready.front());
-    m_ready.pop_front();
+    const auto it = m_ready.find(m_nextConsume);
+    if (it == m_ready.end()) {
+        return std::nullopt;
+    }
+    Segment segment{.sequence = it->first, .data = std::move(it->second)};
+    m_ready.erase(it);
+    ++m_nextConsume;
     lock.unlock();
-    m_changed.notify_all(); // Room for the fetcher.
+    m_changed.notify_all(); // Room for the fetchers.
     return segment;
 }
 
 bool LiveSource::ended() const {
     const std::scoped_lock lock(m_mutex);
-    return m_ended && m_ready.empty();
+    return m_ended && (!m_initialized || !m_ready.contains(m_nextConsume));
 }
 
 std::int64_t LiveSource::headSequence() const {
@@ -110,10 +144,7 @@ std::int64_t LiveSource::headSequence() const {
         .body = {'x', '\0'},
         .cancelled = &m_cancelled,
     };
-    if (m_url.find("c=VISIONOS") != std::string::npos) {
-        req.headers.push_back(
-            "User-Agent: " + innertube::userAgent(innertube::ClientKind::VisionOs));
-    }
+    addClientHeaders(req, m_url);
     auto response = m_http.send(req);
     if (!response || !response->ok()) {
         return -1;
@@ -121,71 +152,124 @@ std::int64_t LiveSource::headSequence() const {
     return sequenceOf(response->body);
 }
 
-void LiveSource::fetchLoop() {
-    if (m_next < 0) {
-        const std::int64_t head = headSequence();
-        if (head >= 0) {
-            m_edge = head;
-            m_next = std::max<std::int64_t>(head - kLiveStartBehindSegments, 0);
-        } else {
-            __android_log_print(ANDROID_LOG_ERROR, kLogTag, "live: no edge segment");
-        }
+std::optional<std::string> LiveSource::fetchSegment(std::int64_t sequence,
+                                                    std::int64_t requestNumber) const {
+    std::string url = m_url;
+    url += kSequenceParameter;
+    url += std::to_string(sequence);
+    if (url.find("&rn=") == std::string::npos) {
+        url += "&rn=";
+        url += std::to_string(requestNumber);
     }
-    int misses = 0;
-    std::int64_t requestNumber = 1;
-    while (m_next >= 0 && misses < m_maxMisses) {
+    http::Request req{
+        .method = http::Method::Post,
+        .url = std::move(url),
+        .body = {'x', '\0'},
+        .cancelled = &m_cancelled,
+    };
+    addClientHeaders(req, m_url);
+    auto response = m_http.send(req);
+    if (response && response->ok() && !response->body.empty()) {
+        return std::move(response->body);
+    }
+    return std::nullopt;
+}
+
+void LiveSource::fetchLoop(int workerId) {
+    if (workerId == 0) {
+        bool needHead = false;
+        {
+            const std::scoped_lock lock(m_mutex);
+            needHead = !m_initialized;
+        }
+        if (needHead) {
+            const std::int64_t head = headSequence();
+            const std::scoped_lock lock(m_mutex);
+            if (head >= 0) {
+                m_edge = head;
+                const std::int64_t start =
+                    std::max<std::int64_t>(head - kLiveStartBehindSegments, 0);
+                m_nextConsume = start;
+                m_nextFetch = start;
+            } else {
+                __android_log_print(ANDROID_LOG_ERROR, kLogTag, "live: no edge segment");
+                m_ended = true;
+            }
+            m_initialized = true;
+            m_changed.notify_all();
+        }
+    } else {
+        std::unique_lock lock(m_mutex);
+        m_changed.wait(lock, [&] { return m_cancelled || m_ended || m_initialized; });
+    }
+
+    while (true) {
+        std::int64_t seq = -1;
+        std::int64_t rn = 0;
         {
             std::unique_lock lock(m_mutex);
             m_changed.wait(lock, [&] {
-                return m_cancelled || std::ssize(m_ready) <
-                                          (m_brief ? kBriefReadAheadSegments : kReadAheadSegments);
+                if (m_cancelled || m_ended) {
+                    return true;
+                }
+                const std::ptrdiff_t limit =
+                    m_brief ? kBriefReadAheadSegments : kReadAheadSegments;
+                const std::ptrdiff_t buffered =
+                    static_cast<std::ptrdiff_t>(m_ready.size()) + m_inFlight;
+                if (buffered >= limit || m_nextFetch < 0) {
+                    return false;
+                }
+                // Only worker 0 fetches at or past the live edge so edge probes stay ordered.
+                if (workerId > 0 && (m_brief || (m_inFlight > 0 && m_edge >= 0 &&
+                                      m_nextFetch >= m_edge))) {
+                    return false;
+                }
+                return true;
             });
-            if (m_cancelled) {
+            if (m_cancelled || m_ended) {
                 return;
             }
+            seq = m_nextFetch++;
+            rn = m_requestNumber++;
+            ++m_inFlight;
         }
-        std::string url = m_url;
-        url += kSequenceParameter;
-        url += std::to_string(m_next);
-        if (url.find("&rn=") == std::string::npos) {
-            url += "&rn=";
-            url += std::to_string(requestNumber++);
+
+        int misses = 0;
+        bool delivered = false;
+        while (!m_cancelled && misses < m_maxMisses) {
+            if (auto body = fetchSegment(seq, rn)) {
+                {
+                    const std::scoped_lock lock(m_mutex);
+                    m_ready.emplace(seq, std::move(*body));
+                    --m_inFlight;
+                }
+                m_changed.notify_all();
+                delivered = true;
+                break;
+            }
+            ++misses;
+            std::unique_lock lock(m_mutex);
+            if (m_ended ||
+                m_changed.wait_for(lock, kRetryDelay, [&] { return m_cancelled.load(); })) {
+                --m_inFlight;
+                m_changed.notify_all();
+                return;
+            }
+            rn = m_requestNumber++;
         }
-        // At the edge the server holds this until the segment exists, up to a segment's length.
-        http::Request req{
-            .method = http::Method::Post,
-            .url = std::move(url),
-            .body = {'x', '\0'},
-            .cancelled = &m_cancelled,
-        };
-        if (m_url.find("c=VISIONOS") != std::string::npos) {
-            req.headers.push_back(
-                "User-Agent: " + innertube::userAgent(innertube::ClientKind::VisionOs));
-        }
-        auto response = m_http.send(req);
-        if (response && response->ok() && !response->body.empty()) {
-            misses = 0;
+
+        if (!delivered) {
+            __android_log_print(ANDROID_LOG_INFO, kLogTag, "live: ended at segment %lld",
+                                static_cast<long long>(seq));
             {
                 const std::scoped_lock lock(m_mutex);
-                m_ready.push_back({.sequence = m_next, .data = std::move(response->body)});
+                --m_inFlight;
+                m_ended = true;
             }
             m_changed.notify_all();
-            ++m_next;
-            continue;
-        }
-        ++misses;
-        std::unique_lock lock(m_mutex);
-        if (m_changed.wait_for(lock, kRetryDelay, [&] { return m_cancelled.load(); })) {
             return;
         }
     }
-    __android_log_print(ANDROID_LOG_INFO, kLogTag, "live: ended at segment %lld",
-                        static_cast<long long>(m_next));
-    {
-        const std::scoped_lock lock(m_mutex);
-        m_ended = true;
-    }
-    m_changed.notify_all();
 }
 
 } // namespace sloptube::app::media
