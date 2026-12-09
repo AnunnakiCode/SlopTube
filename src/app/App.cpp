@@ -2037,6 +2037,8 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
     if (const auto error = m_subtitles->takeError()) {
         showToast(tr(*error));
     }
+    if (m_player.live()) {
+    }
     // Subtitles rise above the controls while those are shown.
     m_subtitles->draw(c, min, max,
                       max.y -
