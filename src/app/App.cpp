@@ -172,6 +172,7 @@ App::App(android_app* native)
     , m_density(m_platform.density())
     , m_touch(theme::kTouchSlop * m_density)
     , m_player(m_http, [looper = native->looper] { ALooper_wake(looper); })
+    , m_previewPlayer(m_http, [looper = native->looper] { ALooper_wake(looper); })
     , m_tasks(kWorkerThreads, [looper = native->looper] { ALooper_wake(looper); }) {
     setLanguage(languageForChoice(m_settings.language, m_platform.locale().language));
         theme::deviceDark = AConfiguration_getUiModeNight(native->config) == ACONFIGURATION_UI_MODE_NIGHT_YES;
@@ -202,6 +203,8 @@ App::App(android_app* native)
     m_avatars =
         std::make_unique<Avatars>(m_api, m_tasks, m_platform.dataDirectory() / kAvatarCacheFile);
     m_videoSurface = std::make_unique<media::VideoSurface>(m_display.eglDisplay());
+    m_previewSurface = std::make_unique<media::VideoSurface>(m_display.eglDisplay());
+    m_previewPlayer.setMuted(true);
     m_subtitles = std::make_unique<Subtitles>(m_http, m_api, m_tasks,
                                               m_platform.dataDirectory() / kSubtitlesFile,
                                               m_platform.locale().language);
@@ -268,6 +271,7 @@ App::~App() {
     setBridgeHandler(nullptr);
     m_platform.stopPlayback();
     m_signIn.cancelled->store(true);
+    stopFeedPreview();
     m_videoSurface->release();
     m_player.close();
     ImGui_ImplOpenGL3_Shutdown();
@@ -526,7 +530,19 @@ void App::openItem(Item item, VideoSource source) {
     }
 }
 
+void App::stopFeedPreview() {
+    m_previewFetchingId.clear();
+    if (!m_previewVideoId.empty() || m_previewPlayer.state() != media::PlayerState::Idle) {
+        if (m_previewSurface) {
+            m_previewSurface->release();
+        }
+        m_previewPlayer.close();
+        m_previewVideoId.clear();
+    }
+}
+
 void App::openVideo(Item item, VideoSource source, bool recordHistory) {
+    stopFeedPreview();
     closeMiniPlayer();
     if (!m_stack.empty() && m_stack.back().route == Route::Watch) {
         if (recordHistory) {
@@ -1268,6 +1284,9 @@ bool App::frame() {
     m_touch.beginFrame();
     m_thumbnails->beginFrame();
     m_videoSurface->update(m_player.imageReader());
+    if (!m_previewVideoId.empty()) {
+        m_previewSurface->update(m_previewPlayer.imageReader());
+    }
 
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplAndroid_NewFrame();
@@ -1478,10 +1497,91 @@ void App::drawFeed(Frame& frame, std::shared_ptr<Feed> feed, ItemStyle style, Im
     ListHeader padded = header;
     padded.top += m_listTop;
     padded.bottom += m_listBottom;
+    const bool allowPreview = style == ItemStyle::Card && m_watch.item.id.empty() &&
+                              m_stack.empty() &&
+                              (m_tab == Tab::Home || m_tab == Tab::Subscriptions);
+    if (!allowPreview && !m_previewVideoId.empty()) {
+        stopFeedPreview();
+    }
+    CardPreview cardPreview;
+    bool toggleMute = false;
+    const CardPreview* prevPtr = frame.preview;
+    if (allowPreview && !m_previewVideoId.empty()) {
+        const auto st = m_previewPlayer.state();
+        if (st == media::PlayerState::Failed || st == media::PlayerState::Ended) {
+            if (st == media::PlayerState::Failed) {
+                m_previewFailedId = m_previewVideoId;
+            }
+            stopFeedPreview();
+        } else if (st != media::PlayerState::Idle) {
+            const auto dur = m_previewPlayer.durationUs();
+            cardPreview.videoId = m_previewVideoId;
+            cardPreview.surface = m_previewSurface.get();
+            cardPreview.progress = (!m_previewPlayer.live() && dur > 0)
+                                       ? static_cast<float>(m_previewPlayer.positionUs()) /
+                                             static_cast<float>(dur)
+                                       : -1.0f;
+            cardPreview.muted = m_previewMuted;
+            cardPreview.toggleMute = &toggleMute;
+            frame.preview = &cardPreview;
+            frame.animating = true;
+        }
+    }
+
     std::optional<std::size_t> menu;
-    if (const auto tapped = drawList(
-            frame, *feed, style, min, max, padded, [this, feed] { loadMore(feed); }, inserts,
-            &menu)) {
+    std::optional<std::size_t> centered;
+    const auto tapped = drawList(
+        frame, *feed, style, min, max, padded, [this, feed] { loadMore(feed); }, inserts, &menu,
+        allowPreview ? &centered : nullptr);
+    frame.preview = prevPtr;
+
+    if (toggleMute) {
+        m_previewMuted = !m_previewMuted;
+        m_previewPlayer.setMuted(m_previewMuted);
+    }
+    if (allowPreview && centered && *centered < feed->page.items.size()) {
+        const std::string& candId = feed->page.items[*centered].id;
+        if (candId != m_previewCandidateId) {
+            m_previewCandidateId = candId;
+            m_previewCandidateAt = frame.now;
+            m_previewFailedId.clear();
+            if (candId != m_previewVideoId) {
+                stopFeedPreview();
+            }
+        }
+        if (!m_previewCandidateId.empty() && m_previewCandidateId != m_previewVideoId &&
+            m_previewCandidateId != m_previewFetchingId &&
+            m_previewCandidateId != m_previewFailedId) {
+            if (!feed->scroller.moving() &&
+                (frame.now - m_previewCandidateAt) >= std::chrono::milliseconds(450)) {
+                m_previewFetchingId = m_previewCandidateId;
+                m_tasks.run([this, id = m_previewCandidateId, cookies = m_youtubeCookies] {
+                    auto res = m_api.player(id, cookies);
+                    m_tasks.post([this, id, res = std::move(res)]() mutable {
+                        if (m_previewFetchingId == id) {
+                            m_previewFetchingId.clear();
+                        }
+                        if (id != m_previewCandidateId || !m_watch.item.id.empty() ||
+                            !m_stack.empty() ||
+                            (m_tab != Tab::Home && m_tab != Tab::Subscriptions)) {
+                            return;
+                        }
+                        if (!res) {
+                            m_previewFailedId = id;
+                            return;
+                        }
+                        stopFeedPreview();
+                        m_previewVideoId = id;
+                        m_previewPlayer.setMuted(m_previewMuted);
+                        m_previewPlayer.open(std::move(*res), 360);
+                    });
+                });
+            } else if (!feed->scroller.moving()) {
+                frame.animating = true;
+            }
+        }
+    }
+    if (tapped) {
         later([this, item = feed->page.items[*tapped],
                source = VideoSource{.feed = feed, .index = *tapped}] { openItem(item, source); });
     }
