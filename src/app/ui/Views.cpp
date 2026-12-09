@@ -183,8 +183,36 @@ bool drawCard(Frame& frame, const Item& item, ImVec2 origin, float width) {
     drawPressed(frame, origin, {origin.x + width, origin.y + metrics.height});
 
     const ImVec2 thumbnailMax{origin.x + width, origin.y + metrics.thumbnail};
-    drawThumbnail(frame, imageUrl(item), origin, thumbnailMax, 0);
-    drawBadge(frame, item.badge, thumbnailMax);
+    const std::string thumbUrl = imageUrl(item);
+    drawThumbnail(frame, thumbUrl, origin, thumbnailMax, 0);
+    if (const Texture* thumbTex = frame.thumbnails.get(thumbUrl, 0);
+        thumbTex != nullptr && thumbTex->ambientColor != 0) {
+        const float fade = std::clamp(
+            std::chrono::duration<float>(frame.now - thumbTex->readyAt).count() /
+                motion::kFadeDuration,
+            0.0f, 1.0f);
+        const float alphaScale = motion::easeOutCubic(fade);
+        const ImU32 rgb = thumbTex->ambientColor & ~IM_COL32_A_MASK;
+        const auto withA = [&](float a) -> ImU32 {
+            return rgb | (static_cast<ImU32>(std::clamp(a * alphaScale, 0.0f, 255.0f))
+                          << IM_COL32_A_SHIFT);
+        };
+        const float featherY = std::max(origin.y, thumbnailMax.y - c.dp(14));
+        c.list()->AddRectFilledMultiColor({origin.x, featherY}, thumbnailMax, withA(0.0f),
+                                          withA(0.0f), withA(64.0f), withA(64.0f));
+        const float bodyH = std::max(0.0f, (origin.y + metrics.height) - thumbnailMax.y);
+        const float y0 = thumbnailMax.y;
+        const float y1 = y0 + bodyH * 0.30f;
+        const float y2 = y0 + bodyH * 0.62f;
+        const float y3 = y0 + bodyH;
+        c.list()->AddRectFilledMultiColor({origin.x, y0}, {origin.x + width, y1}, withA(158.0f),
+                                          withA(158.0f), withA(88.0f), withA(88.0f));
+        c.list()->AddRectFilledMultiColor({origin.x, y1}, {origin.x + width, y2}, withA(88.0f),
+                                          withA(88.0f), withA(30.0f), withA(30.0f));
+        c.list()->AddRectFilledMultiColor({origin.x, y2}, {origin.x + width, y3}, withA(30.0f),
+                                          withA(30.0f), withA(0.0f), withA(0.0f));
+    }
+        drawBadge(frame, item.badge, thumbnailMax);
 
     // As measured on the official app: the avatar 12 dp from the edge and below the picture, the
     // title in bold from 57 dp, ••• centred 36 dp from the right edge.
