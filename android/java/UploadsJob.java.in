@@ -2,6 +2,7 @@
 package @SLOPTUBE_APP_ID@;
 
 import android.Manifest;
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -10,6 +11,7 @@ import android.app.job.JobInfo;
 import android.app.job.JobParameters;
 import android.app.job.JobScheduler;
 import android.app.job.JobService;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -17,6 +19,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.Build;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.io.InputStream;
@@ -30,9 +33,8 @@ import java.util.Locale;
 public final class UploadsJob extends JobService {
     private static final String TAG = "SlopTubeUploads";
     private static final int JOB_ID = 1;
-    private static final int CHAINED_JOB_ID = 2;
+    private static final int ALARM_REQUEST_CODE = 1001;
     private static final long PERIOD_MS = 15 * 60 * 1000L;
-    private static final long DEADLINE_GRACE_MS = 60 * 1000L;
     private static final String CHANNEL = "uploads_v2";
     private static final String THUMBNAIL_URL = "https://i.ytimg.com/vi/%s/hqdefault.jpg";
     private static final int THUMBNAIL_TIMEOUT_MS = 10_000;
@@ -46,36 +48,80 @@ public final class UploadsJob extends JobService {
     private static native String[] nativeNewUploads(String dataDirectory, String language,
             String region);
 
-    static void schedule(Context context, boolean enabled) {
-        JobScheduler scheduler = context.getSystemService(JobScheduler.class);
-        if (scheduler == null) {
-            return;
-        }
-        if (!enabled) {
-            scheduler.cancel(JOB_ID);
-            scheduler.cancel(CHAINED_JOB_ID);
-            return;
-        }
-        JobInfo existing = scheduler.getPendingJob(JOB_ID);
-        if (existing == null || existing.getIntervalMillis() != PERIOD_MS) {
-            scheduler.schedule(new JobInfo.Builder(JOB_ID, new ComponentName(context, UploadsJob.class))
-                            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                            .setPeriodic(PERIOD_MS)
-                            .setPersisted(true)
-                            .build());
-        }
-        if (scheduler.getPendingJob(CHAINED_JOB_ID) == null) {
-            scheduleChained(context, scheduler, 1_000L);
+    public static final class AlarmReceiver extends BroadcastReceiver {
+        @Override
+        public void onReceive(final Context context, Intent intent) {
+            Log.i(TAG, "AlarmReceiver.onReceive");
+            final PendingResult pending = goAsync();
+            new Thread(() -> {
+                try {
+                    runCheck(context);
+                } catch (RuntimeException failed) {
+                    Log.w(TAG, "alarm check failed", failed);
+                } finally {
+                    JobScheduler scheduler = context.getSystemService(JobScheduler.class);
+                    if (scheduler != null && scheduler.getPendingJob(JOB_ID) != null) {
+                        scheduleAlarm(context, PERIOD_MS);
+                    }
+                    pending.finish();
+                }
+            }).start();
         }
     }
 
-    private static void scheduleChained(Context context, JobScheduler scheduler, long delayMs) {
-        scheduler.schedule(new JobInfo.Builder(CHAINED_JOB_ID, new ComponentName(context, UploadsJob.class))
-                        .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                        .setMinimumLatency(delayMs)
-                        .setOverrideDeadline(delayMs + DEADLINE_GRACE_MS)
-                        .setPersisted(true)
-                        .build());
+    static void schedule(Context context, boolean enabled) {
+        JobScheduler scheduler = context.getSystemService(JobScheduler.class);
+        if (!enabled) {
+            if (scheduler != null) {
+                scheduler.cancel(JOB_ID);
+            }
+            cancelAlarm(context);
+            return;
+        }
+        if (scheduler != null) {
+            JobInfo existing = scheduler.getPendingJob(JOB_ID);
+            if (existing == null || existing.getIntervalMillis() != PERIOD_MS) {
+                scheduler.schedule(new JobInfo.Builder(JOB_ID, new ComponentName(context, UploadsJob.class))
+                                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                                .setPeriodic(PERIOD_MS)
+                                .setPersisted(true)
+                                .build());
+            }
+        }
+        if (!hasAlarm(context)) {
+            scheduleAlarm(context, 3_000L);
+        }
+    }
+
+    private static boolean hasAlarm(Context context) {
+        Intent intent = new Intent(context, AlarmReceiver.class);
+        return PendingIntent.getBroadcast(context, ALARM_REQUEST_CODE, intent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_NO_CREATE) != null;
+    }
+
+    private static void scheduleAlarm(Context context, long delayMs) {
+        AlarmManager alarm = context.getSystemService(AlarmManager.class);
+        if (alarm == null) {
+            return;
+        }
+        Intent intent = new Intent(context, AlarmReceiver.class);
+        PendingIntent pi = PendingIntent.getBroadcast(context, ALARM_REQUEST_CODE, intent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        alarm.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                SystemClock.elapsedRealtime() + delayMs, pi);
+    }
+
+    private static void cancelAlarm(Context context) {
+        AlarmManager alarm = context.getSystemService(AlarmManager.class);
+        Intent intent = new Intent(context, AlarmReceiver.class);
+        PendingIntent pi = PendingIntent.getBroadcast(context, ALARM_REQUEST_CODE, intent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_NO_CREATE);
+        if (pi != null) {
+            if (alarm != null) {
+                alarm.cancel(pi);
+            }
+            pi.cancel();
+        }
     }
 
     @Override
@@ -83,14 +129,10 @@ public final class UploadsJob extends JobService {
         Log.i(TAG, "onStartJob jobId=" + parameters.getJobId());
         new Thread(() -> {
             try {
-                check();
+                runCheck(this);
             } catch (RuntimeException failed) {
                 Log.w(TAG, "check failed", failed);
             } finally {
-                JobScheduler scheduler = getSystemService(JobScheduler.class);
-                if (scheduler != null && scheduler.getPendingJob(JOB_ID) != null) {
-                    scheduleChained(this, scheduler, PERIOD_MS);
-                }
                 jobFinished(parameters, false);
             }
         }).start();
@@ -102,40 +144,43 @@ public final class UploadsJob extends JobService {
         return true; // Try again later.
     }
 
-    private void check() {
+    private static void runCheck(Context context) {
         Locale locale = Locale.getDefault();
-        String[] found = nativeNewUploads(getFilesDir().getAbsolutePath(), locale.getLanguage(),
-                locale.getCountry());
+        String[] found = nativeNewUploads(context.getFilesDir().getAbsolutePath(),
+                locale.getLanguage(), locale.getCountry());
         int count = found == null ? 0 : found.length / FIELDS;
         Log.i(TAG, "nativeNewUploads count=" + count);
         if (found == null || found.length == 0) {
             return;
         }
         if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                         != PackageManager.PERMISSION_GRANTED) {
             Log.w(TAG, "POST_NOTIFICATIONS not granted");
             return;
         }
-        NotificationManager manager = getSystemService(NotificationManager.class);
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager == null) {
             return;
         }
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, "New uploads",
                 NotificationManager.IMPORTANCE_HIGH));
-        int icon = getResources().getIdentifier("ic_launcher_monochrome", "drawable",
-                getPackageName());
+        int icon = context.getResources().getIdentifier("ic_launcher_monochrome", "drawable",
+                context.getPackageName());
+        if (icon == 0) {
+            icon = android.R.drawable.stat_notify_more;
+        }
         for (int i = 0; i + FIELDS <= found.length; i += FIELDS) {
             String videoId = found[i];
-            Intent open = new Intent(this, SlopTubeActivity.class)
+            Intent open = new Intent(context, SlopTubeActivity.class)
                     .putExtra(SlopTubeActivity.EXTRA_VIDEO_ID, videoId)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            Notification notification = new Notification.Builder(this, CHANNEL)
+            Notification notification = new Notification.Builder(context, CHANNEL)
                     .setSmallIcon(icon)
                     .setContentTitle(found[i + 2])
                     .setContentText(found[i + 1])
                     .setLargeIcon(thumbnail(videoId))
-                    .setContentIntent(PendingIntent.getActivity(this, videoId.hashCode(), open,
+                    .setContentIntent(PendingIntent.getActivity(context, videoId.hashCode(), open,
                             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
                     .setAutoCancel(true)
                     .build();
