@@ -64,6 +64,8 @@ public:
     // Playback rate, pitch preserved: 1 is normal, 2 twice as fast. Carries over to later videos;
     // live streams always play at 1.
     void setSpeed(float speed);
+    void setMuted(bool muted);
+    [[nodiscard]] bool muted() const { return m_muted.load(std::memory_order_relaxed); }
 
     [[nodiscard]] float speed() const { return m_speed; }
 
@@ -81,10 +83,6 @@ public:
     // Switches quality while keeping the position; nullopt selects Auto. The choice carries over
     // to later videos as a resolution.
     void selectQuality(std::optional<std::size_t> quality);
-
-    [[nodiscard]] std::span<const innertube::AudioTrack> audioTracks() const;
-    [[nodiscard]] std::optional<std::size_t> currentAudioTrack() const;
-    void selectAudioTrack(std::size_t track);
 
     [[nodiscard]] PlayerState state() const;
 
@@ -145,6 +143,7 @@ private:
     int m_preferredLines = 0; // Resolution chosen by the user; 0 for Auto.
 
     std::atomic<float> m_speed = 1;
+    std::atomic<bool> m_muted = false;
     std::atomic<bool> m_videoHidden = false;
     std::atomic<bool> m_repaint = false; // Show the next frame at once: the picture is stale.
     bool m_failed = false;               // The last open() found nothing playable.
