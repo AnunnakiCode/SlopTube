@@ -1,13 +1,15 @@
-// Floating Liquid Glass bottom navigation bar matching the dark smoked-glass capsule design:
-// 4 stretched tabs (Home, Shorts, Subscriptions, You), deep dark translucent charcoal fill,
-// subtle neutral glass rim, borderless frosted active pill, and coral-red active highlight.
+// Floating Liquid Glass bottom navigation bar with real OpenGL ES 3 backdrop blur,
+// rounded-capsule SDF, deep dark smoked-glass tint, curved specular rim, and 4 stretched tabs
+// (Home, Shorts, Subscriptions, You).
 
 #include "app/App.hpp"
 #include "app/ui/Strings.hpp"
 #include "app/ui/Theme.hpp"
 
+#include <GLES3/gl3.h>
 #include <algorithm>
 #include <array>
+#include <cmath>
 
 namespace sloptube::app {
 namespace {
@@ -28,19 +30,229 @@ constexpr std::array kSlots{
 };
 
 constexpr float kBarMarginX = 12.0f;  // dp
-constexpr float kBarTopLift = 10.0f;  // dp, gives the capsule a plush ~56dp height
+constexpr float kBarTopLift = 16.0f;  // dp, stretches capsule up to ~62dp total height
 constexpr float kBarBottomPad = 2.0f; // dp above gesture inset
 constexpr float kPillInsetX = 6.0f;   // dp horizontal inset inside outer capsule
 constexpr float kPillInsetY = 5.0f;   // dp vertical inset for active tab pill
 constexpr float kAvatarRing = 1.5f;   // dp
 constexpr float kRingGap = 1.5f;      // dp
 
-constexpr ImU32 kGlassBase = IM_COL32(0x14, 0x15, 0x18, 0xf2);
-constexpr ImU32 kGlassInnerGlow = IM_COL32(0xff, 0xff, 0xff, 0x0a);
-constexpr ImU32 kGlassBorder = IM_COL32(0xff, 0xff, 0xff, 0x2c);
-constexpr ImU32 kActivePillFill = IM_COL32(0xff, 0xff, 0xff, 0x12);
-constexpr ImU32 kPressedPillFill = IM_COL32(0xff, 0xff, 0xff, 0x0c);
+constexpr ImU32 kActivePillFill = IM_COL32(0xff, 0xff, 0xff, 0x0d);
+constexpr ImU32 kPressedPillFill = IM_COL32(0xff, 0xff, 0xff, 0x08);
 constexpr ImU32 kActiveCoral = IM_COL32(0xff, 0x45, 0x3a, 0xff);
+
+constexpr const char* kGlassVert = R"(#version 300 es
+uniform vec4 uRect; // x0, y0, x1, y1 in NDC
+out vec2 vUv;
+void main() {
+    vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+    vUv = corner;
+    gl_Position = vec4(mix(uRect.xy, uRect.zw, corner), 0.0, 1.0);
+})";
+
+constexpr const char* kGlassFrag = R"(#version 300 es
+precision mediump float;
+uniform sampler2D uBackdrop;
+uniform vec2 uSizePx;
+uniform float uRadiusPx;
+uniform float uBorderPx;
+uniform float uBlurPx;
+in vec2 vUv;
+out vec4 fragColor;
+
+float sdRoundBox(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + vec2(r);
+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+
+void main() {
+    vec2 posPx = vUv * uSizePx;
+    vec2 halfSize = uSizePx * 0.5;
+    float d = sdRoundBox(posPx - halfSize, halfSize - vec2(0.5), uRadiusPx);
+    float mask = 1.0 - smoothstep(-0.75, 0.75, d);
+    if (mask <= 0.001) {
+        discard;
+    }
+
+    // 13-tap radial frosted blur over the captured backdrop texture.
+    vec2 texel = uBlurPx / uSizePx;
+    vec3 sum = texture(uBackdrop, vUv).rgb * 0.18;
+    const vec2 kOffsets[12] = vec2[12](
+        vec2( 1.0,  0.0), vec2(-1.0,  0.0), vec2( 0.0,  1.0), vec2( 0.0, -1.0),
+        vec2( 0.7,  0.7), vec2(-0.7,  0.7), vec2( 0.7, -0.7), vec2(-0.7, -0.7),
+        vec2( 0.35, 0.9), vec2(-0.35,-0.9), vec2( 0.9,-0.35), vec2(-0.9, 0.35)
+    );
+    for (int i = 0; i < 12; ++i) {
+        vec2 uv = clamp(vUv + kOffsets[i] * texel, vec2(0.002), vec2(0.998));
+        sum += texture(uBackdrop, uv).rgb * (0.82 / 12.0);
+    }
+
+    // Deep smoked-glass charcoal tint + subtle vertical gloss.
+    float topSheen = smoothstep(0.55, 0.0, vUv.y) * 0.04;
+    vec3 glass = mix(sum, vec3(0.055, 0.058, 0.070), 0.74) + vec3(topSheen);
+
+    // Specular curved glass rim: brighter on top-left and bottom-right curves.
+    float rim = 1.0 - smoothstep(0.0, uBorderPx, abs(d));
+    vec2 norm = normalize((posPx - halfSize) / max(halfSize, vec2(1.0)));
+    float spec = 0.16 + 0.24 * pow(max(0.0, dot(norm, normalize(vec2(-0.75, 0.65)))), 2.0)
+                      + 0.16 * pow(max(0.0, dot(norm, normalize(vec2(0.75, -0.65)))), 2.0);
+    vec3 finalRgb = mix(glass, vec3(0.88, 0.91, 0.97), rim * spec);
+
+    fragColor = vec4(finalRgb, mask * 0.97);
+})";
+
+struct GlassRenderer {
+    GLuint program = 0;
+    GLuint vao = 0;
+    GLuint texture = 0;
+    GLint texW = 0;
+    GLint texH = 0;
+    GLint uRect = -1;
+    GLint uBackdrop = -1;
+    GLint uSizePx = -1;
+    GLint uRadiusPx = -1;
+    GLint uBorderPx = -1;
+    GLint uBlurPx = -1;
+    bool failed = false;
+
+    // Updated on the UI thread right before ImGui renders this frame.
+    ImVec2 pillMin{};
+    ImVec2 pillMax{};
+    float radiusPx = 0.0f;
+    float borderPx = 1.0f;
+    float blurPx = 14.0f;
+    float displayW = 0.0f;
+    float displayH = 0.0f;
+
+    static GLuint compile(GLenum type, const char* src) {
+        const GLuint shader = glCreateShader(type);
+        glShaderSource(shader, 1, &src, nullptr);
+        glCompileShader(shader);
+        GLint ok = 0;
+        glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+        if (!ok) {
+            glDeleteShader(shader);
+            return 0;
+        }
+        return shader;
+    }
+
+    bool ensureInit() {
+        if (program != 0) {
+            return true;
+        }
+        if (failed) {
+            return false;
+        }
+        const GLuint vs = compile(GL_VERTEX_SHADER, kGlassVert);
+        const GLuint fs = compile(GL_FRAGMENT_SHADER, kGlassFrag);
+        if (!vs || !fs) {
+            if (vs) glDeleteShader(vs);
+            if (fs) glDeleteShader(fs);
+            failed = true;
+            return false;
+        }
+        program = glCreateProgram();
+        glAttachShader(program, vs);
+        glAttachShader(program, fs);
+        glLinkProgram(program);
+        glDeleteShader(vs);
+        glDeleteShader(fs);
+        GLint ok = 0;
+        glGetProgramiv(program, GL_LINK_STATUS, &ok);
+        if (!ok) {
+            glDeleteProgram(program);
+            program = 0;
+            failed = true;
+            return false;
+        }
+        uRect = glGetUniformLocation(program, "uRect");
+        uBackdrop = glGetUniformLocation(program, "uBackdrop");
+        uSizePx = glGetUniformLocation(program, "uSizePx");
+        uRadiusPx = glGetUniformLocation(program, "uRadiusPx");
+        uBorderPx = glGetUniformLocation(program, "uBorderPx");
+        uBlurPx = glGetUniformLocation(program, "uBlurPx");
+
+        glGenVertexArrays(1, &vao);
+        glGenTextures(1, &texture);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        return true;
+    }
+};
+
+GlassRenderer g_glass;
+
+void drawGlassCallback(const ImDrawList* /*parent*/, const ImDrawCmd* /*cmd*/) {
+    if (!g_glass.ensureInit() || g_glass.displayW <= 0.0f || g_glass.displayH <= 0.0f ||
+        g_glass.pillMin.y >= g_glass.displayH || g_glass.pillMax.y <= 0.0f) {
+        return;
+    }
+    GLint vp[4]{};
+    glGetIntegerv(GL_VIEWPORT, vp);
+    const int vpW = vp[2];
+    const int vpH = vp[3];
+    if (vpW <= 0 || vpH <= 0) {
+        return;
+    }
+
+    const float scaleX = static_cast<float>(vpW) / g_glass.displayW;
+    const float scaleY = static_cast<float>(vpH) / g_glass.displayH;
+
+    const int x0 = std::clamp(static_cast<int>(std::floor(g_glass.pillMin.x * scaleX)), 0, vpW - 1);
+    const int x1 = std::clamp(static_cast<int>(std::ceil(g_glass.pillMax.x * scaleX)), x0 + 1, vpW);
+    const int topY = std::clamp(static_cast<int>(std::floor(g_glass.pillMin.y * scaleY)), 0, vpH - 1);
+    const int botY = std::clamp(static_cast<int>(std::ceil(g_glass.pillMax.y * scaleY)), topY + 1, vpH);
+    const int w = x1 - x0;
+    const int h = botY - topY;
+    const int glY = vpH - botY;
+
+    GLint prevProg = 0;
+    GLint prevVao = 0;
+    GLint prevTex = 0;
+    GLint prevActive = 0;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &prevProg);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prevVao);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &prevActive);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
+
+    glBindTexture(GL_TEXTURE_2D, g_glass.texture);
+    if (g_glass.texW != w || g_glass.texH != h) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        g_glass.texW = w;
+        g_glass.texH = h;
+    }
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, x0, glY, w, h);
+
+    const float ndcX0 = (static_cast<float>(x0) / static_cast<float>(vpW)) * 2.0f - 1.0f;
+    const float ndcX1 = (static_cast<float>(x1) / static_cast<float>(vpW)) * 2.0f - 1.0f;
+    const float ndcY0 = (static_cast<float>(glY) / static_cast<float>(vpH)) * 2.0f - 1.0f;
+    const float ndcY1 = (static_cast<float>(glY + h) / static_cast<float>(vpH)) * 2.0f - 1.0f;
+
+    glDisable(GL_SCISSOR_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    glUseProgram(g_glass.program);
+    glUniform4f(g_glass.uRect, ndcX0, ndcY0, ndcX1, ndcY1);
+    glUniform1i(g_glass.uBackdrop, 0);
+    glUniform2f(g_glass.uSizePx, static_cast<float>(w), static_cast<float>(h));
+    glUniform1f(g_glass.uRadiusPx, g_glass.radiusPx * scaleY);
+    glUniform1f(g_glass.uBorderPx, g_glass.borderPx * scaleY);
+    glUniform1f(g_glass.uBlurPx, g_glass.blurPx * scaleY);
+
+    glBindVertexArray(g_glass.vao);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+    glBindVertexArray(static_cast<GLuint>(prevVao));
+    glUseProgram(static_cast<GLuint>(prevProg));
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prevTex));
+    glActiveTexture(static_cast<GLenum>(prevActive));
+}
 
 } // namespace
 
@@ -50,11 +262,9 @@ void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
     const float height = c.dp(theme::kBottomBarHeight);
     const ImVec2 areaMax{origin.x + width, origin.y + height + m_insets.bottom};
 
-    // Subtle bottom vignette so content behind the floating capsule fades cleanly into the gesture
-    // bar without a hard edge.
     const ImU32 fadeTop = IM_COL32(0x0f, 0x0f, 0x0f, 0x00);
-    const ImU32 fadeBot = IM_COL32(0x0f, 0x0f, 0x0f, 0xe8);
-    dl->AddRectFilledMultiColor({origin.x, origin.y - c.dp(14)}, areaMax, fadeTop, fadeTop, fadeBot,
+    const ImU32 fadeBot = IM_COL32(0x0f, 0x0f, 0x0f, 0xd8);
+    dl->AddRectFilledMultiColor({origin.x, origin.y - c.dp(18)}, areaMax, fadeTop, fadeTop, fadeBot,
                                 fadeBot);
 
     const float padX = c.dp(kBarMarginX);
@@ -64,12 +274,18 @@ void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
     const float pillH = pillMax.y - pillMin.y;
     const float pillR = pillH * 0.5f;
 
-    // Deep smoked-glass capsule without harsh horizontal seams.
-    dl->AddRectFilled(pillMin, pillMax, kGlassBase, pillR, ImDrawFlags_RoundCornersAll);
-    dl->AddRectFilled({pillMin.x + c.dp(1.0f), pillMin.y + c.dp(1.0f)},
-                      {pillMax.x - c.dp(1.0f), pillMax.y - c.dp(1.0f)}, kGlassInnerGlow,
-                      std::max(0.0f, pillR - c.dp(1.0f)), ImDrawFlags_RoundCornersAll);
-    dl->AddRect(pillMin, pillMax, kGlassBorder, pillR, c.dp(1.0f), ImDrawFlags_RoundCornersAll);
+    g_glass.pillMin = pillMin;
+    g_glass.pillMax = pillMax;
+    g_glass.radiusPx = pillR;
+    g_glass.borderPx = c.dp(1.25f);
+    g_glass.blurPx = c.dp(12.0f);
+    g_glass.displayW = ImGui::GetIO().DisplaySize.x;
+    g_glass.displayH = ImGui::GetIO().DisplaySize.y;
+
+    if (pillMin.y < g_glass.displayH && pillMax.y > 0.0f) {
+        dl->AddCallback(drawGlassCallback, nullptr);
+        dl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
+    }
 
     const auto accounts = m_session.accounts();
     const float insetX = c.dp(kPillInsetX);
