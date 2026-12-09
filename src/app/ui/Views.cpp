@@ -1,4 +1,5 @@
 #include "app/ui/Views.hpp"
+#include "app/media/VideoSurface.hpp"
 
 #include "app/ui/Avatars.hpp"
 #include "app/ui/Motion.hpp"
@@ -177,7 +178,7 @@ std::string compactDetail(std::string_view detail) {
 
 namespace {
 
-bool drawCard(Frame& frame, const Item& item, ImVec2 origin, float width) {
+bool drawCard(Frame& frame, const Item& item, ImVec2 origin, float width, bool* muteTapped = nullptr) {
     const Canvas& c = frame.canvas;
     const CardMetrics metrics = cardMetrics(frame, width);
     drawPressed(frame, origin, {origin.x + width, origin.y + metrics.height});
@@ -212,7 +213,54 @@ bool drawCard(Frame& frame, const Item& item, ImVec2 origin, float width) {
         c.list()->AddRectFilledMultiColor({origin.x, y2}, {origin.x + width, y3}, withA(30.0f),
                                           withA(30.0f), withA(0.0f), withA(0.0f));
     }
-        drawBadge(frame, item.badge, thumbnailMax);
+        bool previewActive = false;
+    ImVec2 muteCenter{};
+    if (frame.preview != nullptr && frame.preview->videoId == item.id &&
+        frame.preview->surface != nullptr && frame.preview->surface->hasFrame()) {
+        previewActive = true;
+        const float zoom = frame.preview->surface->fillZoom(origin, thumbnailMax);
+        frame.preview->surface->draw(c.list(), origin, thumbnailMax, zoom);
+        if (frame.preview->progress >= 0.0f) {
+            const float barH = c.dp(3);
+            const float fillW = width * std::clamp(frame.preview->progress, 0.0f, 1.0f);
+            c.list()->AddRectFilled({origin.x, thumbnailMax.y - barH}, thumbnailMax,
+                                    IM_COL32(255, 255, 255, 70));
+            c.list()->AddRectFilled({origin.x, thumbnailMax.y - barH},
+                                    {origin.x + fillW, thumbnailMax.y},
+                                    IM_COL32(255, 0, 51, 255));
+        }
+        muteCenter = {thumbnailMax.x - c.dp(22), origin.y + c.dp(22)};
+        const float pillR = c.dp(15);
+        c.list()->AddCircleFilled(muteCenter, pillR, IM_COL32(0, 0, 0, 155));
+        const float u = c.dp(1);
+        c.list()->AddRectFilled({muteCenter.x - 6 * u, muteCenter.y - 3 * u},
+                                {muteCenter.x - 2.5f * u, muteCenter.y + 3 * u},
+                                IM_COL32_WHITE);
+        c.list()->AddTriangleFilled({muteCenter.x - 3 * u, muteCenter.y - 3 * u},
+                                    {muteCenter.x + 2 * u, muteCenter.y - 6.5f * u},
+                                    {muteCenter.x + 2 * u, muteCenter.y + 6.5f * u},
+                                    IM_COL32_WHITE);
+        c.list()->AddTriangleFilled({muteCenter.x - 3 * u, muteCenter.y - 3 * u},
+                                    {muteCenter.x + 2 * u, muteCenter.y + 6.5f * u},
+                                    {muteCenter.x - 3 * u, muteCenter.y + 3 * u},
+                                    IM_COL32_WHITE);
+        if (frame.preview->muted) {
+            c.list()->AddLine({muteCenter.x + 4 * u, muteCenter.y - 3 * u},
+                              {muteCenter.x + 8 * u, muteCenter.y + 3 * u}, IM_COL32_WHITE,
+                              1.6f * u);
+            c.list()->AddLine({muteCenter.x + 8 * u, muteCenter.y - 3 * u},
+                              {muteCenter.x + 4 * u, muteCenter.y + 3 * u}, IM_COL32_WHITE,
+                              1.6f * u);
+        } else {
+            c.list()->AddLine({muteCenter.x + 4.5f * u, muteCenter.y - 3 * u},
+                              {muteCenter.x + 5.5f * u, muteCenter.y + 3 * u}, IM_COL32_WHITE,
+                              1.6f * u);
+            c.list()->AddLine({muteCenter.x + 7 * u, muteCenter.y - 5 * u},
+                              {muteCenter.x + 8 * u, muteCenter.y + 5 * u}, IM_COL32_WHITE,
+                              1.6f * u);
+        }
+    }
+    drawBadge(frame, item.badge, thumbnailMax);
 
     // As measured on the official app: the avatar 12 dp from the edge and below the picture, the
     // title in bold from 57 dp, ••• centred 36 dp from the right edge.
@@ -235,6 +283,17 @@ bool drawCard(Frame& frame, const Item& item, ImVec2 origin, float width) {
     drawCompactMeta(frame, item, item.channel, {textX, top + titleHeight + c.dp(kCardMetaGap)},
                     textWidth);
 
+    if (previewActive && muteTapped != nullptr) {
+        const float muteHit = c.dp(22);
+        if (frame.touch.tapped({muteCenter.x - muteHit, muteCenter.y - muteHit},
+                               {muteCenter.x + muteHit, muteCenter.y + muteHit})) {
+            *muteTapped = true;
+            if (frame.preview->toggleMute != nullptr) {
+                *frame.preview->toggleMute = true;
+            }
+            return false;
+        }
+    }
     const float target = c.dp(kIconTarget) * 0.5f;
     return frame.touch.tapped({menuX - target, top - c.dp(8)}, {menuX + target, top + target * 2});
 }
@@ -459,7 +518,8 @@ std::optional<std::size_t> drawList(Frame& frame, Feed& feed, ItemStyle style, I
                                     ImVec2 max, const ListHeader& header,
                                     const std::function<void()>& nearEnd,
                                     std::span<const ListInsert> inserts,
-                                    std::optional<std::size_t>* menu) {
+                                    std::optional<std::size_t>* menu,
+                                    std::optional<std::size_t>* centeredCard) {
     const float width = max.x - min.x;
     const float viewport = max.y - min.y;
     const float cardHeight =
@@ -511,6 +571,9 @@ std::optional<std::size_t> drawList(Frame& frame, Feed& feed, ItemStyle style, I
     };
 
     std::optional<std::size_t> tapped;
+    std::optional<std::size_t> bestCenter;
+    float bestCenterDist = 1e9f;
+    const float readingY = min.y + (max.y - min.y) * 0.45f;
     for (std::size_t index = 0; index < count && y < max.y; ++index) {
         drawInsertsBefore(index);
         const Item& item = feed.page.items[index];
@@ -525,9 +588,21 @@ std::optional<std::size_t> drawList(Frame& frame, Feed& feed, ItemStyle style, I
                 tapped = index;
             }
         } else if (style == ItemStyle::Card) {
-            if (drawCard(frame, item, origin, width) && menu != nullptr) {
+            if (item.kind == ItemKind::Video || item.kind == ItemKind::Live) {
+                const float midY = (origin.y + y) * 0.5f;
+                const float dist = std::abs(midY - readingY);
+                if (midY >= min.y && midY <= max.y && dist < bestCenterDist) {
+                    bestCenterDist = dist;
+                    bestCenter = index;
+                }
+            }
+            bool muteTapped = false;
+            if (drawCard(frame, item, origin, width, &muteTapped) && menu != nullptr) {
                 *menu = index;
                 continue; // The ••• took the tap.
+            }
+            if (muteTapped) {
+                continue; // The speaker button took the tap.
             }
         } else {
             drawRow(frame, item, origin, width);
@@ -551,6 +626,9 @@ std::optional<std::size_t> drawList(Frame& frame, Feed& feed, ItemStyle style, I
     if (!feed.loading && !feed.page.continuation.empty() && offset + viewport * 2 >= content &&
         nearEnd) {
         nearEnd();
+    }
+    if (centeredCard != nullptr) {
+        *centeredCard = bestCenter;
     }
     return tapped;
 }
