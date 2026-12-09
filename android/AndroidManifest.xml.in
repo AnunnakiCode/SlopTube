@@ -53,6 +53,10 @@
         android:exported="false"
         android:foregroundServiceType="mediaPlayback" />
 
+    <receiver
+        android:name=".UploadsJob$AlarmReceiver"
+        android:exported="false" />
+
     <service
         android:name=".UploadsJob"
         android:exported="false"
