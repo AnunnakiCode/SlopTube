@@ -97,12 +97,20 @@ void main() {
     vec3 frosted = sum * 1.10 + vec3(0.055);
     vec3 glass = mix(frosted, vec3(0.145, 0.155, 0.175), 0.44) + vec3(topSheen);
 
-    // Specular curved glass rim: crisper glint on top-left and bottom-right curves.
+    // Soft Liquid Glass inner refraction glow strongest on the left and right curved ends.
+    float endFactor = smoothstep(0.55, 1.0, abs(vUv.x * 2.0 - 1.0));
+    float innerHalo = (1.0 - smoothstep(0.0, uRadiusPx * 0.42, max(0.0, -d))) * (0.04 + 0.11 * endFactor);
+    glass += vec3(0.86, 0.90, 0.98) * innerHalo;
+
+    // Aspect-correct specular curved glass rim around the capsule and ends.
+    vec2 capCenter = vec2(clamp(posPx.x, uRadiusPx, uSizePx.x - uRadiusPx), halfSize.y);
+    vec2 capVec = posPx - capCenter;
+    vec2 norm = length(capVec) > 0.001 ? normalize(capVec) : vec2(0.0, 1.0);
     float rim = 1.0 - smoothstep(0.0, uBorderPx, abs(d));
-    vec2 norm = normalize((posPx - halfSize) / max(halfSize, vec2(1.0)));
-    float spec = 0.15 + 0.24 * pow(max(0.0, dot(norm, normalize(vec2(-0.75, 0.65)))), 2.0)
-                      + 0.16 * pow(max(0.0, dot(norm, normalize(vec2(0.75, -0.65)))), 2.0);
-    vec3 finalRgb = mix(glass, vec3(0.88, 0.91, 0.97), rim * spec);
+    float spec = 0.14 + 0.28 * endFactor
+                      + 0.20 * pow(max(0.0, dot(norm, normalize(vec2(-0.65, 0.75)))), 2.0)
+                      + 0.16 * pow(max(0.0, dot(norm, normalize(vec2(0.65, -0.75)))), 2.0);
+    vec3 finalRgb = mix(glass, vec3(0.90, 0.93, 0.98), rim * clamp(spec, 0.0, 0.72));
 
     fragColor = vec4(finalRgb, mask * 0.97);
 })";
