@@ -29,7 +29,7 @@ using namespace std::chrono_literals;
 
 constexpr std::int64_t kMicrosPerSecond = 1'000'000;
 constexpr std::int64_t kRenderAheadUs = 10'000; // Present frames this early to hit vsync.
-constexpr std::int64_t kLateDropUs = 100'000;   // Frames later than this are skipped.
+constexpr std::int64_t kLateDropUs = 250'000;   // Frames later than this are skipped.
 constexpr auto kIdleWait = 4ms;
 constexpr auto kPausedWait = 15ms;
 constexpr std::int32_t kReaderMaxImages = 4; // Codec working set plus one held by the UI.
@@ -1202,6 +1202,7 @@ void Player::decodeLoop(Session& session) {
     std::int64_t audioDiscardUs = 0;
     std::int64_t videoDiscardUs = 0;
     bool firstFrameShown = false;
+    int consecutiveLateDrops = 0;
 
     while (!session.stopRequested) {
         bool progressed = false;
@@ -1407,11 +1408,14 @@ void Player::decodeLoop(Session& session) {
                 AMediaCodec_releaseOutputBuffer(videoCodec, index, !m_videoHidden); // Poster.
                 video.pending.index = -1;
                 firstFrameShown = true;
+                consecutiveLateDrops = 0;
             } else if (session.clockBaseUs >= 0) {
                 const std::int64_t clock = session.clockUs();
                 if (video.pending.presentationUs <= clock + kRenderAheadUs) {
                     const bool late = video.pending.presentationUs < clock - kLateDropUs;
-                    AMediaCodec_releaseOutputBuffer(videoCodec, index, !late && !m_videoHidden);
+                    const bool drop = late && consecutiveLateDrops < 3;
+                    consecutiveLateDrops = drop ? consecutiveLateDrops + 1 : 0;
+                    AMediaCodec_releaseOutputBuffer(videoCodec, index, !drop && !m_videoHidden);
                     video.pending.index = -1;
                     progressed = true;
                 }
