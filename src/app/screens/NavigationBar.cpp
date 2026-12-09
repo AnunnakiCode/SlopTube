@@ -94,13 +94,13 @@ void main() {
 
     // Deep smoked-glass charcoal tint + subtle vertical gloss.
     float topSheen = smoothstep(0.55, 0.0, vUv.y) * 0.045;
-    vec3 glass = mix(sum, vec3(0.055, 0.058, 0.070), 0.73) + vec3(topSheen);
+    vec3 glass = mix(sum, vec3(0.090, 0.095, 0.110), 0.58) + vec3(topSheen);
 
     // Specular curved glass rim: crisper glint on top-left and bottom-right curves.
     float rim = 1.0 - smoothstep(0.0, uBorderPx, abs(d));
     vec2 norm = normalize((posPx - halfSize) / max(halfSize, vec2(1.0)));
-    float spec = 0.20 + 0.34 * pow(max(0.0, dot(norm, normalize(vec2(-0.75, 0.65)))), 2.0)
-                      + 0.24 * pow(max(0.0, dot(norm, normalize(vec2(0.75, -0.65)))), 2.0);
+    float spec = 0.15 + 0.24 * pow(max(0.0, dot(norm, normalize(vec2(-0.75, 0.65)))), 2.0)
+                      + 0.16 * pow(max(0.0, dot(norm, normalize(vec2(0.75, -0.65)))), 2.0);
     vec3 finalRgb = mix(glass, vec3(0.88, 0.91, 0.97), rim * spec);
 
     fragColor = vec4(finalRgb, mask * 0.97);
@@ -272,7 +272,7 @@ void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
     const ImVec2 areaMax{origin.x + width, origin.y + height + m_insets.bottom};
 
     const ImU32 fadeTop = IM_COL32(0x0f, 0x0f, 0x0f, 0x00);
-    const ImU32 fadeBot = IM_COL32(0x0f, 0x0f, 0x0f, 0xd8);
+    const ImU32 fadeBot = IM_COL32(0x0f, 0x0f, 0x0f, 0x50);
     dl->AddRectFilledMultiColor({origin.x, origin.y - c.dp(18)}, areaMax, fadeTop, fadeTop, fadeBot,
                                 fadeBot);
 
@@ -286,7 +286,7 @@ void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
     g_glass.pillMin = pillMin;
     g_glass.pillMax = pillMax;
     g_glass.radiusPx = pillR;
-    g_glass.borderPx = c.dp(1.35f);
+    g_glass.borderPx = c.dp(1.20f);
     g_glass.blurPx = c.dp(19.0f);
     g_glass.displayW = ImGui::GetIO().DisplaySize.x;
     g_glass.displayH = ImGui::GetIO().DisplaySize.y;
