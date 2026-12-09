@@ -601,6 +601,8 @@ struct Player::Session {
     std::mutex switchMutex;
     std::condition_variable switchChanged;
     std::optional<std::size_t> requested;
+    std::optional<std::size_t> requestedAudio;
+    std::atomic<std::size_t> playingAudio = 0;
     std::unique_ptr<Input> prepared;
     std::size_t preparedQuality = 0;
     std::int64_t preparedAtUs = 0;
@@ -714,6 +716,16 @@ std::size_t Player::preferredQuality(const innertube::Streams& streams,
 
 std::unique_ptr<Player::Session> Player::start(innertube::Player info, bool paused) {
     auto streams = innertube::selectStreams(info, {.maxLines = kMaxDecodableLines});
+    std::size_t initialAudio = 0;
+    if (!m_preferredAudioId.empty()) {
+        for (std::size_t i = 0; i < streams.audioTracks.size(); ++i) {
+            if (streams.audioTracks[i].id == m_preferredAudioId) {
+                streams.audio = streams.audioTracks[i].audio;
+                initialAudio = i;
+                break;
+            }
+        }
+    }
     if (!streams.audio && streams.qualities.size() > 1) {
         streams.qualities.resize(1); // Switching muxed streams would restart audio too.
     }
@@ -722,6 +734,7 @@ std::unique_ptr<Player::Session> Player::start(innertube::Player info, bool paus
     }
     const std::size_t quality = preferredQuality(streams, info);
     auto session = std::make_unique<Session>(std::move(info), std::move(streams), quality, paused);
+    session->playingAudio = initialAudio;
     Session& running = *session;
     running.audio.setSpeed(paused || running.info.details.live ? 1 : m_speed.load());
     running.decoder = std::thread([this, &running] {
@@ -845,6 +858,38 @@ std::optional<std::size_t> Player::currentQuality() const {
         return std::nullopt;
     }
     return m_session->target.load();
+}
+
+std::span<const innertube::AudioTrack> Player::audioTracks() const {
+    if (!m_session) {
+        return {};
+    }
+    return m_session->streams.audioTracks;
+}
+
+std::optional<std::size_t> Player::currentAudioTrack() const {
+    if (!m_session || m_session->streams.audioTracks.empty()) {
+        return std::nullopt;
+    }
+    const std::size_t idx = m_session->playingAudio.load();
+    if (idx < m_session->streams.audioTracks.size()) {
+        return idx;
+    }
+    return std::nullopt;
+}
+
+void Player::selectAudioTrack(std::size_t track) {
+    if (!m_session || track >= m_session->streams.audioTracks.size()) {
+        return;
+    }
+    m_preferredAudioId = m_session->streams.audioTracks[track].id;
+    m_session->streams.audio = m_session->streams.audioTracks[track].audio;
+    m_session->playingAudio = track;
+    {
+        const std::scoped_lock lock(m_session->switchMutex);
+        m_session->requestedAudio = track;
+    }
+    m_session->switchChanged.notify_all();
 }
 
 void Player::selectQuality(std::optional<std::size_t> quality) {
@@ -1189,6 +1234,34 @@ void Player::decodeLoop(Session& session) {
             audioDiscardUs = target;
             videoDiscardUs = target;
             firstFrameShown = false;
+        }
+
+        std::optional<std::size_t> reqAudio;
+        {
+            const std::scoped_lock lock(session.switchMutex);
+            if (session.requestedAudio) {
+                reqAudio = session.requestedAudio;
+                session.requestedAudio.reset();
+            }
+        }
+        if (reqAudio && *reqAudio < session.streams.audioTracks.size() && audioInput &&
+            !session.info.details.live) {
+            const auto& afmt = session.info.formats[session.streams.audioTracks[*reqAudio].audio];
+            if (auto newAudio = openInput(afmt, session)) {
+                AMediaExtractor* aex = newAudio->demuxer();
+                if (const auto atrack = findTrack(aex, "audio/")) {
+                    const std::int64_t nowUs = session.clockUs();
+                    AMediaExtractor_seekTo(aex, nowUs, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
+                    audio.drop();
+                    audio.codec.reset();
+                    if (startDecoder(audio, aex, *atrack, nullptr)) {
+                        const std::scoped_lock lock(session.switchMutex);
+                        session.retired.push_back(std::move(audioInput));
+                        audioInput = std::move(newAudio);
+                        session.switchChanged.notify_all();
+                    }
+                }
+            }
         }
 
         // Swap in a video stream of another quality, opened by the loader at about this time.
