@@ -6,6 +6,7 @@
 #include <android/imagedecoder.h>
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace sloptube::app {
@@ -15,13 +16,14 @@ struct Decoded {
     std::vector<std::uint8_t> pixels;
     int width = 0;
     int height = 0;
+    ImU32 ambientColor = 0;
 };
 
 namespace {
 
 // 480x360 frame that every video has; the 16:9 picture sits inside its letterbox.
 constexpr std::string_view kThumbnailPrefix = "https://i.ytimg.com/vi/";
-constexpr std::string_view kThumbnailSuffix = "/maxresdefault.jpg";
+constexpr std::string_view kThumbnailSuffix = "/hqdefault.jpg";
 
 // Avatar URLs carry their size as "=s<pixels>" followed by more options or the end.
 constexpr std::string_view kAvatarSizeMarker = "=s";
@@ -51,7 +53,82 @@ bool decode(const std::string& encoded, int maxWidth, Decoded& out) {
     const bool ok = AImageDecoder_decodeImage(decoder, out.pixels.data(), stride,
                                               out.pixels.size()) == ANDROID_IMAGE_DECODER_SUCCESS;
     AImageDecoder_delete(decoder);
-    return ok && stride == static_cast<std::size_t>(out.width) * 4;
+    if (!ok || stride != static_cast<std::size_t>(out.width) * 4) {
+        return false;
+    }
+    if (out.width > 8 && out.height > 8) {
+        const int yStart = out.height * 14 / 100;
+        const int yEnd = out.height * 86 / 100;
+        const int xStart = out.width * 6 / 100;
+        const int xEnd = out.width * 94 / 100;
+        const int step = std::max(1, out.width / 24);
+        double sumR = 0.0;
+        double sumG = 0.0;
+        double sumB = 0.0;
+        double totalWeight = 0.0;
+        for (int y = yStart; y < yEnd; y += step) {
+            const std::size_t row = static_cast<std::size_t>(y) * stride;
+            for (int x = xStart; x < xEnd; x += step) {
+                const std::size_t idx = row + static_cast<std::size_t>(x) * 4;
+                const float r = static_cast<float>(out.pixels[idx]) / 255.0f;
+                const float g = static_cast<float>(out.pixels[idx + 1]) / 255.0f;
+                const float b = static_cast<float>(out.pixels[idx + 2]) / 255.0f;
+                const float mx = std::max({r, g, b});
+                const float mn = std::min({r, g, b});
+                const float l = (mx + mn) * 0.5f;
+                const float d = mx - mn;
+                const float s = d <= 0.0001f ? 0.0f : d / (1.0f - std::abs(2.0f * l - 1.0f));
+                const float mid = 1.0f - std::abs(l - 0.5f) * 2.0f;
+                const double w =
+                    (l < 0.06f || l > 0.97f) ? 0.02 : (0.12 + static_cast<double>(s * mid));
+                sumR += static_cast<double>(out.pixels[idx]) * w;
+                sumG += static_cast<double>(out.pixels[idx + 1]) * w;
+                sumB += static_cast<double>(out.pixels[idx + 2]) * w;
+                totalWeight += w;
+            }
+        }
+        if (totalWeight > 0.0) {
+            const float rf = static_cast<float>(sumR / totalWeight) / 255.0f;
+            const float gf = static_cast<float>(sumG / totalWeight) / 255.0f;
+            const float bf = static_cast<float>(sumB / totalWeight) / 255.0f;
+            const float mx = std::max({rf, gf, bf});
+            const float mn = std::min({rf, gf, bf});
+            float l = (mx + mn) * 0.5f;
+            const float d = mx - mn;
+            float s = d <= 0.0001f ? 0.0f : d / (1.0f - std::abs(2.0f * l - 1.0f));
+            float h = 0.0f;
+            if (d > 0.0001f) {
+                if (mx == rf) {
+                    h = (gf - bf) / d + (gf < bf ? 6.0f : 0.0f);
+                } else if (mx == gf) {
+                    h = (bf - rf) / d + 2.0f;
+                } else {
+                    h = (rf - gf) / d + 4.0f;
+                }
+                h /= 6.0f;
+            }
+            s = std::min(s * 1.35f, 0.90f);
+            l = std::clamp(l, 0.28f, 0.44f);
+            const float q = l < 0.5f ? l * (1.0f + s) : l + s - l * s;
+            const float p2 = 2.0f * l - q;
+            const auto hue2rgb = [&](float t) -> float {
+                if (t < 0.0f) t += 1.0f;
+                if (t > 1.0f) t -= 1.0f;
+                if (t < 1.0f / 6.0f) return p2 + (q - p2) * 6.0f * t;
+                if (t < 0.5f) return q;
+                if (t < 2.0f / 3.0f) return p2 + (q - p2) * (2.0f / 3.0f - t) * 6.0f;
+                return p2;
+            };
+            const float outR = s <= 0.0001f ? l : hue2rgb(h + 1.0f / 3.0f);
+            const float outG = s <= 0.0001f ? l : hue2rgb(h);
+            const float outB = s <= 0.0001f ? l : hue2rgb(h - 1.0f / 3.0f);
+            out.ambientColor = IM_COL32(static_cast<int>(std::clamp(outR * 255.0f, 0.0f, 255.0f)),
+                                        static_cast<int>(std::clamp(outG * 255.0f, 0.0f, 255.0f)),
+                                        static_cast<int>(std::clamp(outB * 255.0f, 0.0f, 255.0f)),
+                                        255);
+        }
+    }
+    return true;
 }
 
 } // namespace
@@ -135,22 +212,6 @@ const Texture* Thumbnails::get(const std::string& url, int maxWidth) {
             return;
         }
         auto response = http.send({.url = url});
-        if ((!response || !response->ok()) && url.ends_with(kThumbnailSuffix) &&
-            !cancelled->load()) {
-            const std::string_view base =
-                std::string_view(url).substr(0, url.size() - kThumbnailSuffix.size());
-            for (const std::string_view fallback : {"/sddefault.jpg", "/hqdefault.jpg"}) {
-                if (cancelled->load()) {
-                    return;
-                }
-                std::string fallbackUrl(base);
-                fallbackUrl += fallback;
-                response = http.send({.url = fallbackUrl});
-                if (response && response->ok()) {
-                    break;
-                }
-            }
-        }
         auto decoded = std::make_shared<Decoded>();
         if (!response || !response->ok() || cancelled->load() ||
             !decode(response->body, width, *decoded)) {
@@ -182,6 +243,7 @@ void Thumbnails::upload(const std::string& url, const Decoded& decoded) {
                  GL_UNSIGNED_BYTE, decoded.pixels.data());
     texture.width = decoded.width;
     texture.height = decoded.height;
+    texture.ambientColor = decoded.ambientColor;
     texture.readyAt = std::chrono::steady_clock::now();
 }
 
