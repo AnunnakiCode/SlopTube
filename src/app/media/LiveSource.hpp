@@ -5,11 +5,12 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
-#include <deque>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace sloptube::http {
 class Client;
@@ -32,7 +33,7 @@ struct Segment {
     std::string data;
 };
 
-// The segments of a live stream ("&sq=<n>" URLs), fetched in order by a background thread a few
+// The segments of a live stream ("&sq=<n>" URLs), fetched in order by background threads a few
 // segments ahead of the one being demuxed.
 class LiveSource : public Source {
 public:
@@ -59,23 +60,30 @@ public:
     void setBriefReadAhead(bool brief) override;
 
 private:
-    void fetchLoop();
+    void fetchLoop(int workerId);
     // The live edge's sequence number, or -1.
     [[nodiscard]] std::int64_t headSequence() const;
+    [[nodiscard]] std::optional<std::string> fetchSegment(std::int64_t sequence,
+                                                          std::int64_t requestNumber) const;
 
     const http::Client& m_http;
     std::string m_url;
-    std::int64_t m_next; // Sequence number of the next segment to fetch; -1 until known.
+    std::int64_t m_initial;
     int m_maxMisses;
 
     mutable std::mutex m_mutex;
     std::condition_variable m_changed;
-    std::deque<Segment> m_ready;
+    std::int64_t m_nextConsume = -1;
+    std::int64_t m_nextFetch = -1;
+    std::int64_t m_requestNumber = 1;
+    std::ptrdiff_t m_inFlight = 0;
+    bool m_initialized = false;
+    std::map<std::int64_t, std::string> m_ready;
     bool m_ended = false;
     bool m_brief = false;
     std::atomic<bool> m_cancelled = false;
     std::atomic<std::int64_t> m_edge = -1;
-    std::thread m_fetcher;
+    std::vector<std::thread> m_fetchers;
 };
 
 } // namespace sloptube::app::media
