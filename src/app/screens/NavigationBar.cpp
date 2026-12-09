@@ -37,7 +37,7 @@ constexpr float kPillInsetY = 5.0f;   // dp vertical inset for active tab pill
 constexpr float kAvatarRing = 1.5f;   // dp
 constexpr float kRingGap = 1.5f;      // dp
 
-constexpr ImU32 kActivePillFill = IM_COL32(0xff, 0xff, 0xff, 0x0d);
+constexpr ImU32 kActivePillFill = IM_COL32(0xff, 0xff, 0xff, 0x1a);
 constexpr ImU32 kPressedPillFill = IM_COL32(0xff, 0xff, 0xff, 0x08);
 constexpr ImU32 kActiveCoral = IM_COL32(0xff, 0x45, 0x3a, 0xff);
 
@@ -92,9 +92,10 @@ void main() {
         sum += texture(uBackdrop, uvOut).rgb * (0.40 / 8.0);
     }
 
-    // Deep smoked-glass charcoal tint + subtle vertical gloss.
-    float topSheen = smoothstep(0.55, 0.0, vUv.y) * 0.045;
-    vec3 glass = mix(sum, vec3(0.090, 0.095, 0.110), 0.58) + vec3(topSheen);
+    // Frosted milky-smoke translucent glass: lets blurred backdrop shine through clearly.
+    float topSheen = smoothstep(0.65, 0.0, vUv.y) * 0.065;
+    vec3 frosted = sum * 1.10 + vec3(0.055);
+    vec3 glass = mix(frosted, vec3(0.145, 0.155, 0.175), 0.44) + vec3(topSheen);
 
     // Specular curved glass rim: crisper glint on top-left and bottom-right curves.
     float rim = 1.0 - smoothstep(0.0, uBorderPx, abs(d));
@@ -272,7 +273,7 @@ void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
     const ImVec2 areaMax{origin.x + width, origin.y + height + m_insets.bottom};
 
     const ImU32 fadeTop = IM_COL32(0x0f, 0x0f, 0x0f, 0x00);
-    const ImU32 fadeBot = IM_COL32(0x0f, 0x0f, 0x0f, 0x50);
+    const ImU32 fadeBot = IM_COL32(0x0f, 0x0f, 0x0f, 0x18);
     dl->AddRectFilledMultiColor({origin.x, origin.y - c.dp(18)}, areaMax, fadeTop, fadeTop, fadeBot,
                                 fadeBot);
 
