@@ -883,7 +883,6 @@ void Player::selectAudioTrack(std::size_t track) {
         return;
     }
     m_preferredAudioId = m_session->streams.audioTracks[track].id;
-    m_session->streams.audio = m_session->streams.audioTracks[track].audio;
     m_session->playingAudio = track;
     {
         const std::scoped_lock lock(m_session->switchMutex);
