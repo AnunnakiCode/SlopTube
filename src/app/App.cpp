@@ -1555,8 +1555,8 @@ void App::drawFeed(Frame& frame, std::shared_ptr<Feed> feed, ItemStyle style, Im
             if (!feed->scroller.moving() &&
                 (frame.now - m_previewCandidateAt) >= std::chrono::milliseconds(450)) {
                 m_previewFetchingId = m_previewCandidateId;
-                m_tasks.run([this, id = m_previewCandidateId, cookies = m_youtubeCookies] {
-                    auto res = m_api.player(id, cookies);
+                m_tasks.run([this, id = m_previewCandidateId] {
+                    auto res = m_api.player(id);
                     m_tasks.post([this, id, res = std::move(res)]() mutable {
                         if (m_previewFetchingId == id) {
                             m_previewFetchingId.clear();
