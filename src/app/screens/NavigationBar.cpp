@@ -1,6 +1,6 @@
-// Floating Liquid Glass bottom navigation bar: 4 stretched tabs (Home, Shorts, Subscriptions,
-// You) inside a dark slate-blue translucent glass capsule with specular rim and coral-red active
-// highlight.
+// Floating Liquid Glass bottom navigation bar matching the dark smoked-glass capsule design:
+// 4 stretched tabs (Home, Shorts, Subscriptions, You), deep dark translucent charcoal fill,
+// subtle neutral glass rim, borderless frosted active pill, and coral-red active highlight.
 
 #include "app/App.hpp"
 #include "app/ui/Strings.hpp"
@@ -28,18 +28,18 @@ constexpr std::array kSlots{
 };
 
 constexpr float kBarMarginX = 12.0f;  // dp
-constexpr float kBarTopLift = 4.0f;   // dp, floats slightly above the reserved bar band
+constexpr float kBarTopLift = 10.0f;  // dp, gives the capsule a plush ~56dp height
 constexpr float kBarBottomPad = 2.0f; // dp above gesture inset
-constexpr float kPillInset = 4.0f;    // dp padding inside the outer capsule for active pill
+constexpr float kPillInsetX = 6.0f;   // dp horizontal inset inside outer capsule
+constexpr float kPillInsetY = 5.0f;   // dp vertical inset for active tab pill
 constexpr float kAvatarRing = 1.5f;   // dp
 constexpr float kRingGap = 1.5f;      // dp
 
-constexpr ImU32 kGlassBase = IM_COL32(0x16, 0x1e, 0x2a, 0xe8);
-constexpr ImU32 kGlassTopSheen = IM_COL32(0x7c, 0x98, 0xb8, 0x24);
-constexpr ImU32 kGlassBorder = IM_COL32(0xc4, 0xd8, 0xee, 0x6e);
-constexpr ImU32 kGlassTopRim = IM_COL32(0xff, 0xff, 0xff, 0x36);
-constexpr ImU32 kActivePillFill = IM_COL32(0xff, 0xff, 0xff, 0x1a);
-constexpr ImU32 kActivePillBorder = IM_COL32(0xff, 0xff, 0xff, 0x24);
+constexpr ImU32 kGlassBase = IM_COL32(0x14, 0x15, 0x18, 0xf2);
+constexpr ImU32 kGlassInnerGlow = IM_COL32(0xff, 0xff, 0xff, 0x0a);
+constexpr ImU32 kGlassBorder = IM_COL32(0xff, 0xff, 0xff, 0x2c);
+constexpr ImU32 kActivePillFill = IM_COL32(0xff, 0xff, 0xff, 0x12);
+constexpr ImU32 kPressedPillFill = IM_COL32(0xff, 0xff, 0xff, 0x0c);
 constexpr ImU32 kActiveCoral = IM_COL32(0xff, 0x45, 0x3a, 0xff);
 
 } // namespace
@@ -50,10 +50,11 @@ void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
     const float height = c.dp(theme::kBottomBarHeight);
     const ImVec2 areaMax{origin.x + width, origin.y + height + m_insets.bottom};
 
-    const bool inShorts = (m_tab == Tab::Shorts);
-    const ImU32 fadeTop = inShorts ? IM_COL32(0x0f, 0x0f, 0x0f, 0x00) : IM_COL32(0x0f, 0x0f, 0x0f, 0x00);
-    const ImU32 fadeBot = inShorts ? IM_COL32(0x0f, 0x0f, 0x0f, 0xd8) : IM_COL32(0x0f, 0x0f, 0x0f, 0xd8);
-    dl->AddRectFilledMultiColor({origin.x, origin.y - c.dp(10)}, areaMax, fadeTop, fadeTop, fadeBot,
+    // Subtle bottom vignette so content behind the floating capsule fades cleanly into the gesture
+    // bar without a hard edge.
+    const ImU32 fadeTop = IM_COL32(0x0f, 0x0f, 0x0f, 0x00);
+    const ImU32 fadeBot = IM_COL32(0x0f, 0x0f, 0x0f, 0xe8);
+    dl->AddRectFilledMultiColor({origin.x, origin.y - c.dp(14)}, areaMax, fadeTop, fadeTop, fadeBot,
                                 fadeBot);
 
     const float padX = c.dp(kBarMarginX);
@@ -63,27 +64,26 @@ void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
     const float pillH = pillMax.y - pillMin.y;
     const float pillR = pillH * 0.5f;
 
-    // Outer Liquid Glass capsule: translucent slate-blue base + upper glossy sheen + specular rim.
+    // Deep smoked-glass capsule without harsh horizontal seams.
     dl->AddRectFilled(pillMin, pillMax, kGlassBase, pillR, ImDrawFlags_RoundCornersAll);
-    dl->AddRectFilled(pillMin, {pillMax.x, pillMin.y + pillH * 0.50f}, kGlassTopSheen, pillR,
-                      ImDrawFlags_RoundCornersTop);
-    dl->AddRect(pillMin, pillMax, kGlassBorder, pillR, c.dp(1.2f), ImDrawFlags_RoundCornersAll);
-    dl->AddRect({pillMin.x + c.dp(1.2f), pillMin.y + c.dp(1.2f)},
-                {pillMax.x - c.dp(1.2f), pillMax.y - c.dp(1.2f)}, kGlassTopRim,
-                std::max(0.0f, pillR - c.dp(1.2f)), c.dp(0.8f), ImDrawFlags_RoundCornersTop);
+    dl->AddRectFilled({pillMin.x + c.dp(1.0f), pillMin.y + c.dp(1.0f)},
+                      {pillMax.x - c.dp(1.0f), pillMax.y - c.dp(1.0f)}, kGlassInnerGlow,
+                      std::max(0.0f, pillR - c.dp(1.0f)), ImDrawFlags_RoundCornersAll);
+    dl->AddRect(pillMin, pillMax, kGlassBorder, pillR, c.dp(1.0f), ImDrawFlags_RoundCornersAll);
 
     const auto accounts = m_session.accounts();
-    const float inset = c.dp(kPillInset);
-    const float innerW = pillW - inset * 2.0f;
+    const float insetX = c.dp(kPillInsetX);
+    const float insetY = c.dp(kPillInsetY);
+    const float innerW = pillW - insetX * 2.0f;
     const float slotW = innerW / static_cast<float>(kSlots.size());
     const float iconY = pillMin.y + pillH * 0.37f;
-    const float labelY = pillMin.y + pillH * 0.77f;
+    const float labelY = pillMin.y + pillH * 0.76f;
 
     for (std::size_t index = 0; index < kSlots.size(); ++index) {
         const NavSlot& item = kSlots[index];
-        const float x = pillMin.x + inset + slotW * static_cast<float>(index);
-        const ImVec2 slotMin{x, pillMin.y + inset};
-        const ImVec2 slotMax{x + slotW, pillMax.y - inset};
+        const float x = pillMin.x + insetX + slotW * static_cast<float>(index);
+        const ImVec2 slotMin{x + c.dp(2.0f), pillMin.y + insetY};
+        const ImVec2 slotMax{x + slotW - c.dp(2.0f), pillMax.y - insetY};
         const float centerX = x + slotW * 0.5f;
 
         const bool selected = (m_tab == item.tab);
@@ -91,13 +91,8 @@ void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
         const float slotR = (slotMax.y - slotMin.y) * 0.5f;
 
         if (selected || pressed) {
-            dl->AddRectFilled(slotMin, slotMax,
-                              selected ? kActivePillFill : IM_COL32(0xff, 0xff, 0xff, 0x10),
+            dl->AddRectFilled(slotMin, slotMax, selected ? kActivePillFill : kPressedPillFill,
                               slotR, ImDrawFlags_RoundCornersAll);
-            if (selected) {
-                dl->AddRect(slotMin, slotMax, kActivePillBorder, slotR, c.dp(0.8f),
-                            ImDrawFlags_RoundCornersAll);
-            }
             if (pressed) {
                 frame.animating = true;
             }
