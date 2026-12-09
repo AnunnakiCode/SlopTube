@@ -1202,7 +1202,7 @@ void Player::decodeLoop(Session& session) {
     std::int64_t audioDiscardUs = 0;
     std::int64_t videoDiscardUs = 0;
     bool firstFrameShown = false;
-    std::int64_t lastVideoUs = -1;
+    std::int64_t lastRenderedUs = -1;
 
     while (!session.stopRequested) {
         bool progressed = false;
@@ -1321,11 +1321,7 @@ void Player::decodeLoop(Session& session) {
             firstFrameShown = false; // The next frame is shown at once, paused or not.
         }
         const bool paused = session.paused;
-        const bool videoWaitingSegment =
-            session.info.details.live && main && main->live && main->exhausted() &&
-            !main->live->ended() && video.pending.index < 0 && lastVideoUs >= 0 &&
-            session.clockBaseUs >= 0 && session.clockUs() - lastVideoUs > 350'000;
-        session.audio.setRunning(!paused && session.clockBaseUs >= 0 && !videoWaitingSegment);
+        session.audio.setRunning(!paused && session.clockBaseUs >= 0);
 
         // Feed compressed samples to the decoders.
         if (main) {
@@ -1410,25 +1406,22 @@ void Player::decodeLoop(Session& session) {
                 progressed = true;
             } else if (!firstFrameShown) {
                 AMediaCodec_releaseOutputBuffer(videoCodec, index, !m_videoHidden); // Poster.
-                lastVideoUs = video.pending.presentationUs;
+                if (session.clockBaseUs >= 0) {
+                    lastRenderedUs = session.clockUs();
+                }
                 video.pending.index = -1;
                 firstFrameShown = true;
             } else if (session.clockBaseUs >= 0) {
                 const std::int64_t clock = session.clockUs();
-                if (session.info.details.live && main && main->live &&
-                    video.pending.presentationUs < clock - 500'000) {
-                    video.drop();
-                    AMediaCodec_flush(videoCodec);
-                    video.reset();
-                    AMediaExtractor_seekTo(main->demuxer(), clock,
-                                           AMEDIAEXTRACTOR_SEEK_NEXT_SYNC);
-                    videoDiscardUs = clock;
-                    firstFrameShown = false;
-                    progressed = true;
-                } else if (video.pending.presentationUs <= clock + kRenderAheadUs) {
+                if (video.pending.presentationUs <= clock + kRenderAheadUs) {
                     const bool late = video.pending.presentationUs < clock - kLateDropUs;
-                    AMediaCodec_releaseOutputBuffer(videoCodec, index, !late && !m_videoHidden);
-                    lastVideoUs = video.pending.presentationUs;
+                    const bool show = !m_videoHidden &&
+                                      (!late || lastRenderedUs < 0 ||
+                                       clock - lastRenderedUs >= 200'000);
+                    if (show) {
+                        lastRenderedUs = clock;
+                    }
+                    AMediaCodec_releaseOutputBuffer(videoCodec, index, show);
                     video.pending.index = -1;
                     progressed = true;
                 }
@@ -1438,7 +1431,7 @@ void Player::decodeLoop(Session& session) {
         const bool videoDone = !video.active() || (video.outputEnded && video.pending.index < 0);
         const bool ended =
             audio.outputEnded && audio.pending.index < 0 && session.audio.drained() && videoDone;
-        session.buffering = !paused && !ended && ((!audio.inputEnded && session.audio.drained()) || videoWaitingSegment);
+        session.buffering = !paused && !ended && !audio.inputEnded && session.audio.drained();
         if (ended) {
             session.state = PlayerState::Ended;
         } else if (session.clockBaseUs >= 0) {
