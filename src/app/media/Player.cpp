@@ -158,6 +158,8 @@ public:
     }
 
     // Called while the stream is stopped, so the callback is not running.
+    void setMuted(bool muted) { m_muted.store(muted, std::memory_order_relaxed); }
+
     void resetClock() {
         m_consumedFrames = 0;
         m_mediaFrames = 0;
@@ -177,7 +179,7 @@ private:
                 self.m_stretch.render(static_cast<std::int16_t*>(audioData),
                                       static_cast<std::size_t>(frames), self.m_speed, self.m_read);
         });
-        if (!rendered) {
+        if (!rendered || self.m_muted.load(std::memory_order_relaxed)) {
             std::fill_n(static_cast<std::int16_t*>(audioData),
                         static_cast<std::size_t>(frames) *
                             static_cast<std::size_t>(self.m_channels),
@@ -192,6 +194,7 @@ private:
     TimeStretch m_stretch;
     TimeStretch::Read m_read;
     std::atomic<float> m_speed = 1;
+    std::atomic<bool> m_muted = false;
     double m_mediaFrames = 0; // Input frames played, owned by the callback.
     std::atomic<std::int64_t> m_consumedFrames = 0;
     std::int32_t m_sampleRate = 0;
@@ -515,8 +518,6 @@ struct Player::Session {
     std::atomic<std::int64_t> anchorUs = 0;     // Position shown while the clock is stopped.
     std::atomic<std::size_t> target;            // Quality selected most recently.
     std::atomic<std::size_t> playing;           // Quality of the video stream being decoded.
-    std::atomic<std::size_t> audioTarget{0};    // Audio track selected most recently.
-    std::atomic<std::size_t> audioPlaying{0};   // Audio track currently being decoded.
     std::atomic<bool> stopRequested = false;
     std::int64_t segmentUs = 0; // Live: media time of a segment.
     std::int64_t dvrUs = 0;     // Live: how far behind the edge playback can go.
@@ -603,10 +604,6 @@ struct Player::Session {
     std::unique_ptr<Input> prepared;
     std::size_t preparedQuality = 0;
     std::int64_t preparedAtUs = 0;
-    std::optional<std::size_t> audioRequested;
-    std::unique_ptr<Input> preparedAudio;
-    std::size_t preparedAudioTrack = 0;
-    std::int64_t preparedAudioAtUs = 0;
     std::vector<std::unique_ptr<Input>> retired; // Destroyed by the loader: joining blocks.
 
     std::thread decoder;
@@ -695,6 +692,7 @@ bool Player::promote(std::string_view videoId) {
     close();
     m_session = std::move(m_standby);
     m_session->audio.setSpeed(m_session->info.details.live ? 1 : m_speed.load());
+    m_session->audio.setMuted(m_muted.load(std::memory_order_relaxed));
     m_session->setStandby(false);
     m_session->paused = false;
     m_failed = false;
@@ -721,22 +719,6 @@ std::unique_ptr<Player::Session> Player::start(innertube::Player info, bool paus
     }
     if (streams.qualities.empty()) {
         return nullptr;
-    }
-    for (const auto& f : info.formats) {
-        if (!f.hasVideo() && f.hasAudio()) {
-            __android_log_print(ANDROID_LOG_INFO, "SlopTubeAudio",
-                                "format itag=%d mime=%s trackId=%s name=%s default=%d len=%lld",
-                                f.itag, f.mimeType.c_str(), f.audioTrackId.c_str(),
-                                f.audioTrackName.c_str(), f.defaultAudio ? 1 : 0,
-                                static_cast<long long>(f.contentLength));
-        }
-    }
-    __android_log_print(ANDROID_LOG_INFO, "SlopTubeAudio", "audioTracks count=%zu",
-                        streams.audioTracks.size());
-    for (std::size_t i = 0; i < streams.audioTracks.size(); ++i) {
-        __android_log_print(ANDROID_LOG_INFO, "SlopTubeAudio", "track[%zu] id=%s label=%s",
-                            i, streams.audioTracks[i].id.c_str(),
-                            streams.audioTracks[i].label.c_str());
     }
     const std::size_t quality = preferredQuality(streams, info);
     auto session = std::make_unique<Session>(std::move(info), std::move(streams), quality, paused);
@@ -794,10 +776,18 @@ void Player::setPaused(bool paused) {
     }
 }
 
+void Player::setMuted(bool muted) {
+    m_muted.store(muted, std::memory_order_relaxed);
+    if (m_session) {
+        m_session->audio.setMuted(muted);
+    }
+}
+
 void Player::setSpeed(float speed) {
     m_speed = speed;
     if (m_session) {
         m_session->audio.setSpeed(m_session->info.details.live ? 1 : speed);
+        m_session->audio.setMuted(m_muted.load(std::memory_order_relaxed));
     }
 }
 
@@ -881,36 +871,6 @@ void Player::selectQuality(std::optional<std::size_t> quality) {
     m_session->switchChanged.notify_all();
 }
 
-std::span<const innertube::AudioTrack> Player::audioTracks() const {
-    if (!m_session) {
-        return {};
-    }
-    return m_session->streams.audioTracks;
-}
-
-std::optional<std::size_t> Player::currentAudioTrack() const {
-    if (!m_session || m_session->streams.audioTracks.empty()) {
-        return std::nullopt;
-    }
-    return m_session->audioTarget.load();
-}
-
-void Player::selectAudioTrack(std::size_t track) {
-    if (!m_session) {
-        return;
-    }
-    const auto& tracks = m_session->streams.audioTracks;
-    if (track >= tracks.size() || track == m_session->audioTarget.load()) {
-        return;
-    }
-    m_session->audioTarget = track;
-    {
-        const std::scoped_lock lock(m_session->switchMutex);
-        m_session->audioRequested = track;
-    }
-    m_session->switchChanged.notify_all();
-}
-
 bool Player::buffering() const {
     if (!m_session) {
         return false;
@@ -980,103 +940,62 @@ std::unique_ptr<Player::Input> Player::openInput(const innertube::Format& format
 void Player::loaderLoop(Session& session) {
     while (true) {
         std::optional<std::size_t> quality;
-        std::optional<std::size_t> audioTrack;
         std::vector<std::unique_ptr<Input>> retired;
         {
             std::unique_lock lock(session.switchMutex);
             session.switchChanged.wait(lock, [&] {
-                return session.stopRequested || session.requested || session.audioRequested ||
-                       !session.retired.empty();
+                return session.stopRequested || session.requested || !session.retired.empty();
             });
             if (session.stopRequested) {
                 return; // Pending inputs die with the session.
             }
             retired.swap(session.retired);
             quality = std::exchange(session.requested, std::nullopt);
-            audioTrack = std::exchange(session.audioRequested, std::nullopt);
         }
         retired.clear();
-
-        if (quality) {
-            const innertube::Format& format =
-                session.info.formats[session.streams.qualities[*quality].video];
-            const std::int64_t positionUs = session.clockUs();
-            const std::uint64_t generation = session.seekGeneration;
-            std::int64_t firstSegment = -1;
-            if (format.segmented()) {
-                const auto [sequence, startUs] = session.livePosition();
-                firstSegment = sequence >= 0 && positionUs < startUs ? sequence - 1 : sequence;
-            }
-            auto input = openInput(format, session, firstSegment);
-            const auto track =
-                input ? findTrack(input->demuxer(), "video/") : std::optional<std::int32_t>{};
-            if (!track) {
-                const std::scoped_lock lock(session.switchMutex);
-                if (!session.requested) {
-                    session.target = session.playing.load();
-                }
-            } else {
-                AMediaExtractor* extractor = input->demuxer();
-                AMediaExtractor_selectTrack(extractor, static_cast<std::size_t>(*track));
-                if (!format.segmented()) {
-                    AMediaExtractor_seekTo(extractor, positionUs, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
-                }
-                (void)AMediaExtractor_getSampleTime(extractor);
-
-                const std::scoped_lock lock(session.switchMutex);
-                if (session.requested) {
-                    session.retired.push_back(std::move(input));
-                } else if (generation != session.seekGeneration) {
-                    session.retired.push_back(std::move(input));
-                    session.requested = *quality;
-                } else {
-                    session.retired.push_back(std::move(session.prepared));
-                    session.prepared = std::move(input);
-                    session.preparedQuality = *quality;
-                    session.preparedAtUs = positionUs;
-                }
-            }
+        if (!quality) {
+            continue;
         }
 
-        if (audioTrack && *audioTrack < session.streams.audioTracks.size()) {
-            const innertube::Format& format =
-                session.info.formats[session.streams.audioTracks[*audioTrack].audio];
-            const std::int64_t positionUs = session.clockUs();
-            const std::uint64_t generation = session.seekGeneration;
-            std::int64_t firstSegment = -1;
-            if (format.segmented()) {
-                const auto [sequence, startUs] = session.livePosition();
-                firstSegment = sequence >= 0 && positionUs < startUs ? sequence - 1 : sequence;
+        const innertube::Format& format =
+            session.info.formats[session.streams.qualities[*quality].video];
+        const std::int64_t positionUs = session.clockUs();
+        const std::uint64_t generation = session.seekGeneration;
+        std::int64_t firstSegment = -1;
+        if (format.segmented()) {
+            // The segment holding the position: the audio's, or the one before when the audio
+            // has already moved past the position.
+            const auto [sequence, startUs] = session.livePosition();
+            firstSegment = sequence >= 0 && positionUs < startUs ? sequence - 1 : sequence;
+        }
+        auto input = openInput(format, session, firstSegment);
+        const auto track =
+            input ? findTrack(input->demuxer(), "video/") : std::optional<std::int32_t>{};
+        if (!track) {
+            const std::scoped_lock lock(session.switchMutex);
+            if (!session.requested) {
+                session.target = session.playing.load(); // Report what still plays.
             }
-            auto input = openInput(format, session, firstSegment);
-            const auto track =
-                input ? findTrack(input->demuxer(), "audio/") : std::optional<std::int32_t>{};
-            if (!track) {
-                const std::scoped_lock lock(session.switchMutex);
-                if (!session.audioRequested) {
-                    session.audioTarget = session.audioPlaying.load();
-                }
-            } else {
-                AMediaExtractor* extractor = input->demuxer();
-                AMediaExtractor_selectTrack(extractor, static_cast<std::size_t>(*track));
-                if (!format.segmented()) {
-                    AMediaExtractor_seekTo(extractor, positionUs, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
-                }
-                (void)AMediaExtractor_getSampleTime(extractor);
+            continue;
+        }
+        AMediaExtractor* extractor = input->demuxer();
+        AMediaExtractor_selectTrack(extractor, static_cast<std::size_t>(*track));
+        if (!format.segmented()) {
+            AMediaExtractor_seekTo(extractor, positionUs, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
+        }
+        (void)AMediaExtractor_getSampleTime(extractor); // Loads the first fragment here.
 
-                const std::scoped_lock lock(session.switchMutex);
-                if (session.audioRequested) {
-                    session.retired.push_back(std::move(input));
-                } else if (generation != session.seekGeneration) {
-                    session.retired.push_back(std::move(input));
-                    session.audioRequested = *audioTrack;
-                } else {
-                    session.retired.push_back(std::move(session.preparedAudio));
-                    session.preparedAudio = std::move(input);
-                    session.preparedAudioTrack = *audioTrack;
-                    session.preparedAudioAtUs = positionUs;
-                }
-            }
+        const std::scoped_lock lock(session.switchMutex);
+        if (session.requested) {
+            session.retired.push_back(std::move(input)); // Superseded while loading.
+        } else if (generation != session.seekGeneration) {
+            session.retired.push_back(std::move(input)); // A live seek moved away: again.
+            session.requested = *quality;
+        } else {
+            session.retired.push_back(std::move(session.prepared));
+            session.prepared = std::move(input);
+            session.preparedQuality = *quality;
+            session.preparedAtUs = positionUs;
         }
     }
 }
@@ -1239,10 +1158,6 @@ void Player::decodeLoop(Session& session) {
     std::int64_t audioDiscardUs = 0;
     std::int64_t videoDiscardUs = 0;
     bool firstFrameShown = false;
-    int droppedVideoFrames = 0;
-    std::int64_t lastLiveLogUs = 0;
-    std::int64_t lastLivePtsUs = -1;
-    std::int64_t lastLiveRenderUs = 0;
 
     while (!session.stopRequested) {
         bool progressed = false;
@@ -1300,11 +1215,8 @@ void Player::decodeLoop(Session& session) {
                 if (std::abs(nowUs - preparedAtUs) > kSwitchResyncUs) {
                     AMediaExtractor_seekTo(extractor, nowUs, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
                 }
-                videoDiscardUs = prepared->live ? 0 : nowUs;
+                videoDiscardUs = nowUs;
                 firstFrameShown = false;
-                droppedVideoFrames = 0;
-                lastLivePtsUs = -1;
-                lastLiveRenderUs = 0;
                 {
                     const std::scoped_lock lock(session.switchMutex);
                     session.retired.push_back(std::move(main));
@@ -1327,57 +1239,6 @@ void Player::decodeLoop(Session& session) {
                 session.retired.push_back(std::move(prepared));
                 if (!session.requested) {
                     session.target = session.playing.load();
-                }
-            }
-            progressed = true;
-        }
-
-        // Swap in an audio stream of another track, opened by the loader.
-        std::unique_ptr<Input> preparedAudio;
-        std::size_t preparedAudioTrack = 0;
-        std::int64_t preparedAudioAtUs = 0;
-        {
-            const std::scoped_lock lock(session.switchMutex);
-            if (session.preparedAudio) {
-                preparedAudio = std::move(session.preparedAudio);
-                preparedAudioTrack = session.preparedAudioTrack;
-                preparedAudioAtUs = session.preparedAudioAtUs;
-            }
-        }
-        if (preparedAudio && audio.active() && audioInput) {
-            AMediaExtractor* extractor = preparedAudio->demuxer();
-            const auto track = findTrack(extractor, "audio/");
-            audio.drop();
-            audio.codec.reset();
-            if (track && startDecoder(audio, extractor, *track, nullptr)) {
-                const std::int64_t nowUs = session.clockUs();
-                if (std::abs(nowUs - preparedAudioAtUs) > kSwitchResyncUs) {
-                    AMediaExtractor_seekTo(extractor, nowUs, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
-                }
-                const FormatPtr fmt(
-                    AMediaExtractor_getTrackFormat(extractor, static_cast<std::size_t>(*track)));
-                session.audio.open(formatInt(fmt.get(), AMEDIAFORMAT_KEY_SAMPLE_RATE),
-                                   formatInt(fmt.get(), AMEDIAFORMAT_KEY_CHANNEL_COUNT));
-                session.anchorUs = nowUs;
-                session.clockBaseUs = -1;
-                audioDiscardUs = nowUs;
-                {
-                    const std::scoped_lock lock(session.switchMutex);
-                    session.retired.push_back(std::move(audioInput));
-                }
-                session.switchChanged.notify_all();
-                audioInput = std::move(preparedAudio);
-                session.audioPlaying = preparedAudioTrack;
-            } else {
-                const auto oldTrack = findTrack(audioInput->demuxer(), "audio/");
-                if (oldTrack && startDecoder(audio, audioInput->demuxer(), *oldTrack, nullptr)) {
-                    AMediaExtractor_seekTo(audioInput->demuxer(), session.clockUs(),
-                                           AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
-                }
-                const std::scoped_lock lock(session.switchMutex);
-                session.retired.push_back(std::move(preparedAudio));
-                if (!session.audioRequested) {
-                    session.audioTarget = session.audioPlaying.load();
                 }
             }
             progressed = true;
@@ -1476,34 +1337,7 @@ void Player::decodeLoop(Session& session) {
                 firstFrameShown = true;
             } else if (session.clockBaseUs >= 0) {
                 const std::int64_t clock = session.clockUs();
-                if (main->live) {
-                    const std::int64_t nowSteady =
-                        std::chrono::duration_cast<std::chrono::microseconds>(
-                            std::chrono::steady_clock::now().time_since_epoch())
-                            .count();
-                    const std::int64_t pts = video.pending.presentationUs;
-                    const std::int64_t ptsDelta =
-                        (lastLivePtsUs >= 0 && pts > lastLivePtsUs &&
-                         pts - lastLivePtsUs < 250'000)
-                            ? (pts - lastLivePtsUs)
-                            : 0;
-                    const std::int64_t minElapsed = (ptsDelta * 90) / 100;
-                    const bool pacedReady =
-                        lastLiveRenderUs == 0 || (nowSteady - lastLiveRenderUs) >= minElapsed;
-                    if (pts <= clock + kRenderAheadUs && pacedReady) {
-                        bool late = pts < clock - 2'000'000;
-                        if (late && droppedVideoFrames >= 1) {
-                            late = false;
-                        }
-                        const bool render = !late && !m_videoHidden;
-                        droppedVideoFrames = render ? 0 : droppedVideoFrames + 1;
-                        AMediaCodec_releaseOutputBuffer(videoCodec, index, render);
-                        video.pending.index = -1;
-                        lastLivePtsUs = pts;
-                        lastLiveRenderUs = nowSteady;
-                        progressed = true;
-                    }
-                } else if (video.pending.presentationUs <= clock + kRenderAheadUs) {
+                if (video.pending.presentationUs <= clock + kRenderAheadUs) {
                     const bool late = video.pending.presentationUs < clock - kLateDropUs;
                     AMediaCodec_releaseOutputBuffer(videoCodec, index, !late && !m_videoHidden);
                     video.pending.index = -1;
@@ -1520,27 +1354,6 @@ void Player::decodeLoop(Session& session) {
             session.state = PlayerState::Ended;
         } else if (session.clockBaseUs >= 0) {
             session.state = paused ? PlayerState::Paused : PlayerState::Playing;
-        }
-
-        if (main && main->live) {
-            const std::int64_t nowSteady =
-                std::chrono::duration_cast<std::chrono::microseconds>(
-                    std::chrono::steady_clock::now().time_since_epoch())
-                    .count();
-            if (nowSteady - lastLiveLogUs >= 2'000'000) {
-                lastLiveLogUs = nowSteady;
-                __android_log_print(
-                    ANDROID_LOG_INFO, "SlopTubeLive",
-                    "clock=%lldms vPend=%lldms vSeq=%lld aSeq=%lld vEx=%d vInEnd=%d vOutEnd=%d",
-                    static_cast<long long>(session.clockUs() / 1000),
-                    static_cast<long long>(video.pending.index >= 0
-                                               ? video.pending.presentationUs / 1000
-                                               : -1),
-                    static_cast<long long>(main->sequence),
-                    static_cast<long long>(audioInput ? audioInput->sequence : -1),
-                    main->exhausted() ? 1 : 0, video.inputEnded ? 1 : 0,
-                    video.outputEnded ? 1 : 0);
-            }
         }
 
         if (!progressed) {
