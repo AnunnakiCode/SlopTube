@@ -303,6 +303,9 @@ void drawDurationBadge(Frame& frame, std::string_view text, ImVec2 thumbnailMax)
 }
 
 std::string imageUrl(const Item& item) {
+    if (!item.thumbnail.empty()) {
+        return item.thumbnail;
+    }
     switch (item.kind) {
     case ItemKind::Video:
     case ItemKind::Short:
@@ -312,7 +315,7 @@ std::string imageUrl(const Item& item) {
     case ItemKind::Playlist:
         break;
     }
-    return item.thumbnail;
+    return {};
 }
 
 std::string formatDuration(std::int64_t seconds) {
