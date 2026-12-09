@@ -13,6 +13,10 @@
 #include <string>
 #include <string_view>
 
+namespace sloptube::app::media {
+class VideoSurface;
+}
+
 namespace sloptube::app {
 
 class Avatars;
@@ -20,6 +24,14 @@ class Touch;
 class Thumbnails;
 
 // Everything a view needs to draw and react to input during one frame.
+struct CardPreview {
+    std::string_view videoId;
+    media::VideoSurface* surface = nullptr;
+    float progress = -1.0f;
+    bool muted = true;
+    bool* toggleMute = nullptr;
+};
+
 struct Frame {
     Canvas canvas;
     Touch& touch;
@@ -29,6 +41,7 @@ struct Frame {
     double time = 0;        // Seconds since start, for animations.
     float seconds = 0;      // Duration of the previous frame.
     bool animating = false; // Set by views that need another frame soon.
+    const CardPreview* preview = nullptr;
 
     [[nodiscard]] float dp(float value) const { return canvas.dp(value); }
 };
@@ -73,7 +86,8 @@ std::optional<std::size_t> drawList(Frame& frame, Feed& feed, ItemStyle style, I
                                     ImVec2 max, const ListHeader& header,
                                     const std::function<void()>& nearEnd,
                                     std::span<const ListInsert> inserts = {},
-                                    std::optional<std::size_t>* menu = nullptr);
+                                    std::optional<std::size_t>* menu = nullptr,
+                                    std::optional<std::size_t>* centeredCard = nullptr);
 
 // Horizontally scrolling strip of small tiles; returns the tapped item. A tap on a tile's •••
 // goes to `menu` instead, when given.
