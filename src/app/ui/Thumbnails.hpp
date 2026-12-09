@@ -26,6 +26,7 @@ struct Texture {
     GLuint id = 0;
     int width = 0;
     int height = 0;
+    ImU32 ambientColor = 0;
     std::chrono::steady_clock::time_point readyAt; // For fade-in.
 
     [[nodiscard]] ImTextureRef ref() const { return ImTextureRef(static_cast<ImTextureID>(id)); }
