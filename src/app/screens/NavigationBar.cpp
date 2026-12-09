@@ -214,6 +214,7 @@ void drawGlassCallback(const ImDrawList* /*parent*/, const ImDrawCmd* /*cmd*/) {
     GLint prevVao = 0;
     GLint prevTex = 0;
     GLint prevActive = 0;
+    const GLboolean prevScissor = glIsEnabled(GL_SCISSOR_TEST);
     glGetIntegerv(GL_CURRENT_PROGRAM, &prevProg);
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prevVao);
     glGetIntegerv(GL_ACTIVE_TEXTURE, &prevActive);
@@ -252,6 +253,9 @@ void drawGlassCallback(const ImDrawList* /*parent*/, const ImDrawCmd* /*cmd*/) {
     glUseProgram(static_cast<GLuint>(prevProg));
     glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prevTex));
     glActiveTexture(static_cast<GLenum>(prevActive));
+    if (prevScissor) {
+        glEnable(GL_SCISSOR_TEST);
+    }
 }
 
 } // namespace
@@ -284,7 +288,6 @@ void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
 
     if (pillMin.y < g_glass.displayH && pillMax.y > 0.0f) {
         dl->AddCallback(drawGlassCallback, nullptr);
-        dl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
     }
 
     const auto accounts = m_session.accounts();
