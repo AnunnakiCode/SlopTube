@@ -74,28 +74,33 @@ void main() {
         discard;
     }
 
-    // 13-tap radial frosted blur over the captured backdrop texture.
+    // 17-tap dual-ring radial frosted blur over the captured backdrop texture.
     vec2 texel = uBlurPx / uSizePx;
-    vec3 sum = texture(uBackdrop, vUv).rgb * 0.18;
-    const vec2 kOffsets[12] = vec2[12](
-        vec2( 1.0,  0.0), vec2(-1.0,  0.0), vec2( 0.0,  1.0), vec2( 0.0, -1.0),
-        vec2( 0.7,  0.7), vec2(-0.7,  0.7), vec2( 0.7, -0.7), vec2(-0.7, -0.7),
-        vec2( 0.35, 0.9), vec2(-0.35,-0.9), vec2( 0.9,-0.35), vec2(-0.9, 0.35)
+    vec3 sum = texture(uBackdrop, vUv).rgb * 0.12;
+    const vec2 kInner[8] = vec2[8](
+        vec2( 0.50,  0.00), vec2(-0.50,  0.00), vec2( 0.00,  0.50), vec2( 0.00, -0.50),
+        vec2( 0.35,  0.35), vec2(-0.35,  0.35), vec2( 0.35, -0.35), vec2(-0.35, -0.35)
     );
-    for (int i = 0; i < 12; ++i) {
-        vec2 uv = clamp(vUv + kOffsets[i] * texel, vec2(0.002), vec2(0.998));
-        sum += texture(uBackdrop, uv).rgb * (0.82 / 12.0);
+    const vec2 kOuter[8] = vec2[8](
+        vec2( 1.00,  0.00), vec2(-1.00,  0.00), vec2( 0.00,  1.00), vec2( 0.00, -1.00),
+        vec2( 0.71,  0.71), vec2(-0.71,  0.71), vec2( 0.71, -0.71), vec2(-0.71, -0.71)
+    );
+    for (int i = 0; i < 8; ++i) {
+        vec2 uvIn = clamp(vUv + kInner[i] * texel, vec2(0.002), vec2(0.998));
+        vec2 uvOut = clamp(vUv + kOuter[i] * texel, vec2(0.002), vec2(0.998));
+        sum += texture(uBackdrop, uvIn).rgb * (0.48 / 8.0);
+        sum += texture(uBackdrop, uvOut).rgb * (0.40 / 8.0);
     }
 
     // Deep smoked-glass charcoal tint + subtle vertical gloss.
-    float topSheen = smoothstep(0.55, 0.0, vUv.y) * 0.04;
-    vec3 glass = mix(sum, vec3(0.055, 0.058, 0.070), 0.74) + vec3(topSheen);
+    float topSheen = smoothstep(0.55, 0.0, vUv.y) * 0.045;
+    vec3 glass = mix(sum, vec3(0.055, 0.058, 0.070), 0.73) + vec3(topSheen);
 
-    // Specular curved glass rim: brighter on top-left and bottom-right curves.
+    // Specular curved glass rim: crisper glint on top-left and bottom-right curves.
     float rim = 1.0 - smoothstep(0.0, uBorderPx, abs(d));
     vec2 norm = normalize((posPx - halfSize) / max(halfSize, vec2(1.0)));
-    float spec = 0.16 + 0.24 * pow(max(0.0, dot(norm, normalize(vec2(-0.75, 0.65)))), 2.0)
-                      + 0.16 * pow(max(0.0, dot(norm, normalize(vec2(0.75, -0.65)))), 2.0);
+    float spec = 0.20 + 0.34 * pow(max(0.0, dot(norm, normalize(vec2(-0.75, 0.65)))), 2.0)
+                      + 0.24 * pow(max(0.0, dot(norm, normalize(vec2(0.75, -0.65)))), 2.0);
     vec3 finalRgb = mix(glass, vec3(0.88, 0.91, 0.97), rim * spec);
 
     fragColor = vec4(finalRgb, mask * 0.97);
@@ -281,8 +286,8 @@ void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
     g_glass.pillMin = pillMin;
     g_glass.pillMax = pillMax;
     g_glass.radiusPx = pillR;
-    g_glass.borderPx = c.dp(1.25f);
-    g_glass.blurPx = c.dp(12.0f);
+    g_glass.borderPx = c.dp(1.35f);
+    g_glass.blurPx = c.dp(19.0f);
     g_glass.displayW = ImGui::GetIO().DisplaySize.x;
     g_glass.displayH = ImGui::GetIO().DisplaySize.y;
 
