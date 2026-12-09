@@ -29,7 +29,7 @@ using namespace std::chrono_literals;
 
 constexpr std::int64_t kMicrosPerSecond = 1'000'000;
 constexpr std::int64_t kRenderAheadUs = 10'000; // Present frames this early to hit vsync.
-constexpr std::int64_t kLateDropUs = 250'000;   // Frames later than this are skipped.
+constexpr std::int64_t kLateDropUs = 150'000;   // Frames later than this are skipped.
 constexpr auto kIdleWait = 4ms;
 constexpr auto kPausedWait = 15ms;
 constexpr std::int32_t kReaderMaxImages = 4; // Codec working set plus one held by the UI.
@@ -1202,7 +1202,7 @@ void Player::decodeLoop(Session& session) {
     std::int64_t audioDiscardUs = 0;
     std::int64_t videoDiscardUs = 0;
     bool firstFrameShown = false;
-    int consecutiveLateDrops = 0;
+    std::int64_t lastVideoUs = -1;
 
     while (!session.stopRequested) {
         bool progressed = false;
@@ -1321,7 +1321,11 @@ void Player::decodeLoop(Session& session) {
             firstFrameShown = false; // The next frame is shown at once, paused or not.
         }
         const bool paused = session.paused;
-        session.audio.setRunning(!paused && session.clockBaseUs >= 0);
+        const bool videoWaitingSegment =
+            session.info.details.live && main && main->live && main->exhausted() &&
+            !main->live->ended() && video.pending.index < 0 && lastVideoUs >= 0 &&
+            session.clockBaseUs >= 0 && session.clockUs() - lastVideoUs > 350'000;
+        session.audio.setRunning(!paused && session.clockBaseUs >= 0 && !videoWaitingSegment);
 
         // Feed compressed samples to the decoders.
         if (main) {
@@ -1406,16 +1410,25 @@ void Player::decodeLoop(Session& session) {
                 progressed = true;
             } else if (!firstFrameShown) {
                 AMediaCodec_releaseOutputBuffer(videoCodec, index, !m_videoHidden); // Poster.
+                lastVideoUs = video.pending.presentationUs;
                 video.pending.index = -1;
                 firstFrameShown = true;
-                consecutiveLateDrops = 0;
             } else if (session.clockBaseUs >= 0) {
                 const std::int64_t clock = session.clockUs();
-                if (video.pending.presentationUs <= clock + kRenderAheadUs) {
+                if (session.info.details.live && main && main->live &&
+                    video.pending.presentationUs < clock - 500'000) {
+                    video.drop();
+                    AMediaCodec_flush(videoCodec);
+                    video.reset();
+                    AMediaExtractor_seekTo(main->demuxer(), clock,
+                                           AMEDIAEXTRACTOR_SEEK_NEXT_SYNC);
+                    videoDiscardUs = clock;
+                    firstFrameShown = false;
+                    progressed = true;
+                } else if (video.pending.presentationUs <= clock + kRenderAheadUs) {
                     const bool late = video.pending.presentationUs < clock - kLateDropUs;
-                    const bool drop = late && consecutiveLateDrops < 3;
-                    consecutiveLateDrops = drop ? consecutiveLateDrops + 1 : 0;
-                    AMediaCodec_releaseOutputBuffer(videoCodec, index, !drop && !m_videoHidden);
+                    AMediaCodec_releaseOutputBuffer(videoCodec, index, !late && !m_videoHidden);
+                    lastVideoUs = video.pending.presentationUs;
                     video.pending.index = -1;
                     progressed = true;
                 }
@@ -1425,7 +1438,7 @@ void Player::decodeLoop(Session& session) {
         const bool videoDone = !video.active() || (video.outputEnded && video.pending.index < 0);
         const bool ended =
             audio.outputEnded && audio.pending.index < 0 && session.audio.drained() && videoDone;
-        session.buffering = !paused && !ended && !audio.inputEnded && session.audio.drained();
+        session.buffering = !paused && !ended && ((!audio.inputEnded && session.audio.drained()) || videoWaitingSegment);
         if (ended) {
             session.state = PlayerState::Ended;
         } else if (session.clockBaseUs >= 0) {
