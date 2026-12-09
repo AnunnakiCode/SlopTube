@@ -417,6 +417,7 @@ private:
     // The video on screen, if any, joins the history "previous" returns to, unless
     // `recordHistory` is false.
     void openVideo(innertube::Item item, VideoSource source = {}, bool recordHistory = true);
+    void stopFeedPreview();
     void playPrevious();
     // A mix ("Radio") plays as a queue: its first video, then the others (innertube::isMix).
     void openMix(const std::string& playlistId);
@@ -667,6 +668,14 @@ private:
     std::unique_ptr<Avatars> m_avatars;
     std::unique_ptr<media::VideoSurface> m_videoSurface;
     media::Player m_player;
+    std::unique_ptr<media::VideoSurface> m_previewSurface;
+    media::Player m_previewPlayer;
+    std::string m_previewCandidateId;
+    std::chrono::steady_clock::time_point m_previewCandidateAt{};
+    std::string m_previewVideoId;
+    std::string m_previewFetchingId;
+    std::string m_previewFailedId;
+    bool m_previewMuted = true;
     std::unique_ptr<Subtitles> m_subtitles;
     // Videos watched before the current one, left by "next" or related videos.
     std::vector<std::pair<innertube::Item, VideoSource>> m_watchHistory;
