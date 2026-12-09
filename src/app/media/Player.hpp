@@ -84,6 +84,10 @@ public:
     // to later videos as a resolution.
     void selectQuality(std::optional<std::size_t> quality);
 
+    [[nodiscard]] std::span<const innertube::AudioTrack> audioTracks() const;
+    [[nodiscard]] std::optional<std::size_t> currentAudioTrack() const;
+    void selectAudioTrack(std::size_t track);
+
     [[nodiscard]] PlayerState state() const;
 
     [[nodiscard]] bool buffering() const;
@@ -144,6 +148,7 @@ private:
 
     std::atomic<float> m_speed = 1;
     std::atomic<bool> m_muted = false;
+    std::string m_preferredAudioId;
     std::atomic<bool> m_videoHidden = false;
     std::atomic<bool> m_repaint = false; // Show the next frame at once: the picture is stale.
     bool m_failed = false;               // The last open() found nothing playable.
