@@ -67,10 +67,10 @@ void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
     dl->AddRectFilled(pillMin, pillMax, kGlassBase, pillR, ImDrawFlags_RoundCornersAll);
     dl->AddRectFilled(pillMin, {pillMax.x, pillMin.y + pillH * 0.50f}, kGlassTopSheen, pillR,
                       ImDrawFlags_RoundCornersTop);
-    dl->AddRect(pillMin, pillMax, kGlassBorder, pillR, ImDrawFlags_RoundCornersAll, c.dp(1.2f));
+    dl->AddRect(pillMin, pillMax, kGlassBorder, pillR, c.dp(1.2f), ImDrawFlags_RoundCornersAll);
     dl->AddRect({pillMin.x + c.dp(1.2f), pillMin.y + c.dp(1.2f)},
                 {pillMax.x - c.dp(1.2f), pillMax.y - c.dp(1.2f)}, kGlassTopRim,
-                std::max(0.0f, pillR - c.dp(1.2f)), ImDrawFlags_RoundCornersTop, c.dp(0.8f));
+                std::max(0.0f, pillR - c.dp(1.2f)), c.dp(0.8f), ImDrawFlags_RoundCornersTop);
 
     const auto accounts = m_session.accounts();
     const float inset = c.dp(kPillInset);
@@ -95,8 +95,8 @@ void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
                               selected ? kActivePillFill : IM_COL32(0xff, 0xff, 0xff, 0x10),
                               slotR, ImDrawFlags_RoundCornersAll);
             if (selected) {
-                dl->AddRect(slotMin, slotMax, kActivePillBorder, slotR,
-                            ImDrawFlags_RoundCornersAll, c.dp(0.8f));
+                dl->AddRect(slotMin, slotMax, kActivePillBorder, slotR, c.dp(0.8f),
+                            ImDrawFlags_RoundCornersAll);
             }
             if (pressed) {
                 frame.animating = true;
