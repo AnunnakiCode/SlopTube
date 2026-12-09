@@ -17,19 +17,23 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.Build;
+import android.util.Log;
 
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Locale;
 
-// Checks the subscriptions feed for new uploads about once an hour, while notifications are on,
+// Checks the subscriptions feed for new uploads every ~15 minutes, while notifications are on,
 // and notifies each one; a tap opens it in the app. The check itself is native
 // (src/app/notifications/Uploads.cpp).
 public final class UploadsJob extends JobService {
+    private static final String TAG = "SlopTubeUploads";
     private static final int JOB_ID = 1;
+    private static final int CHAINED_JOB_ID = 2;
     private static final long PERIOD_MS = 15 * 60 * 1000L;
-    private static final String CHANNEL = "uploads";
+    private static final long DEADLINE_GRACE_MS = 60 * 1000L;
+    private static final String CHANNEL = "uploads_v2";
     private static final String THUMBNAIL_URL = "https://i.ytimg.com/vi/%s/hqdefault.jpg";
     private static final int THUMBNAIL_TIMEOUT_MS = 10_000;
     // nativeNewUploads returns this many strings per video: id, title, channel.
@@ -44,33 +48,49 @@ public final class UploadsJob extends JobService {
 
     static void schedule(Context context, boolean enabled) {
         JobScheduler scheduler = context.getSystemService(JobScheduler.class);
+        if (scheduler == null) {
+            return;
+        }
         if (!enabled) {
             scheduler.cancel(JOB_ID);
+            scheduler.cancel(CHAINED_JOB_ID);
             return;
         }
         JobInfo existing = scheduler.getPendingJob(JOB_ID);
-        if (existing != null && existing.getIntervalMillis() == PERIOD_MS) {
-            return;
+        if (existing == null || existing.getIntervalMillis() != PERIOD_MS) {
+            scheduler.schedule(new JobInfo.Builder(JOB_ID, new ComponentName(context, UploadsJob.class))
+                            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                            .setPeriodic(PERIOD_MS)
+                            .setPersisted(true)
+                            .build());
         }
-        scheduler.schedule(new JobInfo.Builder(JOB_ID, new ComponentName(context, UploadsJob.class))
+        if (scheduler.getPendingJob(CHAINED_JOB_ID) == null) {
+            scheduleChained(context, scheduler, 1_000L);
+        }
+    }
+
+    private static void scheduleChained(Context context, JobScheduler scheduler, long delayMs) {
+        scheduler.schedule(new JobInfo.Builder(CHAINED_JOB_ID, new ComponentName(context, UploadsJob.class))
                         .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                        .setPeriodic(PERIOD_MS)
+                        .setMinimumLatency(delayMs)
+                        .setOverrideDeadline(delayMs + DEADLINE_GRACE_MS)
                         .setPersisted(true)
-                        .build());
-        scheduler.schedule(new JobInfo.Builder(JOB_ID + 1, new ComponentName(context, UploadsJob.class))
-                        .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                        .setMinimumLatency(1_000L)
                         .build());
     }
 
     @Override
     public boolean onStartJob(final JobParameters parameters) {
+        Log.i(TAG, "onStartJob jobId=" + parameters.getJobId());
         new Thread(() -> {
             try {
                 check();
             } catch (RuntimeException failed) {
-                // Notifications are a convenience: a failed check waits for the next one.
+                Log.w(TAG, "check failed", failed);
             } finally {
+                JobScheduler scheduler = getSystemService(JobScheduler.class);
+                if (scheduler != null && scheduler.getPendingJob(JOB_ID) != null) {
+                    scheduleChained(this, scheduler, PERIOD_MS);
+                }
                 jobFinished(parameters, false);
             }
         }).start();
@@ -86,17 +106,23 @@ public final class UploadsJob extends JobService {
         Locale locale = Locale.getDefault();
         String[] found = nativeNewUploads(getFilesDir().getAbsolutePath(), locale.getLanguage(),
                 locale.getCountry());
+        int count = found == null ? 0 : found.length / FIELDS;
+        Log.i(TAG, "nativeNewUploads count=" + count);
         if (found == null || found.length == 0) {
             return;
         }
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                         != PackageManager.PERMISSION_GRANTED) {
+            Log.w(TAG, "POST_NOTIFICATIONS not granted");
             return;
         }
         NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager == null) {
+            return;
+        }
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, "New uploads",
-                NotificationManager.IMPORTANCE_DEFAULT));
+                NotificationManager.IMPORTANCE_HIGH));
         int icon = getResources().getIdentifier("ic_launcher_monochrome", "drawable",
                 getPackageName());
         for (int i = 0; i + FIELDS <= found.length; i += FIELDS) {
