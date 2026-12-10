@@ -1649,8 +1649,7 @@ void App::drawTab(Frame& frame, ImVec2 min, ImVec2 max) {
                 homeHeader.height = hc.dp(theme::kChipHeight + 16);
                 homeHeader.draw = [&](Frame& f, ImVec2 top, float w) {
                     const Canvas& c = f.canvas;
-                    const ImVec2 headerMax{top.x + w, top.y + homeHeader.height};
-                    c.list()->AddRectFilled(top, headerMax, IM_COL32(0x11, 0x12, 0x15, 0xff));
+
                     const Canvas medium = c.with(Weight::Medium);
                     const float chipsTop = top.y + c.dp(8);
                     const ImVec2 chipsMin{top.x, chipsTop};
