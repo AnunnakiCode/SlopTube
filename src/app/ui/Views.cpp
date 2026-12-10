@@ -762,27 +762,28 @@ bool chipButton(Frame& frame, std::string_view label, ImVec2 origin, bool select
     const Canvas medium = c.with(Weight::Medium);
     const float gutter = c.dp(theme::kGutter);
     const float height = c.dp(theme::kChipHeight);
-    const float width = medium.measure(theme::kBodySize, label).x + gutter * 2;
+    const float extra = selected ? c.dp(7.0f) : 0.0f;
+    const float width = medium.measure(theme::kBodySize, label).x + gutter * 2 + extra;
     const ImVec2 max{origin.x + width, origin.y + height};
     const float chipR = c.dp(10.0f);
     if (selected) {
         c.list()->AddRectFilled(origin, max, IM_COL32(0xf4, 0xf5, 0xf7, 0xff), chipR,
                                 ImDrawFlags_RoundCornersAll);
         const float barW = c.dp(3.0f);
-        const float barH = c.dp(15.0f);
-        const float barX = origin.x + c.dp(7.5f);
+        const float barH = c.dp(14.0f);
+        const float barX = origin.x + c.dp(9.0f);
         const float barY = origin.y + (height - barH) * 0.5f;
         c.list()->AddRectFilled({barX, barY}, {barX + barW, barY + barH}, theme::kAccent,
                                 barW * 0.5f, ImDrawFlags_RoundCornersAll);
     } else {
-        c.list()->AddRectFilled(origin, max, IM_COL32(0x16, 0x18, 0x1e, 0xf4), chipR,
+        c.list()->AddRectFilled(origin, max, IM_COL32(0x1f, 0x22, 0x2a, 0xf2), chipR,
                                 ImDrawFlags_RoundCornersAll);
-        c.list()->AddRect(origin, max, IM_COL32(0xff, 0xff, 0xff, 0x2e), chipR, c.dp(1.0f),
+        c.list()->AddRect(origin, max, IM_COL32(0xff, 0xff, 0xff, 0x38), chipR, c.dp(1.0f),
                           ImDrawFlags_RoundCornersAll);
     }
     drawPressed(frame, origin, max, chipR);
     const ImU32 textCol = selected ? IM_COL32(0x0f, 0x11, 0x16, 0xff) : theme::kTextPrimary;
-    medium.text({origin.x + gutter, origin.y + (height - c.lineHeight(theme::kBodySize)) * 0.5f},
+    medium.text({origin.x + gutter + extra, origin.y + (height - c.lineHeight(theme::kBodySize)) * 0.5f},
                 theme::kBodySize, textCol, label);
     x += width + c.dp(kChipSpacing);
     return frame.touch.tapped(origin, max);
