@@ -31,19 +31,19 @@ constexpr std::array kSlots{
     NavSlot{Glyph::YouOutline, Glyph::YouFilled, Text::You, Tab::You},
 };
 
-constexpr float kBarMarginX = 12.0f;  // dp
-constexpr float kBarTopLift = 10.0f;  // dp, sleek floating segmented capsule
-constexpr float kBarBottomPad = 2.0f; // dp above gesture inset
+constexpr float kBarMarginX = 20.0f;  // dp, centered floating capsule
+constexpr float kBarTopLift = 8.0f;   // dp, slim floating Liquid Glass capsule
+constexpr float kBarBottomPad = 8.0f; // dp lifted above gesture inset
 constexpr float kPillInsetX = 5.0f;   // dp horizontal inset inside outer capsule
-constexpr float kPillInsetY = 4.5f;   // dp vertical inset for active sliding pill
+constexpr float kPillInsetY = 4.5f;   // dp vertical inset for active glass bubble
 constexpr float kAvatarRing = 1.5f;   // dp
 constexpr float kRingGap = 1.5f;      // dp
 
-constexpr ImU32 kSliderFill = IM_COL32(0xe6, 0xea, 0xf0, 0xe6);
-constexpr ImU32 kSliderRim = IM_COL32(0xff, 0xff, 0xff, 0xa8);
+constexpr ImU32 kSliderFill = IM_COL32(0xff, 0xff, 0xff, 0x24);
+constexpr ImU32 kSliderRim = IM_COL32(0xff, 0xff, 0xff, 0x48);
 constexpr ImU32 kPressedPillFill = IM_COL32(0xff, 0xff, 0xff, 0x14);
-constexpr ImU32 kActiveInk = IM_COL32(0x11, 0x13, 0x18, 0xff);
-constexpr ImU32 kInactiveInk = IM_COL32(0xee, 0xf1, 0xf6, 0xdc);
+constexpr ImU32 kActiveInk = IM_COL32(0xff, 0xff, 0xff, 0xff);
+constexpr ImU32 kInactiveInk = IM_COL32(0xf2, 0xf4, 0xf8, 0xe0);
 
 constexpr const char* kGlassVert = R"(#version 300 es
 uniform vec4 uRect; // x0, y0, x1, y1 in NDC
@@ -78,9 +78,16 @@ void main() {
         discard;
     }
 
+    // Subtle edge lens refraction near the capsule rim for authentic Liquid Glass depth.
+    vec2 capCenter = vec2(clamp(posPx.x, uRadiusPx, uSizePx.x - uRadiusPx), halfSize.y);
+    vec2 capVec = posPx - capCenter;
+    vec2 norm = length(capVec) > 0.001 ? normalize(capVec) : vec2(0.0, 1.0);
+    float edgeBand = 1.0 - smoothstep(0.0, uRadiusPx * 0.35, max(0.0, -d));
+    vec2 refractedUv = clamp(vUv - norm * (edgeBand * 5.0 / uSizePx), vec2(0.002), vec2(0.998));
+
     // 17-tap dual-ring radial frosted blur over the captured backdrop texture.
     vec2 texel = uBlurPx / uSizePx;
-    vec3 sum = texture(uBackdrop, vUv).rgb * 0.12;
+    vec3 sum = texture(uBackdrop, refractedUv).rgb * 0.12;
     const vec2 kInner[8] = vec2[8](
         vec2( 0.50,  0.00), vec2(-0.50,  0.00), vec2( 0.00,  0.50), vec2( 0.00, -0.50),
         vec2( 0.35,  0.35), vec2(-0.35,  0.35), vec2( 0.35, -0.35), vec2(-0.35, -0.35)
@@ -90,16 +97,16 @@ void main() {
         vec2( 0.71,  0.71), vec2(-0.71,  0.71), vec2( 0.71, -0.71), vec2(-0.71, -0.71)
     );
     for (int i = 0; i < 8; ++i) {
-        vec2 uvIn = clamp(vUv + kInner[i] * texel, vec2(0.002), vec2(0.998));
-        vec2 uvOut = clamp(vUv + kOuter[i] * texel, vec2(0.002), vec2(0.998));
+        vec2 uvIn = clamp(refractedUv + kInner[i] * texel, vec2(0.002), vec2(0.998));
+        vec2 uvOut = clamp(refractedUv + kOuter[i] * texel, vec2(0.002), vec2(0.998));
         sum += texture(uBackdrop, uvIn).rgb * (0.48 / 8.0);
         sum += texture(uBackdrop, uvOut).rgb * (0.40 / 8.0);
     }
 
-    // Frosted milky-smoke translucent glass: lets blurred backdrop shine through clearly.
-    float topSheen = smoothstep(0.65, 0.0, vUv.y) * 0.065;
-    vec3 frosted = sum * 1.10 + vec3(0.055);
-    vec3 glass = mix(frosted, vec3(0.135, 0.145, 0.168), 0.30) + vec3(topSheen);
+    // Clear translucent Liquid Glass: preserves underlying colors while staying legible.
+    float topSheen = smoothstep(0.60, 0.0, vUv.y) * 0.055;
+    vec3 frosted = sum * 1.04 + vec3(0.030);
+    vec3 glass = mix(frosted, vec3(0.11, 0.12, 0.14), 0.14) + vec3(topSheen);
 
     // Soft Liquid Glass inner refraction glow strongest on the left and right curved ends.
     float endFactor = smoothstep(0.55, 1.0, abs(vUv.x * 2.0 - 1.0));
@@ -107,9 +114,6 @@ void main() {
     glass += vec3(0.86, 0.90, 0.98) * innerHalo;
 
     // Aspect-correct specular curved glass rim around the capsule and ends.
-    vec2 capCenter = vec2(clamp(posPx.x, uRadiusPx, uSizePx.x - uRadiusPx), halfSize.y);
-    vec2 capVec = posPx - capCenter;
-    vec2 norm = length(capVec) > 0.001 ? normalize(capVec) : vec2(0.0, 1.0);
     float rim = 1.0 - smoothstep(0.0, uBorderPx, abs(d));
     float spec = 0.14 + 0.28 * endFactor
                       + 0.20 * pow(max(0.0, dot(norm, normalize(vec2(-0.65, 0.75)))), 2.0)
@@ -352,7 +356,7 @@ void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
     const float pillH = pillMax.y - pillMin.y;
     const float pillR = pillH * 0.5f;
 
-    drawLiquidGlassRect(dl, pillMin, pillMax, pillR, c.dp(1.20f), c.dp(20.0f));
+    drawLiquidGlassRect(dl, pillMin, pillMax, pillR, c.dp(1.10f), c.dp(16.0f));
 
     const auto accounts = m_session.accounts();
     const float insetX = c.dp(kPillInsetX);
