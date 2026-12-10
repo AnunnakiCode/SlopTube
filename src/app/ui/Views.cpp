@@ -762,24 +762,24 @@ bool chipButton(Frame& frame, std::string_view label, ImVec2 origin, bool select
     const Canvas medium = c.with(Weight::Medium);
     const float gutter = c.dp(theme::kGutter);
     const float height = c.dp(theme::kChipHeight);
-    const float extra = selected ? c.dp(7.0f) : 0.0f;
+    const float extra = selected ? c.dp(6.0f) : 0.0f;
     const float width = medium.measure(theme::kBodySize, label).x + gutter * 2 + extra;
     const ImVec2 max{origin.x + width, origin.y + height};
-    const float chipR = c.dp(10.0f);
+    const float chipR = c.dp(7.5f);
     if (selected) {
-        c.list()->AddRectFilled(origin, max, IM_COL32(0xea, 0xec, 0xf0, 0xff), chipR,
+        c.list()->AddRectFilled(origin, max, IM_COL32(0xf0, 0xf2, 0xf6, 0xff), chipR,
                                 ImDrawFlags_RoundCornersAll);
-        const float barW = c.dp(2.8f);
-        const float barH = c.dp(14.0f);
-        const float barX = origin.x + c.dp(9.0f);
+        const float barW = c.dp(2.2f);
+        const float barH = c.dp(16.0f);
+        const float barX = origin.x + c.dp(7.5f);
         const float barY = origin.y + (height - barH) * 0.5f;
         c.list()->AddRectFilled({barX, barY}, {barX + barW, barY + barH},
-                                IM_COL32(0xe2, 0x42, 0x42, 0xff), barW * 0.5f,
+                                IM_COL32(0xe0, 0x3b, 0x3b, 0xff), barW * 0.5f,
                                 ImDrawFlags_RoundCornersAll);
     } else {
-        c.list()->AddRectFilled(origin, max, IM_COL32(0x21, 0x20, 0x1d, 0xf5), chipR,
+        c.list()->AddRectFilled(origin, max, IM_COL32(0x1d, 0x1f, 0x26, 0xff), chipR,
                                 ImDrawFlags_RoundCornersAll);
-        c.list()->AddRect(origin, max, IM_COL32(0xff, 0xfb, 0xf0, 0x34), chipR, c.dp(1.0f),
+        c.list()->AddRect(origin, max, IM_COL32(0xd4, 0xdc, 0xe8, 0x58), chipR, c.dp(1.0f),
                           ImDrawFlags_RoundCornersAll);
     }
     drawPressed(frame, origin, max, chipR);
