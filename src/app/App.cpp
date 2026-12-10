@@ -1650,10 +1650,10 @@ void App::drawTab(Frame& frame, ImVec2 min, ImVec2 max) {
                 homeHeader.draw = [&](Frame& f, ImVec2 top, float w) {
                     const Canvas& c = f.canvas;
                     const ImVec2 headerMax{top.x + w, top.y + homeHeader.height};
-                    c.list()->AddRectFilled(top, headerMax, IM_COL32(0x13, 0x15, 0x1b, 0xff));
+                    c.list()->AddRectFilled(top, headerMax, IM_COL32(0x17, 0x15, 0x12, 0xff));
                     c.list()->AddLine({top.x, headerMax.y - c.dp(0.5f)},
                                       {headerMax.x, headerMax.y - c.dp(0.5f)},
-                                      IM_COL32(0xff, 0xff, 0xff, 0x12), c.dp(1.0f));
+                                      IM_COL32(0xff, 0xf8, 0xe8, 0x12), c.dp(1.0f));
                     const Canvas medium = c.with(Weight::Medium);
                     const float chipsTop = top.y + c.dp(8);
                     const ImVec2 chipsMin{top.x, chipsTop};
@@ -1718,7 +1718,15 @@ void App::drawTab(Frame& frame, ImVec2 min, ImVec2 max) {
     // Bars are drawn last so scrolled content slides underneath them; the top one slides under
     // the status bar, the navigation bar off the bottom.
     ImDrawList* list = frame.canvas.list();
-    list->PushClipRect({min.x, 0}, {max.x, max.y}, true);
+    const float headerBottom = std::max(min.y, min.y + bar - topShift);
+    drawLiquidGlassRect(list, {min.x, 0.0f}, {max.x, headerBottom}, 0.0f, 0.0f,
+                        frame.dp(22.0f), GlassStyle::TopHeader);
+    if (m_tab != Tab::Home || m_homeChips.empty() || topShift > frame.dp(2.0f)) {
+        list->AddLine({min.x, headerBottom - frame.dp(0.5f)},
+                      {max.x, headerBottom - frame.dp(0.5f)},
+                      IM_COL32(0xff, 0xf8, 0xe8, 0x10), frame.dp(1.0f));
+    }
+    list->PushClipRect({min.x, min.y}, {max.x, max.y}, true);
     drawHomeBar(frame, {min.x, -topShift}, width);
     list->PopClipRect();
     list->PushClipRect({min.x, 0}, {max.x, max.y}, true);
@@ -1737,15 +1745,6 @@ void App::openSearch() {
 void App::drawHomeBar(Frame& frame, ImVec2 origin, float width) {
     const Canvas& c = frame.canvas;
     ImDrawList* dl = c.list();
-    const float height = m_insets.top + c.dp(theme::kTopBarHeight);
-    const float headerBottom = std::max(m_insets.top, origin.y + height);
-    drawLiquidGlassRect(dl, {origin.x, 0.0f}, {origin.x + width, headerBottom}, 0.0f, 0.0f,
-                        c.dp(22.0f), GlassStyle::TopHeader);
-    if (m_tab != Tab::Home || m_homeChips.empty() || origin.y < -c.dp(2.0f)) {
-        dl->AddLine({origin.x, headerBottom - c.dp(0.5f)},
-                    {origin.x + width, headerBottom - c.dp(0.5f)},
-                    IM_COL32(0xff, 0xff, 0xff, 0x10), c.dp(1.0f));
-    }
     const float centerY = origin.y + m_insets.top + c.dp(theme::kTopBarHeight) * 0.5f;
 
     const auto drawSmokedGlass = [&](ImVec2 pMin, ImVec2 pMax) {
