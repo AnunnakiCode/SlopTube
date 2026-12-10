@@ -99,21 +99,21 @@ void main() {
     }
 
     if (uStyle == 2) {
-        vec3 frosted = sum * 0.84 + vec3(0.020, 0.018, 0.014);
-        vec3 glass = mix(frosted, vec3(0.095, 0.088, 0.072), 0.76);
-        fragColor = vec4(glass, 0.93);
+        vec3 frosted = sum * 0.80 + vec3(0.012);
+        vec3 glass = mix(frosted, vec3(0.067, 0.071, 0.082), 0.82);
+        fragColor = vec4(glass, 0.94);
         return;
     }
 
     if (uStyle == 1) {
-        float topSheen = (1.0 - vUv.y) * 0.050;
-        vec3 frosted = sum * 1.06 + vec3(0.055, 0.052, 0.045);
-        vec3 glass = mix(frosted, vec3(0.165, 0.158, 0.142), 0.56) + vec3(topSheen);
-        float innerHalo = (1.0 - smoothstep(0.0, uRadiusPx * 0.35, max(0.0, -d))) * 0.042;
-        glass += vec3(0.92, 0.89, 0.82) * innerHalo;
+        float topSheen = (1.0 - vUv.y) * 0.026;
+        vec3 frosted = sum * 0.90 + vec3(0.018);
+        vec3 glass = mix(frosted, vec3(0.098, 0.102, 0.112), 0.68) + vec3(topSheen);
+        float innerHalo = (1.0 - smoothstep(0.0, uRadiusPx * 0.35, max(0.0, -d))) * 0.028;
+        glass += vec3(0.86, 0.89, 0.94) * innerHalo;
         float rim = 1.0 - smoothstep(0.0, uBorderPx, abs(d));
-        float spec = 0.32 + 0.10 * (1.0 - vUv.y);
-        vec3 finalRgb = mix(glass, vec3(0.92, 0.90, 0.84), rim * spec);
+        float spec = 0.30 + 0.10 * (1.0 - vUv.y);
+        vec3 finalRgb = mix(glass, vec3(0.88, 0.90, 0.94), rim * spec);
         fragColor = vec4(finalRgb, mask * 0.96);
         return;
     }
@@ -281,6 +281,8 @@ void drawGlassCallback(const ImDrawList* /*parent*/, const ImDrawCmd* cmd) {
     GLint prevTex = 0;
     GLint prevActive = 0;
     const GLboolean prevScissor = glIsEnabled(GL_SCISSOR_TEST);
+    GLint prevScissorBox[4]{};
+    glGetIntegerv(GL_SCISSOR_BOX, prevScissorBox);
     const GLboolean prevDepth = glIsEnabled(GL_DEPTH_TEST);
     const GLboolean prevCull = glIsEnabled(GL_CULL_FACE);
     glGetIntegerv(GL_CURRENT_PROGRAM, &prevProg);
@@ -303,7 +305,17 @@ void drawGlassCallback(const ImDrawList* /*parent*/, const ImDrawCmd* cmd) {
     const float ndcY0 = (static_cast<float>(glY) / static_cast<float>(vpH)) * 2.0f - 1.0f;
     const float ndcY1 = (static_cast<float>(glY + h) / static_cast<float>(vpH)) * 2.0f - 1.0f;
 
-    glDisable(GL_SCISSOR_TEST);
+    const int clipX0 = std::clamp(static_cast<int>(std::floor(cmd->ClipRect.x * scaleX)), 0, vpW);
+    const int clipX1 = std::clamp(static_cast<int>(std::ceil(cmd->ClipRect.z * scaleX)), 0, vpW);
+    const int clipTopY = std::clamp(static_cast<int>(std::floor(cmd->ClipRect.y * scaleY)), 0, vpH);
+    const int clipBotY = std::clamp(static_cast<int>(std::ceil(cmd->ClipRect.w * scaleY)), 0, vpH);
+    if (clipX1 <= clipX0 || clipBotY <= clipTopY) {
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prevTex));
+        glActiveTexture(static_cast<GLenum>(prevActive));
+        return;
+    }
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(clipX0, vpH - clipBotY, clipX1 - clipX0, clipBotY - clipTopY);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     glEnable(GL_BLEND);
@@ -325,8 +337,9 @@ void drawGlassCallback(const ImDrawList* /*parent*/, const ImDrawCmd* cmd) {
     glUseProgram(static_cast<GLuint>(prevProg));
     glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prevTex));
     glActiveTexture(static_cast<GLenum>(prevActive));
-    if (prevScissor) {
-        glEnable(GL_SCISSOR_TEST);
+    glScissor(prevScissorBox[0], prevScissorBox[1], prevScissorBox[2], prevScissorBox[3]);
+    if (!prevScissor) {
+        glDisable(GL_SCISSOR_TEST);
     }
     if (prevDepth) {
         glEnable(GL_DEPTH_TEST);
