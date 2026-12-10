@@ -383,8 +383,8 @@ void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
     const ImVec2 sliderMax{sliderX + slotW - c.dp(2.0f), pillMax.y - insetY};
     const float sliderR = (sliderMax.y - sliderMin.y) * 0.5f;
     dl->AddRectFilled(sliderMin, sliderMax, kSliderFill, sliderR, ImDrawFlags_RoundCornersAll);
-    dl->AddRect(sliderMin, sliderMax, kSliderRim, sliderR, ImDrawFlags_RoundCornersAll,
-                c.dp(1.0f));
+    dl->AddRect(sliderMin, sliderMax, kSliderRim, sliderR, c.dp(1.0f),
+                ImDrawFlags_RoundCornersAll);
 
     for (std::size_t index = 0; index < kSlots.size(); ++index) {
         const NavSlot& item = kSlots[index];
