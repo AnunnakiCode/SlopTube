@@ -777,9 +777,9 @@ bool chipButton(Frame& frame, std::string_view label, ImVec2 origin, bool select
                                 IM_COL32(0xe2, 0x42, 0x42, 0xff), barW * 0.5f,
                                 ImDrawFlags_RoundCornersAll);
     } else {
-        c.list()->AddRectFilled(origin, max, IM_COL32(0x1f, 0x22, 0x2a, 0xf5), chipR,
+        c.list()->AddRectFilled(origin, max, IM_COL32(0x21, 0x20, 0x1d, 0xf5), chipR,
                                 ImDrawFlags_RoundCornersAll);
-        c.list()->AddRect(origin, max, IM_COL32(0xff, 0xff, 0xff, 0x34), chipR, c.dp(1.0f),
+        c.list()->AddRect(origin, max, IM_COL32(0xff, 0xfb, 0xf0, 0x34), chipR, c.dp(1.0f),
                           ImDrawFlags_RoundCornersAll);
     }
     drawPressed(frame, origin, max, chipR);
