@@ -3,6 +3,7 @@
 // (Home, Shorts, Subscriptions, You).
 
 #include "app/App.hpp"
+#include "app/ui/Motion.hpp"
 #include "app/ui/Strings.hpp"
 #include "app/ui/Theme.hpp"
 
@@ -31,16 +32,18 @@ constexpr std::array kSlots{
 };
 
 constexpr float kBarMarginX = 12.0f;  // dp
-constexpr float kBarTopLift = 16.0f;  // dp, stretches capsule up to ~62dp total height
+constexpr float kBarTopLift = 10.0f;  // dp, sleek floating segmented capsule
 constexpr float kBarBottomPad = 2.0f; // dp above gesture inset
-constexpr float kPillInsetX = 6.0f;   // dp horizontal inset inside outer capsule
-constexpr float kPillInsetY = 5.0f;   // dp vertical inset for active tab pill
+constexpr float kPillInsetX = 5.0f;   // dp horizontal inset inside outer capsule
+constexpr float kPillInsetY = 4.5f;   // dp vertical inset for active sliding pill
 constexpr float kAvatarRing = 1.5f;   // dp
 constexpr float kRingGap = 1.5f;      // dp
 
-constexpr ImU32 kActivePillFill = IM_COL32(0xff, 0xff, 0xff, 0x1a);
-constexpr ImU32 kPressedPillFill = IM_COL32(0xff, 0xff, 0xff, 0x08);
-constexpr ImU32 kActiveCoral = IM_COL32(0xff, 0x45, 0x3a, 0xff);
+constexpr ImU32 kSliderFill = IM_COL32(0xe6, 0xea, 0xf0, 0xe6);
+constexpr ImU32 kSliderRim = IM_COL32(0xff, 0xff, 0xff, 0xa8);
+constexpr ImU32 kPressedPillFill = IM_COL32(0xff, 0xff, 0xff, 0x14);
+constexpr ImU32 kActiveInk = IM_COL32(0x11, 0x13, 0x18, 0xff);
+constexpr ImU32 kInactiveInk = IM_COL32(0xee, 0xf1, 0xf6, 0xdc);
 
 constexpr const char* kGlassVert = R"(#version 300 es
 uniform vec4 uRect; // x0, y0, x1, y1 in NDC
@@ -96,7 +99,7 @@ void main() {
     // Frosted milky-smoke translucent glass: lets blurred backdrop shine through clearly.
     float topSheen = smoothstep(0.65, 0.0, vUv.y) * 0.065;
     vec3 frosted = sum * 1.10 + vec3(0.055);
-    vec3 glass = mix(frosted, vec3(0.145, 0.155, 0.175), 0.44) + vec3(topSheen);
+    vec3 glass = mix(frosted, vec3(0.135, 0.145, 0.168), 0.30) + vec3(topSheen);
 
     // Soft Liquid Glass inner refraction glow strongest on the left and right curved ends.
     float endFactor = smoothstep(0.55, 1.0, abs(vUv.x * 2.0 - 1.0));
@@ -349,7 +352,7 @@ void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
     const float pillH = pillMax.y - pillMin.y;
     const float pillR = pillH * 0.5f;
 
-    drawLiquidGlassRect(dl, pillMin, pillMax, pillR, c.dp(1.20f), c.dp(19.0f));
+    drawLiquidGlassRect(dl, pillMin, pillMax, pillR, c.dp(1.20f), c.dp(20.0f));
 
     const auto accounts = m_session.accounts();
     const float insetX = c.dp(kPillInsetX);
@@ -358,6 +361,30 @@ void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
     const float slotW = innerW / static_cast<float>(kSlots.size());
     const float iconY = pillMin.y + pillH * 0.37f;
     const float labelY = pillMin.y + pillH * 0.76f;
+
+    std::size_t activeIndex = 0;
+    for (std::size_t index = 0; index < kSlots.size(); ++index) {
+        if (m_tab == kSlots[index].tab) {
+            activeIndex = index;
+            break;
+        }
+    }
+
+    static float s_sliderIndex = -1.0f;
+    if (s_sliderIndex < 0.0f) {
+        s_sliderIndex = static_cast<float>(activeIndex);
+    } else if (motion::approach(s_sliderIndex, static_cast<float>(activeIndex), frame.seconds,
+                                16.0f)) {
+        frame.animating = true;
+    }
+
+    const float sliderX = pillMin.x + insetX + slotW * s_sliderIndex;
+    const ImVec2 sliderMin{sliderX + c.dp(2.0f), pillMin.y + insetY};
+    const ImVec2 sliderMax{sliderX + slotW - c.dp(2.0f), pillMax.y - insetY};
+    const float sliderR = (sliderMax.y - sliderMin.y) * 0.5f;
+    dl->AddRectFilled(sliderMin, sliderMax, kSliderFill, sliderR, ImDrawFlags_RoundCornersAll);
+    dl->AddRect(sliderMin, sliderMax, kSliderRim, sliderR, ImDrawFlags_RoundCornersAll,
+                c.dp(1.0f));
 
     for (std::size_t index = 0; index < kSlots.size(); ++index) {
         const NavSlot& item = kSlots[index];
@@ -370,15 +397,13 @@ void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
         const bool pressed = frame.touch.pressed(slotMin, slotMax);
         const float slotR = (slotMax.y - slotMin.y) * 0.5f;
 
-        if (selected || pressed) {
-            dl->AddRectFilled(slotMin, slotMax, selected ? kActivePillFill : kPressedPillFill,
-                              slotR, ImDrawFlags_RoundCornersAll);
-            if (pressed) {
-                frame.animating = true;
-            }
+        if (pressed && !selected) {
+            dl->AddRectFilled(slotMin, slotMax, kPressedPillFill, slotR,
+                              ImDrawFlags_RoundCornersAll);
+            frame.animating = true;
         }
 
-        const ImU32 inkColor = selected ? kActiveCoral : IM_COL32_WHITE;
+        const ImU32 inkColor = selected ? kActiveInk : kInactiveInk;
         const ImVec2 iconCenter{centerX, iconY};
         if (item.tab == Tab::You && !accounts.empty()) {
             const auto& me = accounts[std::min(m_session.activeAccount(), accounts.size() - 1)];
@@ -386,7 +411,7 @@ void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
             if (selected) {
                 dl->AddCircle(iconCenter,
                               c.dp(theme::kIconSize * 0.5f + kRingGap + kAvatarRing * 0.5f),
-                              kActiveCoral, 0, c.dp(kAvatarRing));
+                              kActiveInk, 0, c.dp(kAvatarRing));
             }
         } else {
             m_icons->draw(dl, selected ? item.filled : item.outline, iconCenter, inkColor);
