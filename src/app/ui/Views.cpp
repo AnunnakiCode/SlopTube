@@ -764,10 +764,26 @@ bool chipButton(Frame& frame, std::string_view label, ImVec2 origin, bool select
     const float height = c.dp(theme::kChipHeight);
     const float width = medium.measure(theme::kBodySize, label).x + gutter * 2;
     const ImVec2 max{origin.x + width, origin.y + height};
-    c.rect(origin, max, selected ? theme::kTextPrimary : theme::kSurface, theme::kCornerRadius);
-    drawPressed(frame, origin, max, theme::kCornerRadius);
+    const float chipR = c.dp(10.0f);
+    if (selected) {
+        c.list()->AddRectFilled(origin, max, IM_COL32(0xf4, 0xf5, 0xf7, 0xff), chipR,
+                                ImDrawFlags_RoundCornersAll);
+        const float barW = c.dp(3.0f);
+        const float barH = c.dp(15.0f);
+        const float barX = origin.x + c.dp(7.5f);
+        const float barY = origin.y + (height - barH) * 0.5f;
+        c.list()->AddRectFilled({barX, barY}, {barX + barW, barY + barH}, theme::kAccent,
+                                barW * 0.5f, ImDrawFlags_RoundCornersAll);
+    } else {
+        c.list()->AddRectFilled(origin, max, IM_COL32(0x16, 0x18, 0x1e, 0xf4), chipR,
+                                ImDrawFlags_RoundCornersAll);
+        c.list()->AddRect(origin, max, IM_COL32(0xff, 0xff, 0xff, 0x2e), chipR, c.dp(1.0f),
+                          ImDrawFlags_RoundCornersAll);
+    }
+    drawPressed(frame, origin, max, chipR);
+    const ImU32 textCol = selected ? IM_COL32(0x0f, 0x11, 0x16, 0xff) : theme::kTextPrimary;
     medium.text({origin.x + gutter, origin.y + (height - c.lineHeight(theme::kBodySize)) * 0.5f},
-                theme::kBodySize, selected ? theme::kTextOnLight : theme::kTextPrimary, label);
+                theme::kBodySize, textCol, label);
     x += width + c.dp(kChipSpacing);
     return frame.touch.tapped(origin, max);
 }
