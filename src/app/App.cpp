@@ -1649,6 +1649,11 @@ void App::drawTab(Frame& frame, ImVec2 min, ImVec2 max) {
                 homeHeader.height = hc.dp(theme::kChipHeight + 16);
                 homeHeader.draw = [&](Frame& f, ImVec2 top, float w) {
                     const Canvas& c = f.canvas;
+                    const ImVec2 headerMax{top.x + w, top.y + homeHeader.height};
+                    c.list()->AddRectFilled(top, headerMax, IM_COL32(0x13, 0x15, 0x1b, 0xff));
+                    c.list()->AddLine({top.x, headerMax.y - c.dp(0.5f)},
+                                      {headerMax.x, headerMax.y - c.dp(0.5f)},
+                                      IM_COL32(0xff, 0xff, 0xff, 0x12), c.dp(1.0f));
                     const Canvas medium = c.with(Weight::Medium);
                     const float chipsTop = top.y + c.dp(8);
                     const ImVec2 chipsMin{top.x, chipsTop};
@@ -1713,10 +1718,9 @@ void App::drawTab(Frame& frame, ImVec2 min, ImVec2 max) {
     // Bars are drawn last so scrolled content slides underneath them; the top one slides under
     // the status bar, the navigation bar off the bottom.
     ImDrawList* list = frame.canvas.list();
-    list->PushClipRect({min.x, min.y}, {max.x, max.y}, true);
+    list->PushClipRect({min.x, 0}, {max.x, max.y}, true);
     drawHomeBar(frame, {min.x, -topShift}, width);
     list->PopClipRect();
-    frame.canvas.rect({min.x, 0}, {max.x, min.y}, IM_COL32(0x16, 0x18, 0x20, 0xc8));
     list->PushClipRect({min.x, 0}, {max.x, max.y}, true);
     drawNavigationBar(frame, {min.x, contentMax.y}, width);
     list->PopClipRect();
@@ -1734,15 +1738,19 @@ void App::drawHomeBar(Frame& frame, ImVec2 origin, float width) {
     const Canvas& c = frame.canvas;
     ImDrawList* dl = c.list();
     const float height = m_insets.top + c.dp(theme::kTopBarHeight);
-    const ImU32 topBg = IM_COL32(0x16, 0x18, 0x20, 0xc8);
-    const ImU32 botBg = IM_COL32(0x12, 0x14, 0x1a, 0x28);
-    dl->AddRectFilledMultiColor(origin, {origin.x + width, origin.y + height},
-                                topBg, topBg, botBg, botBg);
+    const float headerBottom = std::max(m_insets.top, origin.y + height);
+    drawLiquidGlassRect(dl, {origin.x, 0.0f}, {origin.x + width, headerBottom}, 0.0f, 0.0f,
+                        c.dp(22.0f), GlassStyle::TopHeader);
+    if (m_tab != Tab::Home || m_homeChips.empty() || origin.y < -c.dp(2.0f)) {
+        dl->AddLine({origin.x, headerBottom - c.dp(0.5f)},
+                    {origin.x + width, headerBottom - c.dp(0.5f)},
+                    IM_COL32(0xff, 0xff, 0xff, 0x10), c.dp(1.0f));
+    }
     const float centerY = origin.y + m_insets.top + c.dp(theme::kTopBarHeight) * 0.5f;
 
     const auto drawSmokedGlass = [&](ImVec2 pMin, ImVec2 pMax) {
         const float r = (pMax.y - pMin.y) * 0.5f;
-        drawLiquidGlassRect(dl, pMin, pMax, r, c.dp(1.20f), c.dp(18.0f));
+        drawLiquidGlassRect(dl, pMin, pMax, r, c.dp(1.10f), c.dp(18.0f), GlassStyle::TopCapsule);
     };
 
     const float marginX = c.dp(theme::kGutter);
@@ -1766,11 +1774,11 @@ void App::drawHomeBar(Frame& frame, ImVec2 origin, float width) {
         }
     } else {
         const Canvas bold = c.with(Weight::Bold);
-        const float wordSize = theme::kWordmarkSize * 1.08f;
+        const float wordSize = theme::kWordmarkSize * 1.02f;
         const ImVec2 accent = bold.measure(wordSize, kWordmarkAccent);
         const ImVec2 at{origin.x + marginX, centerY - accent.y * 0.5f};
-        bold.text(at, wordSize, IM_COL32(0xf5, 0xf6, 0xf8, 0xff), kWordmarkAccent);
-        bold.text({at.x + accent.x, at.y}, wordSize, IM_COL32(0xe2, 0x3b, 0x3b, 0xff), kWordmarkRest);
+        bold.text(at, wordSize, IM_COL32(0xf4, 0xf5, 0xf7, 0xff), kWordmarkAccent);
+        bold.text({at.x + accent.x, at.y}, wordSize, IM_COL32(0xd9, 0x3b, 0x3e, 0xff), kWordmarkRest);
     }
 
     const int iconCount = (m_tab == Tab::You ? 2 : 1) + (m_session.signedIn() ? 1 : 0);
@@ -1786,7 +1794,7 @@ void App::drawHomeBar(Frame& frame, ImVec2 origin, float width) {
         const float divX = rightPillMin.x + rightPad + iconStep * static_cast<float>(i);
         const float divHalfH = c.dp(10.0f);
         dl->AddLine({divX, centerY - divHalfH}, {divX, centerY + divHalfH},
-                    IM_COL32(0xff, 0xff, 0xff, 0x1e), c.dp(1.0f));
+                    IM_COL32(0xff, 0xff, 0xff, 0x26), c.dp(1.0f));
     }
 
     float right = rightPillMax.x - rightPad - iconStep * 0.5f;
