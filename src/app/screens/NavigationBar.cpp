@@ -6,6 +6,7 @@
 #include "app/ui/Strings.hpp"
 #include "app/ui/Theme.hpp"
 
+#include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #include <algorithm>
 #include <array>
@@ -116,6 +117,7 @@ void main() {
 })";
 
 struct GlassRenderer {
+    EGLContext context = EGL_NO_CONTEXT;
     GLuint program = 0;
     GLuint vao = 0;
     GLuint texture = 0;
@@ -152,6 +154,19 @@ struct GlassRenderer {
     }
 
     bool ensureInit() {
+        const EGLContext current = eglGetCurrentContext();
+        if (current == EGL_NO_CONTEXT) {
+            return false;
+        }
+        if (current != context || (program != 0 && glIsProgram(program) == GL_FALSE)) {
+            context = current;
+            program = 0;
+            vao = 0;
+            texture = 0;
+            texW = 0;
+            texH = 0;
+            failed = false;
+        }
         if (program != 0) {
             return true;
         }
@@ -229,6 +244,8 @@ void drawGlassCallback(const ImDrawList* /*parent*/, const ImDrawCmd* /*cmd*/) {
     GLint prevTex = 0;
     GLint prevActive = 0;
     const GLboolean prevScissor = glIsEnabled(GL_SCISSOR_TEST);
+    const GLboolean prevDepth = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean prevCull = glIsEnabled(GL_CULL_FACE);
     glGetIntegerv(GL_CURRENT_PROGRAM, &prevProg);
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prevVao);
     glGetIntegerv(GL_ACTIVE_TEXTURE, &prevActive);
@@ -249,6 +266,8 @@ void drawGlassCallback(const ImDrawList* /*parent*/, const ImDrawCmd* /*cmd*/) {
     const float ndcY1 = (static_cast<float>(glY + h) / static_cast<float>(vpH)) * 2.0f - 1.0f;
 
     glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
@@ -269,6 +288,12 @@ void drawGlassCallback(const ImDrawList* /*parent*/, const ImDrawCmd* /*cmd*/) {
     glActiveTexture(static_cast<GLenum>(prevActive));
     if (prevScissor) {
         glEnable(GL_SCISSOR_TEST);
+    }
+    if (prevDepth) {
+        glEnable(GL_DEPTH_TEST);
+    }
+    if (prevCull) {
+        glEnable(GL_CULL_FACE);
     }
 }
 
