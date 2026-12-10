@@ -99,21 +99,22 @@ void main() {
     }
 
     if (uStyle == 2) {
-        vec3 frosted = sum * 0.80 + vec3(0.012);
-        vec3 glass = mix(frosted, vec3(0.067, 0.071, 0.082), 0.82);
-        fragColor = vec4(glass, 0.94);
+        vec3 frosted = sum * 0.82 + vec3(0.010);
+        vec3 glass = mix(frosted, vec3(0.059, 0.059, 0.062), 0.82);
+        float edgeFade = smoothstep(1.0, 0.82, vUv.y);
+        fragColor = vec4(glass, 0.94 * edgeFade);
         return;
     }
 
     if (uStyle == 1) {
-        float topSheen = (1.0 - vUv.y) * 0.026;
-        vec3 frosted = sum * 0.90 + vec3(0.018);
-        vec3 glass = mix(frosted, vec3(0.098, 0.102, 0.112), 0.68) + vec3(topSheen);
-        float innerHalo = (1.0 - smoothstep(0.0, uRadiusPx * 0.35, max(0.0, -d))) * 0.028;
-        glass += vec3(0.86, 0.89, 0.94) * innerHalo;
+        float topSheen = (1.0 - vUv.y) * 0.032;
+        vec3 frosted = sum * 0.92 + vec3(0.020);
+        vec3 glass = mix(frosted, vec3(0.112, 0.118, 0.130), 0.68) + vec3(topSheen);
+        float innerHalo = (1.0 - smoothstep(0.0, uRadiusPx * 0.35, max(0.0, -d))) * 0.035;
+        glass += vec3(0.88, 0.91, 0.96) * innerHalo;
         float rim = 1.0 - smoothstep(0.0, uBorderPx, abs(d));
-        float spec = 0.30 + 0.10 * (1.0 - vUv.y);
-        vec3 finalRgb = mix(glass, vec3(0.88, 0.90, 0.94), rim * spec);
+        float spec = 0.34 + 0.14 * (1.0 - vUv.y);
+        vec3 finalRgb = mix(glass, vec3(0.90, 0.92, 0.96), rim * spec);
         fragColor = vec4(finalRgb, mask * 0.96);
         return;
     }
