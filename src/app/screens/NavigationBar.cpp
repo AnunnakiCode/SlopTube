@@ -116,22 +116,7 @@ void main() {
     fragColor = vec4(finalRgb, mask * 0.97);
 })";
 
-struct GlassRenderer {
-    EGLContext context = EGL_NO_CONTEXT;
-    GLuint program = 0;
-    GLuint vao = 0;
-    GLuint texture = 0;
-    GLint texW = 0;
-    GLint texH = 0;
-    GLint uRect = -1;
-    GLint uBackdrop = -1;
-    GLint uSizePx = -1;
-    GLint uRadiusPx = -1;
-    GLint uBorderPx = -1;
-    GLint uBlurPx = -1;
-    bool failed = false;
-
-    // Updated on the UI thread right before ImGui renders this frame.
+struct GlassCall {
     ImVec2 pillMin{};
     ImVec2 pillMax{};
     float radiusPx = 0.0f;
@@ -139,6 +124,27 @@ struct GlassRenderer {
     float blurPx = 14.0f;
     float displayW = 0.0f;
     float displayH = 0.0f;
+    std::size_t slot = 0;
+};
+
+constexpr std::size_t kMaxGlassCalls = 8;
+std::array<GlassCall, kMaxGlassCalls> g_glassCalls{};
+std::size_t g_glassCallIndex = 0;
+
+struct GlassRenderer {
+    EGLContext context = EGL_NO_CONTEXT;
+    GLuint program = 0;
+    GLuint vao = 0;
+    std::array<GLuint, kMaxGlassCalls> textures{};
+    std::array<GLint, kMaxGlassCalls> texW{};
+    std::array<GLint, kMaxGlassCalls> texH{};
+    GLint uRect = -1;
+    GLint uBackdrop = -1;
+    GLint uSizePx = -1;
+    GLint uRadiusPx = -1;
+    GLint uBorderPx = -1;
+    GLint uBlurPx = -1;
+    bool failed = false;
 
     static GLuint compile(GLenum type, const char* src) {
         const GLuint shader = glCreateShader(type);
@@ -162,9 +168,9 @@ struct GlassRenderer {
             context = current;
             program = 0;
             vao = 0;
-            texture = 0;
-            texW = 0;
-            texH = 0;
+            textures.fill(0);
+            texW.fill(0);
+            texH.fill(0);
             failed = false;
         }
         if (program != 0) {
@@ -203,21 +209,24 @@ struct GlassRenderer {
         uBlurPx = glGetUniformLocation(program, "uBlurPx");
 
         glGenVertexArrays(1, &vao);
-        glGenTextures(1, &texture);
-        glBindTexture(GL_TEXTURE_2D, texture);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glGenTextures(static_cast<GLsizei>(kMaxGlassCalls), textures.data());
+        for (const GLuint tex : textures) {
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        }
         return true;
     }
 };
 
 GlassRenderer g_glass;
 
-void drawGlassCallback(const ImDrawList* /*parent*/, const ImDrawCmd* /*cmd*/) {
-    if (!g_glass.ensureInit() || g_glass.displayW <= 0.0f || g_glass.displayH <= 0.0f ||
-        g_glass.pillMin.y >= g_glass.displayH || g_glass.pillMax.y <= 0.0f) {
+void drawGlassCallback(const ImDrawList* /*parent*/, const ImDrawCmd* cmd) {
+    const auto* call = static_cast<const GlassCall*>(cmd->UserCallbackData);
+    if (call == nullptr || !g_glass.ensureInit() || call->displayW <= 0.0f ||
+        call->displayH <= 0.0f || call->pillMin.y >= call->displayH || call->pillMax.y <= 0.0f) {
         return;
     }
     GLint vp[4]{};
@@ -228,13 +237,13 @@ void drawGlassCallback(const ImDrawList* /*parent*/, const ImDrawCmd* /*cmd*/) {
         return;
     }
 
-    const float scaleX = static_cast<float>(vpW) / g_glass.displayW;
-    const float scaleY = static_cast<float>(vpH) / g_glass.displayH;
+    const float scaleX = static_cast<float>(vpW) / call->displayW;
+    const float scaleY = static_cast<float>(vpH) / call->displayH;
 
-    const int x0 = std::clamp(static_cast<int>(std::floor(g_glass.pillMin.x * scaleX)), 0, vpW - 1);
-    const int x1 = std::clamp(static_cast<int>(std::ceil(g_glass.pillMax.x * scaleX)), x0 + 1, vpW);
-    const int topY = std::clamp(static_cast<int>(std::floor(g_glass.pillMin.y * scaleY)), 0, vpH - 1);
-    const int botY = std::clamp(static_cast<int>(std::ceil(g_glass.pillMax.y * scaleY)), topY + 1, vpH);
+    const int x0 = std::clamp(static_cast<int>(std::floor(call->pillMin.x * scaleX)), 0, vpW - 1);
+    const int x1 = std::clamp(static_cast<int>(std::ceil(call->pillMax.x * scaleX)), x0 + 1, vpW);
+    const int topY = std::clamp(static_cast<int>(std::floor(call->pillMin.y * scaleY)), 0, vpH - 1);
+    const int botY = std::clamp(static_cast<int>(std::ceil(call->pillMax.y * scaleY)), topY + 1, vpH);
     const int w = x1 - x0;
     const int h = botY - topY;
     const int glY = vpH - botY;
@@ -252,11 +261,12 @@ void drawGlassCallback(const ImDrawList* /*parent*/, const ImDrawCmd* /*cmd*/) {
     glActiveTexture(GL_TEXTURE0);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
 
-    glBindTexture(GL_TEXTURE_2D, g_glass.texture);
-    if (g_glass.texW != w || g_glass.texH != h) {
+    const std::size_t slot = call->slot % kMaxGlassCalls;
+    glBindTexture(GL_TEXTURE_2D, g_glass.textures[slot]);
+    if (g_glass.texW[slot] != w || g_glass.texH[slot] != h) {
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        g_glass.texW = w;
-        g_glass.texH = h;
+        g_glass.texW[slot] = w;
+        g_glass.texH[slot] = h;
     }
     glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, x0, glY, w, h);
 
@@ -275,9 +285,9 @@ void drawGlassCallback(const ImDrawList* /*parent*/, const ImDrawCmd* /*cmd*/) {
     glUniform4f(g_glass.uRect, ndcX0, ndcY0, ndcX1, ndcY1);
     glUniform1i(g_glass.uBackdrop, 0);
     glUniform2f(g_glass.uSizePx, static_cast<float>(w), static_cast<float>(h));
-    glUniform1f(g_glass.uRadiusPx, g_glass.radiusPx * scaleY);
-    glUniform1f(g_glass.uBorderPx, g_glass.borderPx * scaleY);
-    glUniform1f(g_glass.uBlurPx, g_glass.blurPx * scaleY);
+    glUniform1f(g_glass.uRadiusPx, call->radiusPx * scaleY);
+    glUniform1f(g_glass.uBorderPx, call->borderPx * scaleY);
+    glUniform1f(g_glass.uBlurPx, call->blurPx * scaleY);
 
     glBindVertexArray(g_glass.vao);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -299,6 +309,28 @@ void drawGlassCallback(const ImDrawList* /*parent*/, const ImDrawCmd* /*cmd*/) {
 
 } // namespace
 
+void drawLiquidGlassRect(ImDrawList* dl, ImVec2 min, ImVec2 max, float radiusPx, float borderPx,
+                         float blurPx) {
+    const float displayW = ImGui::GetIO().DisplaySize.x;
+    const float displayH = ImGui::GetIO().DisplaySize.y;
+    if (dl == nullptr || min.y >= displayH || max.y <= 0.0f || max.x <= min.x || max.y <= min.y) {
+        return;
+    }
+    const std::size_t slot = g_glassCallIndex % kMaxGlassCalls;
+    ++g_glassCallIndex;
+    g_glassCalls[slot] = GlassCall{
+        .pillMin = min,
+        .pillMax = max,
+        .radiusPx = radiusPx,
+        .borderPx = borderPx,
+        .blurPx = blurPx,
+        .displayW = displayW,
+        .displayH = displayH,
+        .slot = slot,
+    };
+    dl->AddCallback(drawGlassCallback, &g_glassCalls[slot]);
+}
+
 void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
     const Canvas& c = frame.canvas;
     ImDrawList* dl = c.list();
@@ -317,17 +349,7 @@ void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
     const float pillH = pillMax.y - pillMin.y;
     const float pillR = pillH * 0.5f;
 
-    g_glass.pillMin = pillMin;
-    g_glass.pillMax = pillMax;
-    g_glass.radiusPx = pillR;
-    g_glass.borderPx = c.dp(1.20f);
-    g_glass.blurPx = c.dp(19.0f);
-    g_glass.displayW = ImGui::GetIO().DisplaySize.x;
-    g_glass.displayH = ImGui::GetIO().DisplaySize.y;
-
-    if (pillMin.y < g_glass.displayH && pillMax.y > 0.0f) {
-        dl->AddCallback(drawGlassCallback, nullptr);
-    }
+    drawLiquidGlassRect(dl, pillMin, pillMax, pillR, c.dp(1.20f), c.dp(19.0f));
 
     const auto accounts = m_session.accounts();
     const float insetX = c.dp(kPillInsetX);
