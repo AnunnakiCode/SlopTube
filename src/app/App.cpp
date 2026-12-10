@@ -1650,10 +1650,7 @@ void App::drawTab(Frame& frame, ImVec2 min, ImVec2 max) {
                 homeHeader.draw = [&](Frame& f, ImVec2 top, float w) {
                     const Canvas& c = f.canvas;
                     const ImVec2 headerMax{top.x + w, top.y + homeHeader.height};
-                    c.list()->AddRectFilled(top, headerMax, IM_COL32(0x17, 0x15, 0x12, 0xff));
-                    c.list()->AddLine({top.x, headerMax.y - c.dp(0.5f)},
-                                      {headerMax.x, headerMax.y - c.dp(0.5f)},
-                                      IM_COL32(0xff, 0xf8, 0xe8, 0x12), c.dp(1.0f));
+                    c.list()->AddRectFilled(top, headerMax, IM_COL32(0x11, 0x12, 0x15, 0xff));
                     const Canvas medium = c.with(Weight::Medium);
                     const float chipsTop = top.y + c.dp(8);
                     const ImVec2 chipsMin{top.x, chipsTop};
@@ -1721,11 +1718,6 @@ void App::drawTab(Frame& frame, ImVec2 min, ImVec2 max) {
     const float headerBottom = std::max(min.y, min.y + bar - topShift);
     drawLiquidGlassRect(list, {min.x, 0.0f}, {max.x, headerBottom}, 0.0f, 0.0f,
                         frame.dp(22.0f), GlassStyle::TopHeader);
-    if (m_tab != Tab::Home || m_homeChips.empty() || topShift > frame.dp(2.0f)) {
-        list->AddLine({min.x, headerBottom - frame.dp(0.5f)},
-                      {max.x, headerBottom - frame.dp(0.5f)},
-                      IM_COL32(0xff, 0xf8, 0xe8, 0x10), frame.dp(1.0f));
-    }
     list->PushClipRect({min.x, min.y}, {max.x, max.y}, true);
     drawHomeBar(frame, {min.x, -topShift}, width);
     list->PopClipRect();
@@ -1782,8 +1774,8 @@ void App::drawHomeBar(Frame& frame, ImVec2 origin, float width) {
 
     const int iconCount = (m_tab == Tab::You ? 2 : 1) + (m_session.signedIn() ? 1 : 0);
     const float pillH = c.dp(38.0f);
-    const float iconStep = c.dp(44.0f);
-    const float rightPad = c.dp(6.0f);
+    const float iconStep = c.dp(46.0f);
+    const float rightPad = c.dp(7.0f);
     const float rightPillW = rightPad * 2.0f + iconStep * static_cast<float>(iconCount);
     const ImVec2 rightPillMax{origin.x + width - c.dp(12.0f), centerY + pillH * 0.5f};
     const ImVec2 rightPillMin{rightPillMax.x - rightPillW, centerY - pillH * 0.5f};
@@ -1807,11 +1799,11 @@ void App::drawHomeBar(Frame& frame, ImVec2 origin, float width) {
             later([this] { openSettings(); });
         }
     }
-    if (iconButton(frame, Icon::Search, {nextIcon(), centerY}, theme::kTextPrimary)) {
+    if (iconButton(frame, Icon::Search, {nextIcon() + c.dp(2.0f), centerY}, theme::kTextPrimary)) {
         later([this] { openSearch(); });
     }
     if (m_session.signedIn()) {
-        const ImVec2 bell{nextIcon(), centerY};
+        const ImVec2 bell{nextIcon() - c.dp(4.0f), centerY + c.dp(1.5f)};
         if (iconButton(frame, Icon::Bell, bell, theme::kTextPrimary)) {
             later([this] { openNotifications(); });
         }
