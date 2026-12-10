@@ -767,7 +767,7 @@ bool chipButton(Frame& frame, std::string_view label, ImVec2 origin, bool select
     const ImVec2 max{origin.x + width, origin.y + height};
     const float chipR = c.dp(10.0f);
     if (selected) {
-        c.list()->AddRectFilled(origin, max, IM_COL32(0xec, 0xed, 0xf0, 0xff), chipR,
+        c.list()->AddRectFilled(origin, max, IM_COL32(0xea, 0xec, 0xf0, 0xff), chipR,
                                 ImDrawFlags_RoundCornersAll);
         const float barW = c.dp(2.8f);
         const float barH = c.dp(14.0f);
@@ -777,9 +777,9 @@ bool chipButton(Frame& frame, std::string_view label, ImVec2 origin, bool select
                                 IM_COL32(0xe2, 0x42, 0x42, 0xff), barW * 0.5f,
                                 ImDrawFlags_RoundCornersAll);
     } else {
-        c.list()->AddRectFilled(origin, max, IM_COL32(0x21, 0x24, 0x2c, 0xf0), chipR,
+        c.list()->AddRectFilled(origin, max, IM_COL32(0x1f, 0x22, 0x2a, 0xf5), chipR,
                                 ImDrawFlags_RoundCornersAll);
-        c.list()->AddRect(origin, max, IM_COL32(0xff, 0xff, 0xff, 0x3a), chipR, c.dp(1.0f),
+        c.list()->AddRect(origin, max, IM_COL32(0xff, 0xff, 0xff, 0x34), chipR, c.dp(1.0f),
                           ImDrawFlags_RoundCornersAll);
     }
     drawPressed(frame, origin, max, chipR);
