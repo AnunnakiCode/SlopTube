@@ -39,6 +39,7 @@ constexpr int kThumbnailDecodeWidth = 1280; // Source resolution of maxresdefaul
 constexpr std::string_view kWordmarkAccent = "Slop";
 constexpr std::string_view kWordmarkRest = "Tube";
 
+
 // Account feeds behind the tabs; Shorts and You are loaded separately.
 constexpr std::array<std::pair<Tab, innertube::Feed>, 3> kTabFeedSources{{
     {Tab::Home, innertube::Feed::Home},
@@ -1689,7 +1690,7 @@ void App::drawTab(Frame& frame, ImVec2 min, ImVec2 max) {
     layer.end({}, motion::easeOutCubic(shown));
     touch.setBlocked(wasBlocked);
     if (m_tab == Tab::Shorts) {
-        drawNavigationBar(frame, {min.x, contentMax.y}, width);
+        drawNavigationBar(frame, {min.x, contentMax.y + navShift}, width);
         return;
     }
 
@@ -1715,9 +1716,9 @@ void App::drawTab(Frame& frame, ImVec2 min, ImVec2 max) {
     list->PushClipRect({min.x, min.y}, {max.x, max.y}, true);
     drawHomeBar(frame, {min.x, -topShift}, width);
     list->PopClipRect();
-    frame.canvas.rect({min.x, 0}, {max.x, min.y}, theme::kBackground);
+    frame.canvas.rect({min.x, 0}, {max.x, min.y}, IM_COL32(0x13, 0x15, 0x1c, 0xff));
     list->PushClipRect({min.x, 0}, {max.x, max.y}, true);
-    drawNavigationBar(frame, {min.x, contentMax.y + navShift}, width);
+    drawNavigationBar(frame, {min.x, contentMax.y}, width);
     list->PopClipRect();
     frame.canvas.rect({min.x, max.y}, {max.x, max.y + m_insets.bottom}, theme::kBackground);
 }
@@ -1731,28 +1732,37 @@ void App::openSearch() {
 
 void App::drawHomeBar(Frame& frame, ImVec2 origin, float width) {
     const Canvas& c = frame.canvas;
+    ImDrawList* dl = c.list();
     const float height = m_insets.top + c.dp(theme::kTopBarHeight);
-    c.rect(origin, {origin.x + width, origin.y + height}, theme::kBackground);
+    const ImU32 topBg = IM_COL32(0x13, 0x15, 0x1c, 0xff);
+    const ImU32 botBg = theme::kBackground;
+    dl->AddRectFilledMultiColor(origin, {origin.x + width, origin.y + height},
+                                topBg, topBg, botBg, botBg);
     const float centerY = origin.y + m_insets.top + c.dp(theme::kTopBarHeight) * 0.5f;
 
-    // Measured on the official app: the last icon 24 dp from the right edge, 48 dp between icons.
-    float right = origin.x + width - c.dp(kBarIconInset);
-    const auto nextIcon = [&] {
-        const float x = right;
-        right -= c.dp(kBarIconSpacing);
-        return x;
+    const auto drawSmokedGlass = [&](ImVec2 pMin, ImVec2 pMax) {
+        const float r = (pMax.y - pMin.y) * 0.5f;
+        dl->AddRectFilled(pMin, pMax, IM_COL32(0x1c, 0x1f, 0x26, 0xee), r,
+                          ImDrawFlags_RoundCornersAll);
+        dl->AddRectFilled({pMin.x + c.dp(1.0f), pMin.y + c.dp(1.0f)},
+                          {pMax.x - c.dp(1.0f), pMax.y - c.dp(1.0f)},
+                          IM_COL32(0xff, 0xff, 0xff, 0x0c), std::max(0.0f, r - c.dp(1.0f)),
+                          ImDrawFlags_RoundCornersAll);
+        dl->AddRect(pMin, pMax, IM_COL32(0xff, 0xff, 0xff, 0x36), r, c.dp(1.0f),
+                    ImDrawFlags_RoundCornersAll);
     };
+
+    const float marginX = c.dp(theme::kGutter);
     if (m_tab == Tab::You) {
-        // "Accounts" on the left (the account switcher), settings with the others.
         const Canvas medium = c.with(Weight::Medium);
         const std::string_view label = tr(Text::Accounts);
-        const float pillHeight = c.dp(theme::kChipHeight);
+        const float pillH = c.dp(36.0f);
         const float pillWidth =
             medium.measure(theme::kCaptionSize, label).x + c.dp(kAccountsPillExtra);
-        const ImVec2 pillMin{origin.x + c.dp(theme::kGutter), centerY - pillHeight * 0.5f};
-        const ImVec2 pillMax{pillMin.x + pillWidth, pillMin.y + pillHeight};
-        drawPressed(frame, pillMin, pillMax, kChipRadius * 2);
-        c.list()->AddRect(pillMin, pillMax, theme::kOutline, pillHeight * 0.5f, c.dp(1));
+        const ImVec2 pillMin{origin.x + marginX, centerY - pillH * 0.5f};
+        const ImVec2 pillMax{pillMin.x + pillWidth, pillMin.y + pillH};
+        drawSmokedGlass(pillMin, pillMax);
+        drawPressed(frame, pillMin, pillMax, pillH * 0.5f);
         medium.text({pillMin.x + c.dp(kAccountsPillPadding),
                      centerY - c.lineHeight(theme::kCaptionSize) * 0.5f},
                     theme::kCaptionSize, theme::kTextPrimary, label);
@@ -1761,14 +1771,40 @@ void App::drawHomeBar(Frame& frame, ImVec2 origin, float width) {
         if (frame.touch.tapped(pillMin, pillMax) && m_session.signedIn()) {
             later([this] { openSheet(Sheet::Accounts); });
         }
+    } else {
+        const ImVec2 accent = c.measure(theme::kWordmarkSize, kWordmarkAccent);
+        const ImVec2 rest = c.measure(theme::kWordmarkSize, kWordmarkRest);
+        const ImVec2 at{origin.x + marginX, centerY - accent.y * 0.5f};
+        c.text(at, theme::kWordmarkSize, theme::kAccent, kWordmarkAccent);
+        c.text({at.x + accent.x, at.y}, theme::kWordmarkSize, theme::kTextPrimary, kWordmarkRest);
+    }
+
+    const int iconCount = (m_tab == Tab::You ? 2 : 1) + (m_session.signedIn() ? 1 : 0);
+    const float pillH = c.dp(38.0f);
+    const float iconStep = c.dp(44.0f);
+    const float rightPad = c.dp(6.0f);
+    const float rightPillW = rightPad * 2.0f + iconStep * static_cast<float>(iconCount);
+    const ImVec2 rightPillMax{origin.x + width - c.dp(12.0f), centerY + pillH * 0.5f};
+    const ImVec2 rightPillMin{rightPillMax.x - rightPillW, centerY - pillH * 0.5f};
+    drawSmokedGlass(rightPillMin, rightPillMax);
+
+    for (int i = 1; i < iconCount; ++i) {
+        const float divX = rightPillMin.x + rightPad + iconStep * static_cast<float>(i);
+        const float divHalfH = c.dp(10.0f);
+        dl->AddLine({divX, centerY - divHalfH}, {divX, centerY + divHalfH},
+                    IM_COL32(0xff, 0xff, 0xff, 0x22), c.dp(1.0f));
+    }
+
+    float right = rightPillMax.x - rightPad - iconStep * 0.5f;
+    const auto nextIcon = [&] {
+        const float x = right;
+        right -= iconStep;
+        return x;
+    };
+    if (m_tab == Tab::You) {
         if (iconButton(frame, Icon::Settings, {nextIcon(), centerY}, theme::kTextPrimary)) {
             later([this] { openSettings(); });
         }
-    } else {
-        const ImVec2 accent = c.measure(theme::kWordmarkSize, kWordmarkAccent);
-        const ImVec2 at{origin.x + c.dp(theme::kGutter) + c.dp(4), centerY - accent.y * 0.5f};
-        c.text(at, theme::kWordmarkSize, theme::kAccent, kWordmarkAccent);
-        c.text({at.x + accent.x, at.y}, theme::kWordmarkSize, theme::kTextPrimary, kWordmarkRest);
     }
     if (iconButton(frame, Icon::Search, {nextIcon(), centerY}, theme::kTextPrimary)) {
         later([this] { openSearch(); });
