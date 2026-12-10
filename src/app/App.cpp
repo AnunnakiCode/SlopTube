@@ -1716,7 +1716,7 @@ void App::drawTab(Frame& frame, ImVec2 min, ImVec2 max) {
     list->PushClipRect({min.x, min.y}, {max.x, max.y}, true);
     drawHomeBar(frame, {min.x, -topShift}, width);
     list->PopClipRect();
-    frame.canvas.rect({min.x, 0}, {max.x, min.y}, IM_COL32(0x16, 0x18, 0x20, 0xff));
+    frame.canvas.rect({min.x, 0}, {max.x, min.y}, IM_COL32(0x16, 0x18, 0x20, 0xc8));
     list->PushClipRect({min.x, 0}, {max.x, max.y}, true);
     drawNavigationBar(frame, {min.x, contentMax.y}, width);
     list->PopClipRect();
@@ -1734,22 +1734,15 @@ void App::drawHomeBar(Frame& frame, ImVec2 origin, float width) {
     const Canvas& c = frame.canvas;
     ImDrawList* dl = c.list();
     const float height = m_insets.top + c.dp(theme::kTopBarHeight);
-    const ImU32 topBg = IM_COL32(0x16, 0x18, 0x20, 0xff);
-    const ImU32 botBg = theme::kBackground;
+    const ImU32 topBg = IM_COL32(0x16, 0x18, 0x20, 0xc8);
+    const ImU32 botBg = IM_COL32(0x12, 0x14, 0x1a, 0x28);
     dl->AddRectFilledMultiColor(origin, {origin.x + width, origin.y + height},
                                 topBg, topBg, botBg, botBg);
     const float centerY = origin.y + m_insets.top + c.dp(theme::kTopBarHeight) * 0.5f;
 
     const auto drawSmokedGlass = [&](ImVec2 pMin, ImVec2 pMax) {
         const float r = (pMax.y - pMin.y) * 0.5f;
-        dl->AddRectFilled(pMin, pMax, IM_COL32(0x20, 0x23, 0x2c, 0xf0), r,
-                          ImDrawFlags_RoundCornersAll);
-        dl->AddRectFilled({pMin.x + c.dp(1.0f), pMin.y + c.dp(1.0f)},
-                          {pMax.x - c.dp(1.0f), pMax.y - c.dp(1.0f)},
-                          IM_COL32(0xff, 0xff, 0xff, 0x0c), std::max(0.0f, r - c.dp(1.0f)),
-                          ImDrawFlags_RoundCornersAll);
-        dl->AddRect(pMin, pMax, IM_COL32(0xff, 0xff, 0xff, 0x3a), r, c.dp(1.0f),
-                    ImDrawFlags_RoundCornersAll);
+        drawLiquidGlassRect(dl, pMin, pMax, r, c.dp(1.20f), c.dp(18.0f));
     };
 
     const float marginX = c.dp(theme::kGutter);
@@ -1772,11 +1765,12 @@ void App::drawHomeBar(Frame& frame, ImVec2 origin, float width) {
             later([this] { openSheet(Sheet::Accounts); });
         }
     } else {
-        const ImVec2 accent = c.measure(theme::kWordmarkSize, kWordmarkAccent);
-        const ImVec2 rest = c.measure(theme::kWordmarkSize, kWordmarkRest);
+        const Canvas bold = c.with(Weight::Bold);
+        const float wordSize = theme::kWordmarkSize * 1.08f;
+        const ImVec2 accent = bold.measure(wordSize, kWordmarkAccent);
         const ImVec2 at{origin.x + marginX, centerY - accent.y * 0.5f};
-        c.text(at, theme::kWordmarkSize, theme::kAccent, kWordmarkAccent);
-        c.text({at.x + accent.x, at.y}, theme::kWordmarkSize, theme::kTextPrimary, kWordmarkRest);
+        bold.text(at, wordSize, IM_COL32(0xf5, 0xf6, 0xf8, 0xff), kWordmarkAccent);
+        bold.text({at.x + accent.x, at.y}, wordSize, IM_COL32(0xe2, 0x3b, 0x3b, 0xff), kWordmarkRest);
     }
 
     const int iconCount = (m_tab == Tab::You ? 2 : 1) + (m_session.signedIn() ? 1 : 0);
