@@ -1716,7 +1716,7 @@ void App::drawTab(Frame& frame, ImVec2 min, ImVec2 max) {
     list->PushClipRect({min.x, min.y}, {max.x, max.y}, true);
     drawHomeBar(frame, {min.x, -topShift}, width);
     list->PopClipRect();
-    frame.canvas.rect({min.x, 0}, {max.x, min.y}, IM_COL32(0x13, 0x15, 0x1c, 0xff));
+    frame.canvas.rect({min.x, 0}, {max.x, min.y}, IM_COL32(0x16, 0x18, 0x20, 0xff));
     list->PushClipRect({min.x, 0}, {max.x, max.y}, true);
     drawNavigationBar(frame, {min.x, contentMax.y}, width);
     list->PopClipRect();
@@ -1734,7 +1734,7 @@ void App::drawHomeBar(Frame& frame, ImVec2 origin, float width) {
     const Canvas& c = frame.canvas;
     ImDrawList* dl = c.list();
     const float height = m_insets.top + c.dp(theme::kTopBarHeight);
-    const ImU32 topBg = IM_COL32(0x13, 0x15, 0x1c, 0xff);
+    const ImU32 topBg = IM_COL32(0x16, 0x18, 0x20, 0xff);
     const ImU32 botBg = theme::kBackground;
     dl->AddRectFilledMultiColor(origin, {origin.x + width, origin.y + height},
                                 topBg, topBg, botBg, botBg);
@@ -1742,13 +1742,13 @@ void App::drawHomeBar(Frame& frame, ImVec2 origin, float width) {
 
     const auto drawSmokedGlass = [&](ImVec2 pMin, ImVec2 pMax) {
         const float r = (pMax.y - pMin.y) * 0.5f;
-        dl->AddRectFilled(pMin, pMax, IM_COL32(0x1c, 0x1f, 0x26, 0xee), r,
+        dl->AddRectFilled(pMin, pMax, IM_COL32(0x20, 0x23, 0x2c, 0xf0), r,
                           ImDrawFlags_RoundCornersAll);
         dl->AddRectFilled({pMin.x + c.dp(1.0f), pMin.y + c.dp(1.0f)},
                           {pMax.x - c.dp(1.0f), pMax.y - c.dp(1.0f)},
                           IM_COL32(0xff, 0xff, 0xff, 0x0c), std::max(0.0f, r - c.dp(1.0f)),
                           ImDrawFlags_RoundCornersAll);
-        dl->AddRect(pMin, pMax, IM_COL32(0xff, 0xff, 0xff, 0x36), r, c.dp(1.0f),
+        dl->AddRect(pMin, pMax, IM_COL32(0xff, 0xff, 0xff, 0x3a), r, c.dp(1.0f),
                     ImDrawFlags_RoundCornersAll);
     };
 
@@ -1792,7 +1792,7 @@ void App::drawHomeBar(Frame& frame, ImVec2 origin, float width) {
         const float divX = rightPillMin.x + rightPad + iconStep * static_cast<float>(i);
         const float divHalfH = c.dp(10.0f);
         dl->AddLine({divX, centerY - divHalfH}, {divX, centerY + divHalfH},
-                    IM_COL32(0xff, 0xff, 0xff, 0x22), c.dp(1.0f));
+                    IM_COL32(0xff, 0xff, 0xff, 0x1e), c.dp(1.0f));
     }
 
     float right = rightPillMax.x - rightPad - iconStep * 0.5f;
