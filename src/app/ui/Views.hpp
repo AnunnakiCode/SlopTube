@@ -123,6 +123,10 @@ void drawAvatar(Frame& frame, const std::string& url, std::string_view name, ImV
 // Material press feedback: a ripple spreading from the finger, clipped to the rectangle.
 void drawPressed(Frame& frame, ImVec2 min, ImVec2 max, float roundingDp = 0);
 
+// Real OpenGL ES 3.0 Liquid Glass backdrop blur + specular refraction capsule.
+void drawLiquidGlassRect(ImDrawList* dl, ImVec2 min, ImVec2 max, float radiusPx, float borderPx,
+                         float blurPx);
+
 // Shimmering placeholders shown while the first page of a feed loads.
 void drawSkeleton(Frame& frame, ItemStyle style, ImVec2 min, ImVec2 max);
 
