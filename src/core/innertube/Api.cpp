@@ -185,9 +185,9 @@ std::string searchParams(const SearchFilters& filters) {
     return protobuf::base64(params.data());
 }
 
-// Search completions as the official apps get them, in plain JSON (`xhr=t`).
+// Search completions via client=firefox: compact plain JSON array without JSONP.
 constexpr std::string_view kSuggestionsUrl =
-    "https://suggestqueries-clients6.youtube.com/complete/search?client=youtube&ds=yt&xhr=t";
+    "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&oe=utf-8";
 
 std::string percentEncoded(std::string_view text) {
     constexpr std::string_view kHex = "0123456789ABCDEF";
@@ -900,28 +900,40 @@ Result<Page> Api::search(std::string_view query, const SearchFilters& filters) {
     return pageRequest(Endpoint::Search, std::move(body));
 }
 
-Result<std::vector<std::string>> Api::searchSuggestions(std::string_view query) {
+Result<std::vector<std::string>> Api::searchSuggestions(std::string_view query,
+                                                        const std::atomic<bool>* cancelled) {
     std::string url(kSuggestionsUrl);
     url += "&hl=" + percentEncoded(m_locale.language);
     url += "&gl=" + percentEncoded(m_locale.region);
     url += "&q=" + percentEncoded(query);
-    auto response = m_http.send({.url = url, .retryOnStall = true});
+    auto response = m_http.send({.url = url, .cancelled = cancelled, .retryOnStall = false});
     if (!response) {
         return std::unexpected(response.error());
     }
     if (!response->ok()) {
         return fail("suggestions: HTTP " + std::to_string(response->status));
     }
-    auto root = json::parse(response->body);
+    std::string_view body(response->body);
+    if (body.starts_with(")]}'")) {
+        const auto nl = body.find('\n');
+        if (nl != std::string_view::npos) {
+            body.remove_prefix(nl + 1);
+        }
+    }
+    auto root = json::parse(body);
     if (!root) {
         return std::unexpected(root.error());
     }
-    // ["query", [["suggestion", 0, [...]], ...], {...}]
+    // client=firefox: ["query", ["suggestion", ...]]
+    // client=youtube: ["query", [["suggestion", 0, [...]], ...], {...}]
     std::vector<std::string> suggestions;
     simdjson::dom::array entries;
     if (!root->at_pointer("/1").get_array().get(entries)) {
         for (const auto entry : entries) {
-            if (auto text = json::string(entry, "/0"); !text.empty()) {
+            std::string_view direct;
+            if (!entry.get_string().get(direct) && !direct.empty()) {
+                suggestions.emplace_back(direct);
+            } else if (auto text = json::string(entry, "/0"); !text.empty()) {
                 suggestions.emplace_back(text);
             }
         }
