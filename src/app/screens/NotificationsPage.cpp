@@ -16,10 +16,10 @@ namespace {
 constexpr std::size_t kSeenKept = 300;
 // The unread count on the bell, as measured on the official app: a 19 x 16 dp pill whose left
 // edge is on the bell's centre line, 12 dp above its centre.
-constexpr float kBadgeWidth = 16;    // dp
-constexpr float kBadgeHeight = 13;   // dp
-constexpr float kBadgeRise = 6.5f;   // dp above the bell's centre (fits inside top capsule).
-constexpr float kBadgeTextSize = 9.5f; // sp
+constexpr float kBadgeWidth = 19;    // dp
+constexpr float kBadgeHeight = 16;   // dp
+constexpr float kBadgeRise = 12;     // dp above the bell's centre.
+constexpr float kBadgeTextSize = 11; // sp
 constexpr int kBadgeMax = 9;         // Above it, "9+".
 
 // The inbox, as measured on the official app.
@@ -136,7 +136,9 @@ void App::drawUnreadBadge(const Canvas& c, ImVec2 bell, int count) {
         std::max(c.dp(kBadgeWidth), medium.measure(kBadgeTextSize, text).x + c.dp(8));
     const ImVec2 min{bell.x, bell.y - c.dp(kBadgeRise) - c.dp(kBadgeHeight) * 0.5f};
     const ImVec2 max{min.x + width, min.y + c.dp(kBadgeHeight)};
-
+    // A ring of the bar's colour separates it from the bell, as on the official app.
+    c.rect({min.x - c.dp(2), min.y - c.dp(2)}, {max.x + c.dp(2), max.y + c.dp(2)},
+           theme::kBackground, kBadgeHeight * 0.5f + 2);
     c.rect(min, max, theme::kBadgeRed, kBadgeHeight * 0.5f);
     medium.text({(min.x + max.x - medium.measure(kBadgeTextSize, text).x) * 0.5f,
                  (min.y + max.y - c.lineHeight(kBadgeTextSize)) * 0.5f},
