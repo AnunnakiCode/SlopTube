@@ -192,8 +192,6 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
         {Text::UploadNotifications, Text::UploadNotificationsDetail,
          &Settings::uploadNotifications},
     }};
-    constexpr std::array<Text, kInterfaceSizes> kSizeLabels{Text::SizeNormal, Text::SizeLarge,
-                                                            Text::SizeExtraLarge};
 
     const float gutter = c.dp(theme::kGutter);
     const float dp = c.dp(1.0f);
@@ -205,8 +203,8 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     const float mainRows = build::kChecksForUpdates ? 6.0f : 5.0f;
     float content = row * mainRows + sectionHeaderHeight + gutter * 5.0f + captionHeight;
     if (page == kAppearancePage) {
-        // The theme row, then the text and button size.
-        content = row * 2 + chipBlock + gutter * 2;
+        // Theme row + Location row.
+        content = row * 2 + gutter * 2;
     } else if (page == kLanguagePage) {
         content = chipBlock + gutter * 2;
     } else if (page == kPlayerPage) {
@@ -223,7 +221,6 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
 
     c.list()->PushClipRect(contentMin, max, true);
     float y = contentMin.y - screen.feed->scroller.offset();
-    float x = min.x + gutter;
 
     const auto toggleRow = [&](const Toggle& toggle) {
         bool& value = m_settings.*toggle.value;
@@ -271,24 +268,15 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
             m_appearanceDialogOpen = true;
         }
         y += row;
-        y += gutter;
-        // Text and button size: the setting that decides whether the rest can be read.
-        (void)switchRow(frame, tr(Text::InterfaceSize), tr(Text::InterfaceSizeDetail), {min.x, y},
-                        width, std::nullopt);
-        y += row;
-        for (int size = 0; size < kInterfaceSizes; ++size) {
-            const bool selected = m_settings.interfaceSize == size;
-            if (chipButton(frame, tr(kSizeLabels[static_cast<std::size_t>(size)]), {x, y},
-                           selected, x) &&
-                !selected && !screen.feed->scroller.moving()) {
-                m_settings.interfaceSize = size;
-                later([this] {
-                    applySettings();
-                    applyScale();
-                });
-            }
+        const std::string_view locTitle =
+            (m_settings.language == 1)
+                ? "Location"
+                : (m_settings.language == 2 ? "Zone géographique" : "Ubicación");
+        if (switchRow(frame, locTitle, currentLocationName(), {min.x, y}, width, std::nullopt) &&
+            !screen.feed->scroller.moving()) {
+            m_locationDialogOpen = true;
         }
-        y += c.dp(theme::kChipHeight) + gutter;
+        y += row;
     } else if (page == kLanguagePage) {
         // Open the language picker without changing the current language.
         if (switchRow(frame, tr(Text::LanguageSetting), tr(Text::LanguageSettingDetail),
