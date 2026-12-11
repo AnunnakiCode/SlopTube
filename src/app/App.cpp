@@ -397,6 +397,7 @@ std::int32_t App::onInput(const AInputEvent* event) {
 bool App::canGoBack() const {
     return m_languageDialogOpen || m_languageConfirmOpen ||
            m_appearanceDialogOpen || m_appearanceConfirmOpen || m_locationDialogOpen ||
+           m_searchFiltersModalOpen ||
            m_fullscreen || m_watch.menu != PlayerMenu::None || m_sheet.kind != Sheet::None ||
            !m_stack.empty() || m_tab != Tab::Home || m_mini.watch.has_value();
 }
@@ -416,6 +417,14 @@ void App::goBack() {
     return;
  }
     
+    if (m_searchFiltersModalOpen) {
+        if (m_searchFilterDropdown >= 0) {
+            m_searchFilterDropdown = -1;
+        } else {
+            m_searchFiltersModalOpen = false;
+        }
+        return;
+    }
     if (m_locationDialogOpen) {
         m_locationDialogOpen = false;
         return;
@@ -1363,7 +1372,7 @@ void App::drawInterface(Frame& frame, ImVec2 min, ImVec2 max, ImVec2 display) {
     const bool languageModal = m_languageDialogOpen || m_languageConfirmOpen;
 const bool appearanceModal = m_appearanceDialogOpen || m_appearanceConfirmOpen;
 const bool locationModal = m_locationDialogOpen;
-const bool modal = m_sheet.modal() || languageModal || appearanceModal || locationModal;
+const bool modal = m_sheet.modal() || languageModal || appearanceModal || locationModal || m_searchFiltersModalOpen;
 
 if (modal) {
     list->ChannelsSplit(2);
@@ -1383,6 +1392,10 @@ if (modal) {
 
     if (locationModal) {
         drawLocationDialog(frame, min, max);
+    }
+
+    if (m_searchFiltersModalOpen) {
+        drawSearchFiltersModal(frame, min, max);
     }
 
     list->ChannelsSetCurrent(0);
