@@ -989,20 +989,22 @@ Result<std::vector<std::string>> Api::accountSearchHistory(std::string_view yout
             .url = "https://suggestqueries-clients6.youtube.com/complete/search?client=youtube" + querySuffix,
             .headers =
                 {
-                    "User-Agent: " + userAgent(ClientKind::Mweb),
-                    "Origin: https://www.youtube.com",
-                    "Referer: https://www.youtube.com/",
+                    "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
                     "Cookie: " + std::string(youtubeCookies),
                 },
             .retryOnStall = false,
         };
-        if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
-            req.headers.push_back("Authorization: " + auth);
-        }
         if (auto response = m_http.send(req); response && response->ok()) {
             if (auto parsed = parseSuggestList(response->body); parsed && !parsed->empty()) {
+                __android_log_print(ANDROID_LOG_INFO, "SlopTubeSearchSync",
+                                    "web cookies synced=%zu", parsed->size());
                 return parsed;
             }
+        } else {
+            __android_log_print(ANDROID_LOG_WARN, "SlopTubeSearchSync",
+                                "web cookies failed status=%ld",
+                                response ? response->status : -1L);
         }
     }
     if (m_session.signedIn()) {
