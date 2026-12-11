@@ -18,7 +18,6 @@ constexpr float kFlingLead = 0.15f;        // s of fling velocity added when pic
 constexpr float kProgressHeight = 2;       // dp
 constexpr float kShadow = 6;               // dp
 constexpr ImU32 kShadowColor = IM_COL32(0, 0, 0, 0x80);
-constexpr ImU32 kControlsScrim = IM_COL32(0, 0, 0, 0x80);
 
 ImVec2 lerp(ImVec2 a, ImVec2 b, float t) {
     return {std::lerp(a.x, b.x, t), std::lerp(a.y, b.y, t)};
@@ -79,6 +78,9 @@ void App::restoreVideo() {
     if (!m_mini.watch) {
         return;
     }
+    m_mini.restoreFromMin = m_mini.min;
+    m_mini.restoreFromMax = m_mini.max;
+    m_mini.restoring = true;
     Screen watch = std::move(*m_mini.watch);
     m_mini.watch.reset();
     push(std::move(watch));
@@ -148,7 +150,7 @@ void App::drawMiniPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
 
     // Shrinking from where the video was on the watch page.
     const float shrink = motion::easeOutCubic(
-        motion::progress(frame.time, m_mini.minimizedAt, motion::kSheetDuration));
+        motion::progress(frame.time, m_mini.minimizedAt, 0.24f));
     if (shrink < 1) {
         frame.animating = true;
     }
@@ -181,45 +183,32 @@ void App::drawMiniPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
         frame.animating = true;
     }
 
-    if (m_mini.controls && frame.time - m_mini.controlsShownAt > theme::kControlsTimeout) {
-        m_mini.controls = false;
+    list->AddRect(windowMin, windowMax, IM_COL32(0xff, 0xff, 0xff, 0x28),
+                  c.dp(theme::kCornerRadius), c.dp(1.0f), ImDrawFlags_RoundCornersAll);
+
+    const float inset = c.dp(18.0f);
+    const ImVec2 closePos{windowMax.x - inset, windowMin.y + inset};
+    const ImVec2 center{(windowMin.x + windowMax.x) * 0.5f, (windowMin.y + windowMax.y) * 0.5f};
+    const bool playing = state == media::PlayerState::Playing;
+
+    list->AddCircleFilled(closePos, c.dp(12.0f), IM_COL32(0, 0, 0, 0x72));
+    if (iconButton(frame, Icon::Close, closePos, theme::kTextPrimary)) {
+        later([this] { closeMiniPlayer(); });
+        return;
     }
-    // A second tap soon after the first reopens the watch page, before the controls the first
-    // one showed can take it.
-    if (!m_mini.dragging && frame.time - m_mini.lastTapAt < theme::kDoubleTap &&
-        frame.touch.tapped(windowMin, windowMax)) {
-        m_mini.lastTapAt = -1;
+
+    if (state != media::PlayerState::Loading && !m_player.buffering()) {
+        list->AddCircleFilled(center, c.dp(18.0f), IM_COL32(0, 0, 0, 0x62));
+        if (iconButton(frame, playing ? Icon::Pause : Icon::Play, center, theme::kTextPrimary)) {
+            m_player.setPaused(playing);
+            return;
+        }
+    }
+
+    if (!m_mini.dragging && frame.touch.tapped(windowMin, windowMax)) {
         later([this] { restoreVideo(); });
         return;
     }
-    if (m_mini.controls) {
-        c.rect(windowMin, windowMax, kControlsScrim);
-        const float inset = c.dp(theme::kIconSize);
-        const ImVec2 center{(windowMin.x + windowMax.x) * 0.5f, (windowMin.y + windowMax.y) * 0.5f};
-        const bool playing = state == media::PlayerState::Playing;
-        if (iconButton(frame, Icon::Close, {windowMin.x + inset, windowMin.y + inset},
-                       theme::kTextPrimary)) {
-            later([this] { closeMiniPlayer(); });
-            return;
-        }
-        if (iconButton(frame, Icon::Fullscreen, {windowMax.x - inset, windowMin.y + inset},
-                       theme::kTextPrimary)) {
-            later([this] { restoreVideo(); });
-            return;
-        }
-        if (iconButton(frame, playing ? Icon::Pause : Icon::Play, center, theme::kTextPrimary)) {
-            m_player.setPaused(playing);
-            m_mini.controlsShownAt = frame.time;
-            return;
-        }
-    }
-    // A single tap toggles the controls.
-    if (m_mini.dragging || !frame.touch.tapped(windowMin, windowMax)) {
-        return;
-    }
-    m_mini.lastTapAt = frame.time;
-    m_mini.controls = !m_mini.controls;
-    m_mini.controlsShownAt = frame.time;
 }
 
 } // namespace sloptube::app
