@@ -2728,155 +2728,203 @@ std::optional<std::size_t> App::drawMenu(Frame& frame, ImVec2 min, ImVec2 max,
 }
 
 void App::drawLanguageDialog(Frame& frame, ImVec2 min, ImVec2 max) {
-    constexpr float kWidth = 320;
-    constexpr float kRowHeight = 48;
-    constexpr float kPadding = 20;
-    constexpr float kButtonHeight = 42;
+    constexpr float kWidth = 304.0f;
+    constexpr float kPadding = 22.0f;
+    constexpr int kChoices = 4;
 
     const Canvas& c = frame.canvas;
+    const Canvas medium = c.with(Weight::Medium);
     ImDrawList* list = c.list();
 
-    // Darken the screen behind the dialog.
-    list->AddRectFilled(min, max, theme::kScrim);
+    // Darken the screen behind the dialog (Material modal scrim).
+    list->AddRectFilled(min, max, IM_COL32(0x00, 0x00, 0x00, 0x88));
 
     const float gutter = c.dp(theme::kGutter);
-    const float width = std::min(c.dp(kWidth), max.x - min.x - gutter * 2);
+    const float dp = c.dp(1.0f);
+    const float width = std::min(c.dp(kWidth), max.x - min.x - gutter * 3.0f);
+    const float pad = c.dp(kPadding);
 
-    if (m_languageConfirmOpen) {
-        const float height = c.dp(230);
-        const ImVec2 panelMin{(min.x + max.x - width) * 0.5f,
-                              (min.y + max.y - height) * 0.5f};
-        const ImVec2 panelMax{panelMin.x + width, panelMin.y + height};
+    const float titleH = c.lineHeight(theme::kSheetTitleSize);
+    const float headerH = pad + titleH + c.dp(16.0f);
+    const float footerH = c.dp(50.0f);
+    const float sectionH = c.dp(32.0f);
+    const float rowH = c.dp(62.0f);
+    const float contentHeight = sectionH * 2.0f + rowH * static_cast<float>(kChoices + 1) + c.dp(8.0f);
 
-        c.rect(panelMin, panelMax, theme::kSurfaceRaised, theme::kCornerRadius);
+    const float maxDialogH = max.y - min.y - gutter * 4.0f;
+    const float height = std::min(maxDialogH, headerH + contentHeight + footerH);
 
-        const float pad = c.dp(kPadding);
-        float y = panelMin.y + pad;
-
-        c.text({panelMin.x + pad, y}, theme::kTitleSize,
-               theme::kTextPrimary, tr(Text::LanguageChangeTitle));
-        y += c.dp(42);
-
-        std::string_view selected = tr(Text::LanguagePhone);
-        switch (m_languagePending) {
-        case 1: selected = tr(Text::LanguageEnglish); break;
-        case 2: selected = tr(Text::LanguageFrench); break;
-        case 3: selected = tr(Text::LanguageSpanish); break;
-        }
-
-        c.text({panelMin.x + pad, y}, theme::kBodySize,
-               theme::kTextPrimary, selected);
-        y += c.dp(28);
-
-        c.paragraph({panelMin.x + pad, y}, width - pad * 2,
-                    theme::kCaptionSize, theme::kTextSecondary,
-                    tr(Text::LanguageChangeMessage), 2);
-
-        const float buttonY = panelMax.y - c.dp(58);
-        const float buttonWidth = (width - pad * 2 - c.dp(12)) * 0.5f;
-        const ImVec2 cancelMin{panelMin.x + pad, buttonY};
-        const ImVec2 cancelMax{cancelMin.x + buttonWidth, buttonY + c.dp(kButtonHeight)};
-        const ImVec2 changeMin{cancelMax.x + c.dp(12), buttonY};
-        const ImVec2 changeMax{changeMin.x + buttonWidth, buttonY + c.dp(kButtonHeight)};
-
-        if (pillButton(frame, tr(Text::Cancel), cancelMin, cancelMax, false)) {
-            m_languageConfirmOpen = false;
-            m_languageDialogOpen = true;
-        }
-
-        if (pillButton(frame, tr(Text::LanguageChange), changeMin, changeMax, true)) {
-            m_settings.language = m_languagePending;
-            setLanguage(languageForChoice(m_settings.language, m_platform.locale().language));
-            applySettings();
-            m_languageConfirmOpen = false;
-        }
-        return;
-    }
-
-    const float rowHeight = c.dp(kRowHeight);
-    const float height = std::min(c.dp(390), max.y - min.y - gutter * 2);
     const ImVec2 panelMin{(min.x + max.x - width) * 0.5f,
                           (min.y + max.y - height) * 0.5f};
     const ImVec2 panelMax{panelMin.x + width, panelMin.y + height};
 
-    c.rect(panelMin, panelMax, theme::kSurfaceRaised, theme::kCornerRadius);
+    c.rect(panelMin, panelMax, theme::kSurfaceRaised, c.dp(4.0f));
 
-    const float pad = c.dp(kPadding);
-    float titleY = panelMin.y + pad;
+    std::string_view dialogTitle = "Idioma de la app";
+    std::string_view currentHeader = "Idioma actual";
+    std::string_view allHeader = "Todos los idiomas";
+    std::string_view cancelLabel = "Cancelar";
+    if (m_settings.language == 1) {
+        dialogTitle = "App language";
+        currentHeader = "Current language";
+        allHeader = "All languages";
+        cancelLabel = "Cancel";
+    } else if (m_settings.language == 2) {
+        dialogTitle = "Langue de l'appli";
+        currentHeader = "Langue actuelle";
+        allHeader = "Toutes les langues";
+        cancelLabel = "Annuler";
+    }
 
-    c.text({panelMin.x + pad, titleY}, theme::kTitleSize,
-           theme::kTextPrimary, tr(Text::LanguageDialogTitle));
+    // Header title + subtle bottom divider.
+    medium.text({panelMin.x + pad, panelMin.y + pad}, theme::kSheetTitleSize, theme::kTextPrimary,
+                dialogTitle);
+    const float headerBottom = panelMin.y + headerH;
+    list->AddLine({panelMin.x, headerBottom}, {panelMax.x, headerBottom}, theme::kDivider,
+                  std::max(1.0f, dp));
 
-    titleY += c.dp(38);
-    c.text({panelMin.x + pad, titleY}, theme::kCaptionSize,
-           theme::kTextSecondary, tr(Text::LanguageAll));
+    const ImVec2 listMin{panelMin.x, headerBottom};
+    const ImVec2 listMax{panelMax.x, panelMax.y - footerH};
 
-    const ImVec2 listMin{panelMin.x, titleY + c.dp(28)};
-    const float footerHeight = c.dp(64);
-    const ImVec2 listMax{panelMax.x, panelMax.y - footerHeight};
-    constexpr int kChoices = 4;
-    const float contentHeight = rowHeight * kChoices;
-
-    m_languageScroller.update(m_touch, listMin, listMax, contentHeight,
-                              frame.seconds, c.dp(1));
+    m_languageScroller.update(m_touch, listMin, listMax, contentHeight, frame.seconds, dp);
     frame.animating |= m_languageScroller.moving();
+
+    const auto labelForChoice = [&](int choice) -> std::pair<std::string_view, std::string_view> {
+        switch (choice) {
+        case 0:
+            if (m_settings.language == 1) {
+                return {"Phone default", "System default"};
+            }
+            if (m_settings.language == 2) {
+                return {"Téléphone", "Par défaut du système"};
+            }
+            return {"Teléfono", "Predeterminado del sistema"};
+        case 1:
+            if (m_settings.language == 1) {
+                return {"English", "English"};
+            }
+            if (m_settings.language == 2) {
+                return {"anglais", "English"};
+            }
+            return {"inglés", "English"};
+        case 2:
+            if (m_settings.language == 1) {
+                return {"French", "Français"};
+            }
+            if (m_settings.language == 2) {
+                return {"français", "Français"};
+            }
+            return {"francés", "Français"};
+        default:
+            if (m_settings.language == 1) {
+                return {"Spanish", "Español"};
+            }
+            if (m_settings.language == 2) {
+                return {"espagnol", "Español"};
+            }
+            return {"español", "Español"};
+        }
+    };
+
+    const float radius = c.dp(9.0f);
+    const float radioX = panelMin.x + pad + radius;
+    const float textX = radioX + radius + c.dp(20.0f);
+    const float titleLineH = c.lineHeight(theme::kTitleSize);
+    const float subLineH = c.lineHeight(theme::kBodySize);
+    const float captionH = c.lineHeight(theme::kCaptionSize);
 
     list->PushClipRect(listMin, listMax, true);
 
-    for (int i = 0; i < kChoices; ++i) {
-        const float top = listMin.y + rowHeight * static_cast<float>(i)
-                          - m_languageScroller.offset();
-        if (top + rowHeight < listMin.y || top > listMax.y) {
-            continue;
-        }
+    float y = listMin.y - m_languageScroller.offset();
 
+    const auto drawSectionTitle = [&](std::string_view heading) {
+        if (y + sectionH >= listMin.y && y <= listMax.y) {
+            c.text({panelMin.x + pad, y + (sectionH - captionH) * 0.5f + c.dp(2.0f)},
+                   theme::kCaptionSize, theme::kTextSecondary, heading);
+        }
+        y += sectionH;
+    };
+
+    const auto drawLanguageItem = [&](int choice, bool forceSelected) {
+        const float top = y;
+        const float bot = y + rowH;
+        y += rowH;
+        if (bot < listMin.y || top > listMax.y) {
+            return;
+        }
         const ImVec2 rowMin{panelMin.x, std::max(top, listMin.y)};
-        const ImVec2 rowMax{panelMax.x, std::min(top + rowHeight, listMax.y)};
-
-        std::string_view label;
-        switch (i) {
-        case 0: label = tr(Text::LanguagePhone); break;
-        case 1: label = tr(Text::LanguageEnglish); break;
-        case 2: label = tr(Text::LanguageFrench); break;
-        default: label = tr(Text::LanguageSpanish); break;
-        }
-
+        const ImVec2 rowMax{panelMax.x, std::min(bot, listMax.y)};
         drawPressed(frame, rowMin, rowMax);
 
-        const float radius = c.dp(8);
-        const ImVec2 radio{panelMin.x + pad + radius,
-                           top + rowHeight * 0.5f};
-
-        const bool selected = m_languagePending == i;
-        list->AddCircle(radio, radius,
-                        selected ? theme::kAccent : theme::kTrack,
-                        0, c.dp(theme::kIconStroke));
-
+        const ImVec2 radio{radioX, top + rowH * 0.5f};
+        const bool selected = forceSelected || (m_settings.language == choice);
+        list->AddCircle(radio, radius, selected ? theme::kLink : theme::kTextSecondary, 24,
+                        c.dp(1.8f));
         if (selected) {
-            list->AddCircleFilled(radio, radius * 0.5f, theme::kAccent);
+            list->AddCircleFilled(radio, radius * 0.52f, theme::kLink, 20);
         }
 
-        c.text({radio.x + c.dp(24),
-                top + (rowHeight - c.lineHeight(theme::kBodySize)) * 0.5f},
-               theme::kBodySize, theme::kTextPrimary, label);
+        const auto [primaryLabel, secondaryLabel] = labelForChoice(choice);
+        const float blockH = titleLineH + c.dp(3.0f) + subLineH;
+        const float textTop = top + (rowH - blockH) * 0.5f;
+        medium.text({textX, textTop}, theme::kTitleSize, theme::kTextPrimary, primaryLabel);
+        c.text({textX, textTop + titleLineH + c.dp(3.0f)}, theme::kBodySize,
+               theme::kTextSecondary, secondaryLabel);
 
-        if (m_touch.tapped(rowMin, rowMax)) {
-            m_languagePending = i;
+        if (!m_languageScroller.moving() && m_touch.tapped(rowMin, rowMax)) {
+            m_settings.language = choice;
+            m_languagePending = choice;
             m_languageDialogOpen = false;
-            m_languageConfirmOpen = true;
+            m_languageConfirmOpen = false;
+            later([this, choice] {
+                setLanguage(languageForChoice(choice, m_platform.locale().language));
+                applySettings();
+            });
         }
+    };
+
+    // "Idioma actual" section.
+    drawSectionTitle(currentHeader);
+    drawLanguageItem(std::clamp(m_settings.language, 0, kChoices - 1), true);
+
+    // "Todos los idiomas" scrollable section.
+    drawSectionTitle(allHeader);
+    for (int i = 0; i < kChoices; ++i) {
+        drawLanguageItem(i, false);
+    }
+
+    // Subtle right-edge scrollbar when content overflows the modal height.
+    const float viewH = listMax.y - listMin.y;
+    if (contentHeight > viewH + 1.0f) {
+        const float thumbH = std::max(c.dp(24.0f), viewH * (viewH / contentHeight));
+        const float maxOff = std::max(1.0f, contentHeight - viewH);
+        const float frac = std::clamp(m_languageScroller.offset() / maxOff, 0.0f, 1.0f);
+        const float thumbY = listMin.y + (viewH - thumbH) * frac;
+        const float barW = c.dp(3.0f);
+        list->AddRectFilled({panelMax.x - barW - c.dp(4.0f), thumbY},
+                            {panelMax.x - c.dp(4.0f), thumbY + thumbH}, theme::kTextSecondary,
+                            barW * 0.5f);
     }
 
     list->PopClipRect();
 
-    const ImVec2 cancelMin{panelMin.x + pad, panelMax.y - c.dp(54)};
-    const ImVec2 cancelMax{panelMax.x - pad, panelMax.y - c.dp(12)};
+    // Footer divider + plain right-aligned "Cancelar" text button.
+    list->AddLine({panelMin.x, listMax.y}, {panelMax.x, listMax.y}, theme::kDivider,
+                  std::max(1.0f, dp));
 
-    if (pillButton(frame, tr(Text::Cancel), cancelMin, cancelMax, false)) {
+    const float cancelW = medium.measure(theme::kBodySize, cancelLabel).x + c.dp(24.0f);
+    const float cancelH = c.dp(36.0f);
+    const ImVec2 cancelMax{panelMax.x - c.dp(12.0f), panelMax.y - (footerH - cancelH) * 0.5f};
+    const ImVec2 cancelMin{cancelMax.x - cancelW, cancelMax.y - cancelH};
+    drawPressed(frame, cancelMin, cancelMax);
+    medium.text({cancelMin.x + c.dp(12.0f),
+                 cancelMin.y + (cancelH - c.lineHeight(theme::kBodySize)) * 0.5f},
+                theme::kBodySize, theme::kTextPrimary, cancelLabel);
+    if (m_touch.tapped(cancelMin, cancelMax)) {
         m_languageDialogOpen = false;
+        m_languageConfirmOpen = false;
     }
 }
-
 
 void App::drawAppearanceDialog(Frame& frame, ImVec2 min, ImVec2 max) {
     constexpr float kWidth = 286.0f;
@@ -2894,11 +2942,10 @@ void App::drawAppearanceDialog(Frame& frame, ImVec2 min, ImVec2 max) {
     const float pad = c.dp(kPadding);
 
     // Compact Material dialog matching YouTube's Appearance modal.
-    const float firstRowH = c.dp(56.0f);
-    const float otherRowH = c.dp(46.0f);
+    const float rowH = c.dp(46.0f);
     const float titleH = c.lineHeight(theme::kSheetTitleSize);
     const float footerH = c.dp(52.0f);
-    const float height = pad + titleH + c.dp(14.0f) + firstRowH + otherRowH * 2.0f + footerH;
+    const float height = pad + titleH + c.dp(14.0f) + rowH * 3.0f + footerH;
 
     const ImVec2 panelMin{(min.x + max.x - width) * 0.5f,
                           (min.y + max.y - height) * 0.5f};
@@ -2922,10 +2969,7 @@ void App::drawAppearanceDialog(Frame& frame, ImVec2 min, ImVec2 max) {
     const float radius = c.dp(9.0f);
     const float radioX = panelMin.x + pad + radius;
     const float textX = radioX + radius + c.dp(20.0f);
-    const float textWidth = panelMax.x - pad - textX;
-
     for (int i = 0; i < 3; ++i) {
-        const float rowH = (i == 0) ? firstRowH : otherRowH;
         const ImVec2 rowMin{panelMin.x, y};
         const ImVec2 rowMax{panelMax.x, y + rowH};
 
@@ -2960,14 +3004,8 @@ void App::drawAppearanceDialog(Frame& frame, ImVec2 min, ImVec2 max) {
         }
 
         const float lineH = c.lineHeight(theme::kTitleSize);
-        if (i == 0) {
-            const float textTop = y + (rowH - lineH * 2.0f) * 0.5f;
-            c.paragraph({textX, textTop}, textWidth, theme::kTitleSize, theme::kTextPrimary,
-                        label, 2);
-        } else {
-            c.text({textX, y + (rowH - lineH) * 0.5f}, theme::kTitleSize, theme::kTextPrimary,
-                   label);
-        }
+        c.text({textX, y + (rowH - lineH) * 0.5f}, theme::kTitleSize, theme::kTextPrimary,
+               label);
 
         if (m_touch.tapped(rowMin, rowMax)) {
             m_settings.appearance = i;
