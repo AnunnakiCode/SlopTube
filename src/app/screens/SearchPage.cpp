@@ -119,6 +119,10 @@ void App::searchFor(const std::string& query) {
 
 void App::submitSearch(Screen& screen, std::string query) {
     ImGui::ClearActiveID(); // Dismisses the keyboard.
+    m_searchUnwatched = false;
+    if (m_filters == innertube::SearchFilters{}) {
+        m_searchChipIndex = 0;
+    }
     if (query.empty()) {
         return;
     }
@@ -162,6 +166,13 @@ void App::drawSearch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     if (typing) {
         drawSearchSuggestions(frame, contentMin, max);
     } else if (screen.feed->loaded || screen.feed->loading) {
+        if (m_searchUnwatched && !screen.feed->page.items.empty() && !m_watchHistory.empty()) {
+            std::erase_if(screen.feed->page.items, [this](const innertube::Item& item) {
+                return std::ranges::any_of(m_watchHistory, [&item](const auto& watched) {
+                    return watched.first.id == item.id;
+                });
+            });
+        }
         ListHeader filters;
         if (m_filtersOpen) {
             filters = ListHeader{
@@ -169,6 +180,15 @@ void App::drawSearch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
                 .draw =
                     [this, &screen](Frame& f, ImVec2 origin, float w) {
                         m_searchFiltersHeight = drawSearchFilters(f, screen, origin, w);
+                    },
+            };
+        } else {
+            const float chipsH = c.dp(theme::kChipHeight + theme::kGutter);
+            filters = ListHeader{
+                .height = chipsH,
+                .draw =
+                    [this, &screen](Frame& f, ImVec2 origin, float w) {
+                        (void)drawSearchChips(f, screen, origin, w);
                     },
             };
         }
@@ -310,6 +330,102 @@ void App::drawSearchSuggestions(Frame& frame, ImVec2 min, ImVec2 max) {
         y += row;
     }
     c.list()->PopClipRect();
+}
+
+float App::drawSearchChips(Frame& frame, Screen& screen, ImVec2 origin, float width) {
+    const Canvas& c = frame.canvas;
+    const Canvas medium = c.with(theme::kLabelWeight);
+    const float gutter = c.dp(theme::kGutter);
+    const float chipH = c.dp(theme::kChipHeight);
+    const float topPad = c.dp(4.0f);
+    const float gap = c.dp(8.0f);
+
+    struct SearchChip {
+        std::string_view label;
+    };
+    std::array<SearchChip, 6> chips{{
+        {"Todo"},
+        {"Shorts"},
+        {"Sin mirar"},
+        {"Videos"},
+        {"Subidos recientemente"},
+        {"En vivo"},
+    }};
+    if (m_settings.language == 1) {
+        chips = {{
+            {"All"},
+            {"Shorts"},
+            {"Unwatched"},
+            {"Videos"},
+            {"Recently uploaded"},
+            {"Live"},
+        }};
+    } else if (m_settings.language == 2) {
+        chips = {{
+            {"Tout"},
+            {"Shorts"},
+            {"Non regardées"},
+            {"Vidéos"},
+            {"Mises en ligne récemment"},
+            {"En direct"},
+        }};
+    }
+
+    float chipsWidth = gutter * 2.0f;
+    for (std::size_t i = 0; i < chips.size(); ++i) {
+        chipsWidth += medium.measure(theme::kBodySize, chips[i].label).x + gutter * 2.0f;
+        if (i + 1 < chips.size()) {
+            chipsWidth += gap;
+        }
+    }
+
+    const ImVec2 barMin{origin.x, origin.y};
+    const ImVec2 barMax{origin.x + width, origin.y + chipH + gutter};
+    m_searchChipsScroller.update(frame.touch, barMin, barMax, chipsWidth, frame.seconds, c.dp(1.0f));
+    frame.animating |= m_searchChipsScroller.moving();
+
+    c.list()->PushClipRect(barMin, barMax, true);
+    float x = origin.x + gutter - m_searchChipsScroller.offset();
+    for (std::size_t i = 0; i < chips.size(); ++i) {
+        const int idx = static_cast<int>(i);
+        const bool selected = (m_searchChipIndex == idx);
+        if (chipButton(frame, chips[i].label, {x, origin.y + topPad}, selected, x) &&
+            !m_searchChipsScroller.moving() && !selected) {
+            m_searchChipIndex = idx;
+            const std::string query = screen.argument;
+            innertube::SearchFilters nextFilters{};
+            bool nextUnwatched = false;
+            switch (idx) {
+            case 1:
+                nextFilters.type = innertube::ResultType::Short;
+                break;
+            case 2:
+                nextUnwatched = true;
+                break;
+            case 3:
+                nextFilters.type = innertube::ResultType::Video;
+                break;
+            case 4:
+                nextFilters.date = innertube::UploadDate::ThisWeek;
+                break;
+            case 5:
+                nextFilters.live = true;
+                break;
+            default:
+                break;
+            }
+            later([this, nextFilters, nextUnwatched, idx, query] {
+                m_filters = nextFilters;
+                if (!m_stack.empty() && m_stack.back().route == Route::Search) {
+                    submitSearch(m_stack.back(), query);
+                }
+                m_searchChipIndex = idx;
+                m_searchUnwatched = nextUnwatched;
+            });
+        }
+    }
+    c.list()->PopClipRect();
+    return chipH + gutter;
 }
 
 float App::drawSearchFilters(Frame& frame, Screen& screen, ImVec2 origin, float width) {
