@@ -547,13 +547,60 @@ void App::drawSearchFiltersModal(Frame& frame, ImVec2 min, ImVec2 max) {
         sortName(m_filtersPending.popular),
     }};
 
+    struct FeaturePill {
+        std::string_view label;
+        bool SearchFilters::* field;
+    };
+    const std::array<FeaturePill, 11> pills{{
+        {en ? "Live" : (fr ? "En direct" : "En vivo"), &SearchFilters::live},
+        {"4K", &SearchFilters::fourK},
+        {"HD", &SearchFilters::hd},
+        {en ? "Subtitles/CC" : (fr ? "Sous-titres" : "Subtítulos"), &SearchFilters::subtitles},
+        {"Creative Commons", &SearchFilters::creativeCommons},
+        {"360°", &SearchFilters::threeSixty},
+        {"VR180", &SearchFilters::vr180},
+        {"3D", &SearchFilters::threeD},
+        {"HDR", &SearchFilters::hdr},
+        {en ? "Location" : (fr ? "Lieu" : "Ubicación"), &SearchFilters::location},
+        {en ? "Purchased" : (fr ? "Acheté" : "Compras"), &SearchFilters::purchased},
+    }};
+
     const float titleH = c.lineHeight(theme::kSheetTitleSize);
-    const float rowH = c.dp(46.0f);
-    const float chipH = c.dp(34.0f);
-    const float footerH = c.dp(52.0f);
+    const std::array<float, 4> rowHeights{{
+        c.dp(42.0f),
+        c.dp(42.0f),
+        c.dp(54.0f), // Extra height so "Fecha de carga" and "En cualquier momento" wrap cleanly.
+        c.dp(42.0f),
+    }};
+    float rowsTotalH = 0.0f;
+    for (float rh : rowHeights) {
+        rowsTotalH += rh;
+    }
+
+    const float chipH = c.dp(32.0f);
+    const float chipGapX = c.dp(8.0f);
+    const float chipGapY = c.dp(8.0f);
+    const float chipPad = c.dp(13.0f);
+    const float maxChipRight = width - pad;
+
+    // Precompute wrapped feature pill rows so modal height fits tightly.
+    int pillRows = 1;
+    float simX = pad;
+    for (const auto& pill : pills) {
+        const float pw = medium.measure(theme::kBodySize, pill.label).x + chipPad * 2.0f;
+        if (simX > pad && simX + pw > maxChipRight) {
+            ++pillRows;
+            simX = pad;
+        }
+        simX += pw + chipGapX;
+    }
+    const float pillsTotalH =
+        static_cast<float>(pillRows) * chipH + static_cast<float>(pillRows - 1) * chipGapY;
+
+    const float footerH = c.dp(50.0f);
     const float featTitleH = c.lineHeight(theme::kBodySize);
-    const float height = pad + titleH + c.dp(16.0f) + rowH * 4.0f + c.dp(14.0f) +
-                         featTitleH + c.dp(12.0f) + chipH + c.dp(18.0f) + footerH;
+    const float height = pad + titleH + c.dp(12.0f) + rowsTotalH + c.dp(12.0f) +
+                         featTitleH + c.dp(10.0f) + pillsTotalH + c.dp(16.0f) + footerH;
 
     const ImVec2 panelMin{(min.x + max.x - width) * 0.5f,
                           (min.y + max.y - height) * 0.5f};
@@ -563,31 +610,46 @@ void App::drawSearchFiltersModal(Frame& frame, ImVec2 min, ImVec2 max) {
 
     float y = panelMin.y + pad;
     medium.text({panelMin.x + pad, y}, theme::kSheetTitleSize, theme::kTextPrimary, titleText);
-    y += titleH + c.dp(16.0f);
+    y += titleH + c.dp(12.0f);
 
-    const float labelW = c.dp(88.0f);
-    const float valueX = panelMin.x + pad + labelW;
+    const float labelW = c.dp(84.0f);
+    const float valueX = panelMin.x + pad + labelW + c.dp(10.0f);
     const float chevronX = panelMax.x - pad - c.dp(6.0f);
-    const float lineH = c.lineHeight(theme::kBodySize);
+    const float bodyLineH = c.lineHeight(theme::kBodySize);
+    const float valLineH = c.lineHeight(theme::kTitleSize);
 
     std::array<float, 4> rowTops{};
     for (int i = 0; i < 4; ++i) {
+        const float rh = rowHeights[static_cast<std::size_t>(i)];
         rowTops[static_cast<std::size_t>(i)] = y;
         const ImVec2 rowMin{panelMin.x, y};
-        const ImVec2 rowMax{panelMax.x, y + rowH};
+        const ImVec2 rowMax{panelMax.x, y + rh};
         if (m_searchFilterDropdown < 0) {
             drawPressed(frame, rowMin, rowMax);
         }
 
-        c.text({panelMin.x + pad, y + (rowH - lineH) * 0.5f}, theme::kBodySize,
-               theme::kTextSecondary, rowLabels[static_cast<std::size_t>(i)]);
+        const std::string_view lbl = rowLabels[static_cast<std::size_t>(i)];
+        const std::string_view val = currentValues[static_cast<std::size_t>(i)];
+        const float valMaxW = chevronX - c.dp(12.0f) - valueX;
 
-        const float valMaxW = chevronX - c.dp(14.0f) - valueX;
-        c.line({valueX, y + (rowH - lineH) * 0.5f}, valMaxW, theme::kTitleSize,
-               theme::kTextPrimary, currentValues[static_cast<std::size_t>(i)]);
+        if (i == 2) {
+            // Wrap "Fecha de carga" and "En cualquier momento" into at most 2 clean lines.
+            const bool lblTwoLines = c.measure(theme::kBodySize, lbl).x > labelW;
+            const float lblTop = y + (rh - bodyLineH * (lblTwoLines ? 2.0f : 1.0f)) * 0.5f;
+            c.paragraph({panelMin.x + pad, lblTop}, labelW, theme::kBodySize,
+                        theme::kTextSecondary, lbl, 2);
 
-        // Downward chevron on the right.
-        const float cy = y + rowH * 0.5f;
+            const bool valTwoLines = c.measure(theme::kTitleSize, val).x > valMaxW;
+            const float valTop = y + (rh - valLineH * (valTwoLines ? 2.0f : 1.0f)) * 0.5f;
+            c.paragraph({valueX, valTop}, valMaxW, theme::kTitleSize, theme::kTextPrimary, val, 2);
+        } else {
+            c.text({panelMin.x + pad, y + (rh - bodyLineH) * 0.5f}, theme::kBodySize,
+                   theme::kTextSecondary, lbl);
+            c.line({valueX, y + (rh - valLineH) * 0.5f}, valMaxW, theme::kTitleSize,
+                   theme::kTextPrimary, val);
+        }
+
+        const float cy = y + rh * 0.5f;
         const float cw = c.dp(4.5f);
         const float ch = c.dp(2.5f);
         list->AddLine({chevronX - cw, cy - ch}, {chevronX, cy + ch}, theme::kTextSecondary,
@@ -598,31 +660,23 @@ void App::drawSearchFiltersModal(Frame& frame, ImVec2 min, ImVec2 max) {
         if (m_searchFilterDropdown < 0 && m_touch.tapped(rowMin, rowMax)) {
             m_searchFilterDropdown = i;
         }
-        y += rowH;
+        y += rh;
     }
 
-    // Features section ("Características") with YouTube-style blue-outlined pill chips.
-    y += c.dp(14.0f);
+    // Features section ("Características") with wrapped YouTube-style blue-outlined pill chips.
+    y += c.dp(12.0f);
     c.text({panelMin.x + pad, y}, theme::kBodySize, theme::kTextSecondary, featHeader);
-    y += featTitleH + c.dp(12.0f);
-
-    struct FeaturePill {
-        std::string_view label;
-        bool SearchFilters::* field;
-    };
-    const std::array<FeaturePill, 4> pills{{
-        {en ? "Live" : (fr ? "En direct" : "En vivo"), &SearchFilters::live},
-        {"4K", &SearchFilters::fourK},
-        {"HD", &SearchFilters::hd},
-        {en ? "Subtitles" : (fr ? "Sous-titres" : "Subtítulos"), &SearchFilters::subtitles},
-    }};
+    y += featTitleH + c.dp(10.0f);
 
     float px = panelMin.x + pad;
-    const float chipGap = c.dp(8.0f);
-    const float chipPad = c.dp(12.0f);
+    const float absRight = panelMax.x - pad;
     for (const auto& pill : pills) {
         const float tw = medium.measure(theme::kBodySize, pill.label).x;
         const float pw = tw + chipPad * 2.0f;
+        if (px > panelMin.x + pad + 1.0f && px + pw > absRight) {
+            px = panelMin.x + pad;
+            y += chipH + chipGapY;
+        }
         const ImVec2 pMin{px, y};
         const ImVec2 pMax{px + pw, y + chipH};
         const bool active = m_filtersPending.*(pill.field);
@@ -630,14 +684,14 @@ void App::drawSearchFiltersModal(Frame& frame, ImVec2 min, ImVec2 max) {
         if (active) {
             list->AddRectFilled(pMin, pMax, theme::kLink, rad);
         } else {
-            list->AddRect(pMin, pMax, theme::kLink, rad, std::max(1.2f, 1.3f * dp));
+            list->AddRect(pMin, pMax, theme::kLink, rad, std::max(1.2f, 1.25f * dp));
         }
-        medium.text({px + chipPad, y + (chipH - lineH) * 0.5f}, theme::kBodySize,
+        medium.text({px + chipPad, y + (chipH - bodyLineH) * 0.5f}, theme::kBodySize,
                     active ? theme::kTextOnLight : theme::kLink, pill.label);
         if (m_searchFilterDropdown < 0 && m_touch.tapped(pMin, pMax)) {
             m_filtersPending.*(pill.field) = !active;
         }
-        px += pw + chipGap;
+        px += pw + chipGapX;
     }
 
     // Footer divider + Cancelar / Aplicar in blue.
@@ -660,9 +714,9 @@ void App::drawSearchFiltersModal(Frame& frame, ImVec2 min, ImVec2 max) {
         drawPressed(frame, applyMin, applyMax);
     }
 
-    medium.text({cancelMin.x + c.dp(12.0f), btnY + (btnH - lineH) * 0.5f}, theme::kBodySize,
+    medium.text({cancelMin.x + c.dp(12.0f), btnY + (btnH - bodyLineH) * 0.5f}, theme::kBodySize,
                 theme::kLink, cancelLabel);
-    medium.text({applyMin.x + c.dp(12.0f), btnY + (btnH - lineH) * 0.5f}, theme::kBodySize,
+    medium.text({applyMin.x + c.dp(12.0f), btnY + (btnH - bodyLineH) * 0.5f}, theme::kBodySize,
                 theme::kLink, applyLabel);
 
     if (m_searchFilterDropdown < 0) {
@@ -700,8 +754,8 @@ void App::drawSearchFiltersModal(Frame& frame, ImVec2 min, ImVec2 max) {
     // Floating dropdown menu when one of the 4 selector rows is open.
     if (m_searchFilterDropdown >= 0) {
         const float itemH = c.dp(44.0f);
-        const float menuW = panelMax.x - valueX - c.dp(10.0f);
-        const float menuX = valueX - c.dp(10.0f);
+        const float menuX = valueX - c.dp(6.0f);
+        const float menuW = panelMax.x - c.dp(14.0f) - menuX;
         float menuY = rowTops[static_cast<std::size_t>(m_searchFilterDropdown)];
 
         struct DropOpt {
@@ -751,9 +805,8 @@ void App::drawSearchFiltersModal(Frame& frame, ImVec2 min, ImVec2 max) {
         }
         const ImVec2 mMin{menuX, menuY};
         const ImVec2 mMax{menuX + menuW, menuY + menuH};
-        list->AddRectFilled({mMin.x - dp, mMin.y - dp}, {mMax.x + dp, mMax.y + c.dp(3.0f)},
-                            IM_COL32(0x00, 0x00, 0x00, 0x66), c.dp(4.0f));
-        c.rect(mMin, mMax, theme::kSurface, c.dp(4.0f));
+        c.rect(mMin, mMax, theme::isDark ? IM_COL32(0x2b, 0x2b, 0x2b, 0xff) : theme::kSurfaceRaised,
+               0.0f);
 
         bool tappedInside = false;
         for (int k = 0; k < count; ++k) {
@@ -783,5 +836,4 @@ void App::drawSearchFiltersModal(Frame& frame, ImVec2 min, ImVec2 max) {
         }
     }
 }
-
 } // namespace sloptube::app
