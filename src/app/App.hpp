@@ -649,6 +649,7 @@ private:
     std::vector<std::string> m_searchHistory; // Newest first.
     std::vector<std::string> m_lastSyncedSearches;
     bool m_searchHistorySyncing = false;
+    bool m_searchHistoryResync = false;
     std::chrono::steady_clock::time_point m_searchHistorySyncedAt{};
     std::vector<std::string> m_suggestions;
     std::string m_suggestedFor;   // Query the suggestions shown complete.
