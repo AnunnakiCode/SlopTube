@@ -157,7 +157,8 @@ void App::drawSearch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     const ImVec2 contentMin{min.x, min.y + bar};
 
     // The field keeps focus while typing: suggestions replace the results until it is left.
-    const bool typing = ImGui::GetActiveID() != 0 || screen.argument.empty();
+    const ImGuiID queryId = ImGui::GetID("##query");
+    const bool typing = (ImGui::GetActiveID() == queryId) || screen.argument.empty();
     if (typing) {
         drawSearchSuggestions(frame, contentMin, max);
     } else if (screen.feed->loaded || screen.feed->loading) {
@@ -269,9 +270,17 @@ void App::drawSearchSuggestions(Frame& frame, ImVec2 min, ImVec2 max) {
         }
     }
 
+    const float content = row * static_cast<float>(entries.size()) + gutter;
+    m_suggestionsScroller.update(frame.touch, min, max, content, frame.seconds, c.dp(1.0f));
+    frame.animating |= m_suggestionsScroller.moving();
+
     c.list()->PushClipRect(min, max, true);
-    float y = min.y;
+    float y = min.y - m_suggestionsScroller.offset();
     for (const Entry& entry : entries) {
+        if (y + row < min.y) {
+            y += row;
+            continue;
+        }
         if (y > max.y) {
             break;
         }
@@ -293,7 +302,9 @@ void App::drawSearchSuggestions(Frame& frame, ImVec2 min, ImVec2 max) {
             std::ranges::copy(entry.text.substr(0, m_query.size() - 2), m_query.begin());
             m_query[std::min(entry.text.size(), m_query.size() - 2)] = ' ';
             m_focusSearch = true;
-        } else if (frame.touch.tapped({min.x, y}, {max.x - insert, rowMax.y})) {
+        } else if (!m_suggestionsScroller.moving() &&
+                   frame.touch.tapped({min.x, std::max(y, min.y)},
+                                      {max.x - insert, std::min(rowMax.y, max.y)})) {
             later([this, text = std::string(entry.text)] { searchFor(text); });
         }
         y += row;
