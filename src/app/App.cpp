@@ -3054,7 +3054,7 @@ struct CountryEntry {
     std::string_view name;
 };
 
-constexpr std::array<CountryEntry, 108> kYoutubeCountries{{
+constexpr std::array<CountryEntry, 111> kYoutubeCountries{{
     {"DE", "Alemania"},
     {"SA", "Arabia Saudita"},
     {"DZ", "Argelia"},
