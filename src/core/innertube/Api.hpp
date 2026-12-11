@@ -5,6 +5,7 @@
 #include "core/json/Json.hpp"
 #include "core/util/Result.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <mutex>
@@ -49,7 +50,8 @@ public:
                                                  bool forceRefresh = false);
     [[nodiscard]] Result<Page> search(std::string_view query, const SearchFilters& filters = {});
     // Completions of a partly typed query, best first (the suggestion service, not InnerTube).
-    [[nodiscard]] Result<std::vector<std::string>> searchSuggestions(std::string_view query);
+    [[nodiscard]] Result<std::vector<std::string>> searchSuggestions(
+        std::string_view query, const std::atomic<bool>* cancelled = nullptr);
     // Shorts picked for the signed-in account (or popular ones when signed out).
     [[nodiscard]] Result<Page> shorts();
     [[nodiscard]] Result<Page> playlist(std::string_view playlistId);
