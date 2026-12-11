@@ -33,15 +33,6 @@ float circle(Point p, Point center, float radius) {
     return length(p.x - center.x, p.y - center.y) - radius;
 }
 
-float capsule(Point p, Point a, Point b, float radius) {
-    const float pax = p.x - a.x;
-    const float pay = p.y - a.y;
-    const float bax = b.x - a.x;
-    const float bay = b.y - a.y;
-    const float h = std::clamp((pax * bax + pay * bay) / (bax * bax + bay * bay), 0.0f, 1.0f);
-    return length(pax - bax * h, pay - bay * h) - radius;
-}
-
 // Exact distance to a triangle (after Inigo Quilez).
 float triangle(Point p, Point a, Point b, Point c) {
     const std::array<Point, 3> v{a, b, c};
@@ -82,29 +73,26 @@ float homeDoor(Point p) {
     return box(p, 9.6f, 14.6f, 14.4f, 24, 0.6f);
 }
 
-// Shorts: tilted rounded S-bolt silhouette with central play triangle.
+// Shorts: an upright screen with a play triangle (a generic shape, not the official logo).
 float shortsScreen(Point p) {
-    const float top = capsule(p, {15.2f, 5.2f}, {7.6f, 9.5f}, 3.2f);
-    const float bot = capsule(p, {16.4f, 14.5f}, {8.8f, 18.8f}, 3.2f);
-    const float mid = capsule(p, {8.4f, 9.3f}, {15.6f, 14.7f}, 3.9f);
-    return std::min({top, bot, mid});
+    return box(p, 5, 1.5f, 19, 22.5f, 3);
 }
 
 float shortsPlay(Point p) {
-    return triangle(p, {10.5f, 9.7f}, {10.5f, 14.3f}, {14.6f, 12.0f});
+    return triangle(p, {10, 8.5f}, {10, 15.5f}, {15.5f, 12});
 }
 
-// Subscriptions: a screen with a play triangle under a single clean top bar.
+// Subscriptions: a screen with a play triangle under two bars, after the Material symbol.
 float subscriptionsScreen(Point p) {
-    return box(p, 2.5f, 7.5f, 21.5f, 21.0f, 2.2f);
+    return box(p, 2, 9, 22, 22, 1.6f);
 }
 
 float subscriptionsBar(Point p) {
-    return box(p, 5.0f, 3.8f, 19.0f, 5.4f, 0.8f);
+    return std::min(box(p, 4, 1.5f, 20, 3, 0.6f), box(p, 3, 5, 21, 6.5f, 0.6f));
 }
 
 float subscriptionsPlay(Point p) {
-    return triangle(p, {10.0f, 11.2f}, {10.0f, 17.3f}, {15.4f, 14.25f});
+    return triangle(p, {10, 12.5f}, {10, 18.5f}, {15.2f, 15.5f});
 }
 
 // You (signed out): head and shoulders.
@@ -123,7 +111,7 @@ float glyph(Glyph which, Point p) {
     case Glyph::HomeFilled:
         return subtract(homeShape(p), homeDoor(p));
     case Glyph::ShortsOutline:
-        return std::min(inner(shortsScreen(p), 1.65f), shortsPlay(p));
+        return std::min(inner(shortsScreen(p), kStroke), shortsPlay(p));
     case Glyph::ShortsFilled:
         return subtract(shortsScreen(p), shortsPlay(p));
     case Glyph::SubscriptionsOutline:
