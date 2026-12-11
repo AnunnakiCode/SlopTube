@@ -119,6 +119,7 @@ void App::searchFor(const std::string& query) {
 
 void App::submitSearch(Screen& screen, std::string query) {
     ImGui::ClearActiveID(); // Dismisses the keyboard.
+    m_searchTyping = false;
     m_searchUnwatched = false;
     if (m_filters == innertube::SearchFilters{}) {
         m_searchChipIndex = 0;
@@ -134,22 +135,58 @@ void App::submitSearch(Screen& screen, std::string query) {
     load(screen.feed, [this, query, filters = m_filters] { return m_api.search(query, filters); });
 }
 
-void App::requestSuggestions(const std::string& query) {
-    if (query == m_suggestedFor || !m_suggestPending.empty()) {
-        return; // Up to date, or one request at a time: the next follows when it lands.
-    }
+void App::requestSuggestions(Frame& frame, const std::string& query) {
     if (query.empty()) {
+        if (m_suggestCancel) {
+            m_suggestCancel->store(true);
+            m_suggestCancel.reset();
+        }
+        ++m_suggestSeq;
         m_suggestions.clear();
         m_suggestedFor.clear();
+        m_suggestPending.clear();
+        m_suggestTyped.clear();
         return;
     }
-    m_suggestPending = query;
-    m_tasks.run([this, query] {
-        auto suggestions = m_api.searchSuggestions(query);
-        m_tasks.post([this, query, suggestions = std::move(suggestions)]() mutable {
+    if (query != m_suggestTyped) {
+        m_suggestTyped = query;
+        const auto now = std::chrono::steady_clock::now();
+        m_suggestNextAt = (query.size() > 1) ? (now + std::chrono::milliseconds(60)) : now;
+        if (!m_suggestPending.empty() && m_suggestPending != query) {
+            if (m_suggestCancel) {
+                m_suggestCancel->store(true);
+                m_suggestCancel.reset();
+            }
             m_suggestPending.clear();
-            m_suggestedFor = query;
-            m_suggestions = suggestions ? std::move(*suggestions) : std::vector<std::string>{};
+        }
+    }
+    if (query == m_suggestedFor || query == m_suggestPending) {
+        return;
+    }
+    if (std::chrono::steady_clock::now() < m_suggestNextAt) {
+        frame.animating = true;
+        return;
+    }
+    if (m_suggestCancel) {
+        m_suggestCancel->store(true);
+    }
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    m_suggestCancel = cancel;
+    const std::uint64_t seq = ++m_suggestSeq;
+    m_suggestPending = query;
+    m_tasks.run([this, query, seq, cancel] {
+        auto suggestions = m_api.searchSuggestions(query, cancel.get());
+        m_tasks.post([this, query, seq, cancel, suggestions = std::move(suggestions)]() mutable {
+            if (seq != m_suggestSeq || cancel->load()) {
+                return;
+            }
+            m_suggestPending.clear();
+            if (suggestions) {
+                m_suggestedFor = query;
+                m_suggestions = std::move(*suggestions);
+            } else {
+                m_suggestNextAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+            }
         });
     });
 }
@@ -161,8 +198,7 @@ void App::drawSearch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     const ImVec2 contentMin{min.x, min.y + bar};
 
     // The field keeps focus while typing: suggestions replace the results until it is left.
-    const ImGuiID queryId = ImGui::GetID("##query");
-    const bool typing = (ImGui::GetActiveID() == queryId) || screen.argument.empty();
+    const bool typing = m_searchTyping || screen.argument.empty();
     if (typing) {
         drawSearchSuggestions(frame, contentMin, max);
     } else if (screen.feed->loaded || screen.feed->loading) {
@@ -220,6 +256,7 @@ void App::drawSearch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
                                {fieldRight, clear.y + fieldHeight * 0.5f})) {
             std::ranges::fill(m_query, '\0');
             m_focusSearch = true;
+            m_searchTyping = true;
         }
     }
 
@@ -235,13 +272,28 @@ void App::drawSearch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     ImGui::PushStyleColor(ImGuiCol_FrameBgActive, IM_COL32(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_Text, theme::kTextPrimary);
     ImGui::PushStyleColor(ImGuiCol_TextDisabled, theme::kTextSecondary);
-    if (m_focusSearch) {
-        ImGui::SetKeyboardFocusHere();
-        m_focusSearch = false;
+    const bool modalOpen = m_searchFiltersModalOpen || m_locationDialogOpen ||
+                           m_appearanceDialogOpen || m_appearanceConfirmOpen ||
+                           m_languageDialogOpen || m_languageConfirmOpen;
+    bool submitted = false;
+    if (modalOpen) {
+        const std::string_view shown =
+            (m_query[0] != '\0') ? std::string_view(m_query.data()) : tr(Text::SearchHint);
+        const ImU32 col = (m_query[0] != '\0') ? theme::kTextPrimary : theme::kTextSecondary;
+        c.line({textX, centerY - c.lineHeight(theme::kTitleSize) * 0.5f - c.dp(kFieldTextRise)},
+               fieldRight - c.dp(kClearRight) * 2 - textX, theme::kTitleSize, col, shown);
+    } else {
+        if (m_focusSearch) {
+            ImGui::SetKeyboardFocusHere();
+            m_focusSearch = false;
+        }
+        submitted = ImGui::InputTextWithHint(
+            "##query", tr(Text::SearchHint).data(), m_query.data(), m_query.size(),
+            ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+        if (ImGui::IsItemActivated() || ImGui::IsItemActive()) {
+            m_searchTyping = true;
+        }
     }
-    const bool submitted = ImGui::InputTextWithHint(
-        "##query", tr(Text::SearchHint).data(), m_query.data(), m_query.size(),
-        ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
     ImGui::PopStyleColor(5);
     ImGui::PopFont();
 
@@ -249,7 +301,7 @@ void App::drawSearch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     if (submitted) {
         later([this, query] { searchFor(query); });
     } else if (typing) {
-        requestSuggestions(query);
+        requestSuggestions(frame, query);
     }
 }
 
@@ -271,7 +323,7 @@ void App::drawSearchSuggestions(Frame& frame, ImVec2 min, ImVec2 max) {
             entries.push_back({past, true});
         }
     }
-    if (!query.empty() && m_suggestedFor == query) {
+    if (!query.empty()) {
         for (const auto& suggestion : m_suggestions) {
             if (std::ranges::find(m_searchHistory, suggestion) == m_searchHistory.end()) {
                 entries.push_back({suggestion, false});
@@ -311,6 +363,7 @@ void App::drawSearchSuggestions(Frame& frame, ImVec2 min, ImVec2 max) {
             std::ranges::copy(entry.text.substr(0, m_query.size() - 2), m_query.begin());
             m_query[std::min(entry.text.size(), m_query.size() - 2)] = ' ';
             m_focusSearch = true;
+            m_searchTyping = true;
         } else if (!m_suggestionsScroller.moving() &&
                    frame.touch.tapped({min.x, std::max(y, min.y)},
                                       {max.x - insert, std::min(rowMax.y, max.y)})) {
