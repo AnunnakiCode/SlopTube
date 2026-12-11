@@ -194,6 +194,9 @@ App::App(android_app* native)
     m_settings = Settings::load(m_platform.dataDirectory() / kSettingsFile);
     setLanguage(languageForChoice(m_settings.language, m_platform.locale().language));
     theme::applyMode(m_settings.appearance);
+    if (!m_settings.region.empty()) {
+        m_api.setRegion(m_settings.region);
+    }
     applyScale();
     // Glyphs are rasterised on demand at any size, so the fonts follow later scale changes.
     m_fonts = loadFonts(*io.Fonts, theme::kTitleSize * m_density, m_platform.locale().language,
@@ -393,7 +396,7 @@ std::int32_t App::onInput(const AInputEvent* event) {
 
 bool App::canGoBack() const {
     return m_languageDialogOpen || m_languageConfirmOpen ||
-           m_appearanceDialogOpen || m_appearanceConfirmOpen ||
+           m_appearanceDialogOpen || m_appearanceConfirmOpen || m_locationDialogOpen ||
            m_fullscreen || m_watch.menu != PlayerMenu::None || m_sheet.kind != Sheet::None ||
            !m_stack.empty() || m_tab != Tab::Home || m_mini.watch.has_value();
 }
@@ -413,6 +416,10 @@ void App::goBack() {
     return;
  }
     
+    if (m_locationDialogOpen) {
+        m_locationDialogOpen = false;
+        return;
+    }
     if (m_languageDialogOpen) {
         m_languageDialogOpen = false;
         return;
@@ -1355,7 +1362,8 @@ void App::drawInterface(Frame& frame, ImVec2 min, ImVec2 max, ImVec2 display) {
     ImDrawList* list = frame.canvas.list();
     const bool languageModal = m_languageDialogOpen || m_languageConfirmOpen;
 const bool appearanceModal = m_appearanceDialogOpen || m_appearanceConfirmOpen;
-const bool modal = m_sheet.modal() || languageModal || appearanceModal;
+const bool locationModal = m_locationDialogOpen;
+const bool modal = m_sheet.modal() || languageModal || appearanceModal || locationModal;
 
 if (modal) {
     list->ChannelsSplit(2);
@@ -1371,6 +1379,10 @@ if (modal) {
 
     if (appearanceModal) {
         drawAppearanceDialog(frame, min, max);
+    }
+
+    if (locationModal) {
+        drawLocationDialog(frame, min, max);
     }
 
     list->ChannelsSetCurrent(0);
@@ -3032,6 +3044,268 @@ void App::drawAppearanceDialog(Frame& frame, ImVec2 min, ImVec2 max) {
     if (m_touch.tapped(cancelMin, cancelMax)) {
         m_appearanceDialogOpen = false;
         m_appearanceConfirmOpen = false;
+    }
+}
+
+namespace {
+
+struct CountryEntry {
+    std::string_view code;
+    std::string_view name;
+};
+
+constexpr std::array<CountryEntry, 108> kYoutubeCountries{{
+    {"DE", "Alemania"},
+    {"SA", "Arabia Saudita"},
+    {"DZ", "Argelia"},
+    {"AR", "Argentina"},
+    {"AM", "Armenia"},
+    {"AU", "Australia"},
+    {"AT", "Austria"},
+    {"AZ", "Azerbaiyán"},
+    {"BH", "Bahrein"},
+    {"BD", "Bangladés"},
+    {"BE", "Bélgica"},
+    {"BY", "Bielorrusia"},
+    {"BO", "Bolivia"},
+    {"BA", "Bosnia y Herzegovina"},
+    {"BR", "Brasil"},
+    {"BG", "Bulgaria"},
+    {"KH", "Camboya"},
+    {"CA", "Canadá"},
+    {"QA", "Catar"},
+    {"CL", "Chile"},
+    {"CY", "Chipre"},
+    {"CO", "Colombia"},
+    {"KR", "Corea del Sur"},
+    {"CR", "Costa Rica"},
+    {"HR", "Croacia"},
+    {"DK", "Dinamarca"},
+    {"EC", "Ecuador"},
+    {"EG", "Egipto"},
+    {"SV", "El Salvador"},
+    {"AE", "Emiratos Árabes Unidos"},
+    {"SK", "Eslovaquia"},
+    {"SI", "Eslovenia"},
+    {"ES", "España"},
+    {"US", "Estados Unidos"},
+    {"EE", "Estonia"},
+    {"PH", "Filipinas"},
+    {"FI", "Finlandia"},
+    {"FR", "Francia"},
+    {"GE", "Georgia"},
+    {"GH", "Ghana"},
+    {"GR", "Grecia"},
+    {"GT", "Guatemala"},
+    {"HN", "Honduras"},
+    {"HK", "Hong Kong"},
+    {"HU", "Hungría"},
+    {"IN", "India"},
+    {"ID", "Indonesia"},
+    {"IQ", "Irak"},
+    {"IE", "Irlanda"},
+    {"IS", "Islandia"},
+    {"IL", "Israel"},
+    {"IT", "Italia"},
+    {"JM", "Jamaica"},
+    {"JP", "Japón"},
+    {"JO", "Jordania"},
+    {"KZ", "Kazajistán"},
+    {"KE", "Kenia"},
+    {"KW", "Kuwait"},
+    {"LA", "Laos"},
+    {"LV", "Letonia"},
+    {"LB", "Líbano"},
+    {"LY", "Libia"},
+    {"LI", "Liechtenstein"},
+    {"LT", "Lituania"},
+    {"LU", "Luxemburgo"},
+    {"MK", "Macedonia del Norte"},
+    {"MY", "Malasia"},
+    {"MT", "Malta"},
+    {"MA", "Marruecos"},
+    {"MX", "México"},
+    {"MD", "Moldavia"},
+    {"ME", "Montenegro"},
+    {"NP", "Nepal"},
+    {"NI", "Nicaragua"},
+    {"NG", "Nigeria"},
+    {"NO", "Noruega"},
+    {"NZ", "Nueva Zelanda"},
+    {"OM", "Omán"},
+    {"NL", "Países Bajos"},
+    {"PK", "Pakistán"},
+    {"PA", "Panamá"},
+    {"PG", "Papúa Nueva Guinea"},
+    {"PY", "Paraguay"},
+    {"PE", "Perú"},
+    {"PL", "Polonia"},
+    {"PT", "Portugal"},
+    {"PR", "Puerto Rico"},
+    {"GB", "Reino Unido"},
+    {"CZ", "República Checa"},
+    {"DO", "República Dominicana"},
+    {"RO", "Rumania"},
+    {"RU", "Rusia"},
+    {"SN", "Senegal"},
+    {"RS", "Serbia"},
+    {"SG", "Singapur"},
+    {"LK", "Sri Lanka"},
+    {"ZA", "Sudáfrica"},
+    {"SE", "Suecia"},
+    {"CH", "Suiza"},
+    {"TH", "Tailandia"},
+    {"TW", "Taiwán"},
+    {"TZ", "Tanzania"},
+    {"TN", "Túnez"},
+    {"TR", "Türkiye"},
+    {"UA", "Ucrania"},
+    {"UG", "Uganda"},
+    {"UY", "Uruguay"},
+    {"VE", "Venezuela"},
+    {"VN", "Vietnam"},
+    {"YE", "Yemen"},
+    {"ZW", "Zimbabue"},
+}};
+
+} // namespace
+
+std::string_view App::currentLocationName() const {
+    const std::string_view code =
+        m_settings.region.empty() ? std::string_view(m_platform.locale().region)
+                                  : std::string_view(m_settings.region);
+    for (const auto& entry : kYoutubeCountries) {
+        if (entry.code == code) {
+            return entry.name;
+        }
+    }
+    return code.empty() ? std::string_view("Estados Unidos") : code;
+}
+
+void App::drawLocationDialog(Frame& frame, ImVec2 min, ImVec2 max) {
+    constexpr float kWidth = 304.0f;
+    constexpr float kPadding = 22.0f;
+
+    const Canvas& c = frame.canvas;
+    const Canvas medium = c.with(Weight::Medium);
+    ImDrawList* list = c.list();
+
+    // Darken the screen behind the dialog (Material modal scrim).
+    list->AddRectFilled(min, max, IM_COL32(0x00, 0x00, 0x00, 0x88));
+
+    const float gutter = c.dp(theme::kGutter);
+    const float dp = c.dp(1.0f);
+    const float width = std::min(c.dp(kWidth), max.x - min.x - gutter * 3.0f);
+    const float pad = c.dp(kPadding);
+
+    const float titleH = c.lineHeight(theme::kSheetTitleSize);
+    const float headerH = pad + titleH + c.dp(16.0f);
+    const float footerH = c.dp(50.0f);
+    const float rowH = c.dp(48.0f);
+    const float contentHeight = rowH * static_cast<float>(kYoutubeCountries.size());
+
+    const float maxDialogH = max.y - min.y - gutter * 4.0f;
+    const float height = std::min(maxDialogH, headerH + contentHeight + footerH);
+
+    const ImVec2 panelMin{(min.x + max.x - width) * 0.5f,
+                          (min.y + max.y - height) * 0.5f};
+    const ImVec2 panelMax{panelMin.x + width, panelMin.y + height};
+
+    c.rect(panelMin, panelMax, theme::kSurfaceRaised, c.dp(4.0f));
+
+    std::string_view dialogTitle = "Ubicación";
+    std::string_view cancelLabel = "CANCELAR";
+    if (m_settings.language == 1) {
+        dialogTitle = "Location";
+        cancelLabel = "CANCEL";
+    } else if (m_settings.language == 2) {
+        dialogTitle = "Zone géographique";
+        cancelLabel = "ANNULER";
+    }
+
+    medium.text({panelMin.x + pad, panelMin.y + pad}, theme::kSheetTitleSize, theme::kTextPrimary,
+                dialogTitle);
+    const float headerBottom = panelMin.y + headerH;
+    list->AddLine({panelMin.x, headerBottom}, {panelMax.x, headerBottom}, theme::kDivider,
+                  std::max(1.0f, dp));
+
+    const ImVec2 listMin{panelMin.x, headerBottom};
+    const ImVec2 listMax{panelMax.x, panelMax.y - footerH};
+
+    m_locationScroller.update(m_touch, listMin, listMax, contentHeight, frame.seconds, dp);
+    frame.animating |= m_locationScroller.moving();
+
+    const std::string_view activeCode =
+        m_settings.region.empty() ? std::string_view(m_platform.locale().region)
+                                  : std::string_view(m_settings.region);
+
+    const float radius = c.dp(9.0f);
+    const float radioX = panelMin.x + pad + radius;
+    const float textX = radioX + radius + c.dp(20.0f);
+    const float lineH = c.lineHeight(theme::kTitleSize);
+
+    list->PushClipRect(listMin, listMax, true);
+
+    for (std::size_t i = 0; i < kYoutubeCountries.size(); ++i) {
+        const float top = listMin.y + rowH * static_cast<float>(i) - m_locationScroller.offset();
+        const float bot = top + rowH;
+        if (bot < listMin.y || top > listMax.y) {
+            continue;
+        }
+
+        const ImVec2 rowMin{panelMin.x, std::max(top, listMin.y)};
+        const ImVec2 rowMax{panelMax.x, std::min(bot, listMax.y)};
+        drawPressed(frame, rowMin, rowMax);
+
+        const auto& entry = kYoutubeCountries[i];
+        const bool selected = (entry.code == activeCode);
+        const ImVec2 radio{radioX, top + rowH * 0.5f};
+        list->AddCircle(radio, radius, selected ? theme::kLink : theme::kTextSecondary, 24,
+                        c.dp(1.8f));
+        if (selected) {
+            list->AddCircleFilled(radio, radius * 0.52f, theme::kLink, 20);
+        }
+
+        c.text({textX, top + (rowH - lineH) * 0.5f}, theme::kTitleSize, theme::kTextPrimary,
+               entry.name);
+
+        if (!m_locationScroller.moving() && m_touch.tapped(rowMin, rowMax)) {
+            m_settings.region = std::string(entry.code);
+            m_api.setRegion(m_settings.region);
+            m_locationDialogOpen = false;
+            later([this] { applySettings(); });
+        }
+    }
+
+    // Subtle right-edge scrollbar for the scrollable country list.
+    const float viewH = listMax.y - listMin.y;
+    if (contentHeight > viewH + 1.0f) {
+        const float thumbH = std::max(c.dp(24.0f), viewH * (viewH / contentHeight));
+        const float maxOff = std::max(1.0f, contentHeight - viewH);
+        const float frac = std::clamp(m_locationScroller.offset() / maxOff, 0.0f, 1.0f);
+        const float thumbY = listMin.y + (viewH - thumbH) * frac;
+        const float barW = c.dp(3.0f);
+        list->AddRectFilled({panelMax.x - barW - c.dp(4.0f), thumbY},
+                            {panelMax.x - c.dp(4.0f), thumbY + thumbH}, theme::kTextSecondary,
+                            barW * 0.5f);
+    }
+
+    list->PopClipRect();
+
+    // Footer divider + plain right-aligned "CANCELAR" action.
+    list->AddLine({panelMin.x, listMax.y}, {panelMax.x, listMax.y}, theme::kDivider,
+                  std::max(1.0f, dp));
+
+    const float cancelW = medium.measure(theme::kBodySize, cancelLabel).x + c.dp(24.0f);
+    const float cancelH = c.dp(36.0f);
+    const ImVec2 cancelMax{panelMax.x - c.dp(12.0f), panelMax.y - (footerH - cancelH) * 0.5f};
+    const ImVec2 cancelMin{cancelMax.x - cancelW, cancelMax.y - cancelH};
+    drawPressed(frame, cancelMin, cancelMax);
+    medium.text({cancelMin.x + c.dp(12.0f),
+                 cancelMin.y + (cancelH - c.lineHeight(theme::kBodySize)) * 0.5f},
+                theme::kBodySize, theme::kTextPrimary, cancelLabel);
+    if (m_touch.tapped(cancelMin, cancelMax)) {
+        m_locationDialogOpen = false;
     }
 }
 
