@@ -1714,12 +1714,10 @@ void App::drawTab(Frame& frame, ImVec2 min, ImVec2 max) {
     // Bars are drawn last so scrolled content slides underneath them; the top one slides under
     // the status bar, the navigation bar off the bottom.
     ImDrawList* list = frame.canvas.list();
-    const float headerBottom = std::max(min.y, min.y + bar - topShift);
-    drawLiquidGlassRect(list, {min.x, 0.0f}, {max.x, headerBottom}, 0.0f, 0.0f,
-                        frame.dp(22.0f), GlassStyle::TopHeader);
     list->PushClipRect({min.x, min.y}, {max.x, max.y}, true);
     drawHomeBar(frame, {min.x, -topShift}, width);
     list->PopClipRect();
+    frame.canvas.rect({min.x, 0}, {max.x, min.y}, theme::kBackground);
     list->PushClipRect({min.x, 0}, {max.x, max.y}, true);
     drawNavigationBar(frame, {min.x, contentMax.y}, width);
     list->PopClipRect();
@@ -1735,25 +1733,21 @@ void App::openSearch() {
 
 void App::drawHomeBar(Frame& frame, ImVec2 origin, float width) {
     const Canvas& c = frame.canvas;
-    ImDrawList* dl = c.list();
+    const float height = m_insets.top + c.dp(theme::kTopBarHeight);
+    c.rect(origin, {origin.x + width, origin.y + height}, theme::kBackground);
     const float centerY = origin.y + m_insets.top + c.dp(theme::kTopBarHeight) * 0.5f;
-
-    const auto drawSmokedGlass = [&](ImVec2 pMin, ImVec2 pMax) {
-        const float r = (pMax.y - pMin.y) * 0.5f;
-        drawLiquidGlassRect(dl, pMin, pMax, r, c.dp(1.10f), c.dp(18.0f), GlassStyle::TopCapsule);
-    };
 
     const float marginX = c.dp(theme::kGutter);
     if (m_tab == Tab::You) {
         const Canvas medium = c.with(Weight::Medium);
         const std::string_view label = tr(Text::Accounts);
-        const float pillH = c.dp(36.0f);
+        const float pillH = c.dp(theme::kChipHeight);
         const float pillWidth =
             medium.measure(theme::kCaptionSize, label).x + c.dp(kAccountsPillExtra);
         const ImVec2 pillMin{origin.x + marginX, centerY - pillH * 0.5f};
         const ImVec2 pillMax{pillMin.x + pillWidth, pillMin.y + pillH};
-        drawSmokedGlass(pillMin, pillMax);
-        drawPressed(frame, pillMin, pillMax, pillH * 0.5f);
+        c.rect(pillMin, pillMax, theme::kSurface, kChipRadius);
+        drawPressed(frame, pillMin, pillMax, kChipRadius);
         medium.text({pillMin.x + c.dp(kAccountsPillPadding),
                      centerY - c.lineHeight(theme::kCaptionSize) * 0.5f},
                     theme::kCaptionSize, theme::kTextPrimary, label);
@@ -1771,26 +1765,10 @@ void App::drawHomeBar(Frame& frame, ImVec2 origin, float width) {
         bold.text({at.x + accent.x, at.y}, wordSize, IM_COL32(0xd9, 0x3b, 0x3e, 0xff), kWordmarkRest);
     }
 
-    const int iconCount = (m_tab == Tab::You ? 2 : 1) + (m_session.signedIn() ? 1 : 0);
-    const float pillH = c.dp(38.0f);
-    const float iconStep = c.dp(46.0f);
-    const float rightPad = c.dp(7.0f);
-    const float rightPillW = rightPad * 2.0f + iconStep * static_cast<float>(iconCount);
-    const ImVec2 rightPillMax{origin.x + width - c.dp(12.0f), centerY + pillH * 0.5f};
-    const ImVec2 rightPillMin{rightPillMax.x - rightPillW, centerY - pillH * 0.5f};
-    drawSmokedGlass(rightPillMin, rightPillMax);
-
-    for (int i = 1; i < iconCount; ++i) {
-        const float divX = rightPillMin.x + rightPad + iconStep * static_cast<float>(i);
-        const float divHalfH = c.dp(10.0f);
-        dl->AddLine({divX, centerY - divHalfH}, {divX, centerY + divHalfH},
-                    IM_COL32(0xff, 0xff, 0xff, 0x26), c.dp(1.0f));
-    }
-
-    float right = rightPillMax.x - rightPad - iconStep * 0.5f;
+    float right = origin.x + width - c.dp(kBarIconInset);
     const auto nextIcon = [&] {
         const float x = right;
-        right -= iconStep;
+        right -= c.dp(kBarIconSpacing);
         return x;
     };
     if (m_tab == Tab::You) {
@@ -1798,11 +1776,11 @@ void App::drawHomeBar(Frame& frame, ImVec2 origin, float width) {
             later([this] { openSettings(); });
         }
     }
-    if (iconButton(frame, Icon::Search, {nextIcon() + c.dp(2.0f), centerY}, theme::kTextPrimary)) {
+    if (iconButton(frame, Icon::Search, {nextIcon(), centerY}, theme::kTextPrimary)) {
         later([this] { openSearch(); });
     }
     if (m_session.signedIn()) {
-        const ImVec2 bell{nextIcon() - c.dp(4.0f), centerY + c.dp(1.5f)};
+        const ImVec2 bell{nextIcon(), centerY};
         if (iconButton(frame, Icon::Bell, bell, theme::kTextPrimary)) {
             later([this] { openNotifications(); });
         }
