@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <unordered_map>
 
 namespace sloptube::app {
 namespace {
@@ -757,32 +758,77 @@ std::string_view friendlyError(std::string_view error) {
     return technical ? tr(Text::SomethingWentWrong) : error;
 }
 
+namespace {
+struct ChipAnimState {
+    float selectMix = 0.0f;
+    float pressScale = 1.0f;
+    bool initialized = false;
+};
+
+[[nodiscard]] ImU32 lerpChipColor(ImU32 a, ImU32 b, float t) {
+    const float u = std::clamp(t, 0.0f, 1.0f);
+    const auto chan = [&](int shift) -> ImU32 {
+        const float ca = static_cast<float>((a >> shift) & 0xffU);
+        const float cb = static_cast<float>((b >> shift) & 0xffU);
+        return static_cast<ImU32>(std::lround(ca + (cb - ca) * u)) & 0xffU;
+    };
+    return (chan(IM_COL32_R_SHIFT) << IM_COL32_R_SHIFT) |
+           (chan(IM_COL32_G_SHIFT) << IM_COL32_G_SHIFT) |
+           (chan(IM_COL32_B_SHIFT) << IM_COL32_B_SHIFT) |
+           (chan(IM_COL32_A_SHIFT) << IM_COL32_A_SHIFT);
+}
+} // namespace
+
 bool chipButton(Frame& frame, std::string_view label, ImVec2 origin, bool selected, float& x) {
+    static std::unordered_map<std::size_t, ChipAnimState> s_chipAnims;
+    ChipAnimState& anim = s_chipAnims[std::hash<std::string_view>{}(label)];
+    if (!anim.initialized) {
+        anim.selectMix = selected ? 1.0f : 0.0f;
+        anim.pressScale = 1.0f;
+        anim.initialized = true;
+    }
+
     const Canvas& c = frame.canvas;
     const Canvas medium = c.with(Weight::Medium);
     const float gutter = c.dp(theme::kGutter);
     const float height = c.dp(theme::kChipHeight);
-    const float extra = selected ? c.dp(6.0f) : 0.0f;
+    const float extra = c.dp(6.0f) * anim.selectMix;
     const float width = medium.measure(theme::kBodySize, label).x + gutter * 2 + extra;
     const ImVec2 max{origin.x + width, origin.y + height};
-    const float chipR = c.dp(8.0f);
-    if (selected) {
-        c.list()->AddRectFilled(origin, max, IM_COL32(0xec, 0xed, 0xf0, 0xff), chipR,
+
+    const bool pressed = frame.touch.pressed(origin, max);
+    frame.animating |=
+        motion::approach(anim.selectMix, selected ? 1.0f : 0.0f, frame.seconds, 16.0f);
+    frame.animating |=
+        motion::approach(anim.pressScale, pressed ? motion::kPressScale : 1.0f, frame.seconds, 22.0f);
+
+    const float cx = (origin.x + max.x) * 0.5f;
+    const float cy = (origin.y + max.y) * 0.5f;
+    const float halfW = width * 0.5f * anim.pressScale;
+    const float halfH = height * 0.5f * anim.pressScale;
+    const ImVec2 drawMin{cx - halfW, cy - halfH};
+    const ImVec2 drawMax{cx + halfW, cy + halfH};
+    const float chipR = c.dp(8.0f) * anim.pressScale;
+
+    const ImU32 fillCol = lerpChipColor(theme::kSurface, IM_COL32(0xec, 0xed, 0xf0, 0xff), anim.selectMix);
+    c.list()->AddRectFilled(drawMin, drawMax, fillCol, chipR, ImDrawFlags_RoundCornersAll);
+
+    if (anim.selectMix > 0.01f) {
+        const float barW = c.dp(2.2f) * anim.pressScale;
+        const float barH = c.dp(16.0f) * anim.selectMix * anim.pressScale;
+        const float barX = drawMin.x + c.dp(7.5f) * anim.pressScale;
+        const float barY = cy - barH * 0.5f;
+        const ImU32 barCol = motion::withAlpha(IM_COL32(0xe0, 0x3b, 0x3b, 0xff), anim.selectMix);
+        c.list()->AddRectFilled({barX, barY}, {barX + barW, barY + barH}, barCol, barW * 0.5f,
                                 ImDrawFlags_RoundCornersAll);
-        const float barW = c.dp(2.2f);
-        const float barH = c.dp(16.0f);
-        const float barX = origin.x + c.dp(7.5f);
-        const float barY = origin.y + (height - barH) * 0.5f;
-        c.list()->AddRectFilled({barX, barY}, {barX + barW, barY + barH},
-                                IM_COL32(0xe0, 0x3b, 0x3b, 0xff), barW * 0.5f,
-                                ImDrawFlags_RoundCornersAll);
-    } else {
-        c.rect(origin, max, theme::kSurface, 8.0f);
     }
-    drawPressed(frame, origin, max, chipR);
-    const ImU32 textCol = selected ? IM_COL32(0x0f, 0x11, 0x16, 0xff) : theme::kTextPrimary;
-    medium.text({origin.x + gutter + extra, origin.y + (height - c.lineHeight(theme::kBodySize)) * 0.5f},
-                theme::kBodySize, textCol, label);
+
+    drawPressed(frame, drawMin, drawMax, chipR);
+    const ImU32 textCol = lerpChipColor(theme::kTextPrimary, IM_COL32(0x0f, 0x11, 0x16, 0xff), anim.selectMix);
+    const float textX = drawMin.x + (gutter + extra) * anim.pressScale;
+    const float textY = cy - c.lineHeight(theme::kBodySize) * 0.5f;
+    medium.text({textX, textY}, theme::kBodySize, textCol, label);
+
     x += width + c.dp(kChipSpacing);
     return frame.touch.tapped(origin, max);
 }
