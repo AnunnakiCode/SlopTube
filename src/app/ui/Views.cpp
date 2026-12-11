@@ -557,6 +557,7 @@ std::optional<std::size_t> drawList(Frame& frame, Feed& feed, ItemStyle style, I
     if (header.draw && offset < header.top + header.height) {
         header.draw(frame, {min.x, min.y + header.top - offset}, width);
     }
+    motion::Layer contentLayer(list);
 
     // Items and inserts are laid out top to bottom; an insert sits below `after` items.
     float y = min.y + header.top + header.height - offset;
@@ -622,6 +623,7 @@ std::optional<std::size_t> drawList(Frame& frame, Feed& feed, ItemStyle style, I
                              theme::kTextSecondary, frame.time);
         frame.animating = true;
     }
+    contentLayer.end({header.contentOffsetX, 0.0f}, header.contentAlpha);
     list->PopClipRect();
 
     if (!feed.loading && !feed.page.continuation.empty() && offset + viewport * 2 >= content &&
