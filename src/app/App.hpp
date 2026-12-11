@@ -378,7 +378,7 @@ private:
     void submitSearch(Screen& screen, std::string query);
     // submitSearch on the search screen, if it is still the one shown.
     void searchFor(const std::string& query);
-    void requestSuggestions(const std::string& query);
+    void requestSuggestions(Frame& frame, const std::string& query);
     void drawSearchSuggestions(Frame& frame, ImVec2 min, ImVec2 max);
     [[nodiscard]] float drawSearchFilters(Frame& frame, Screen& screen, ImVec2 origin, float width);
     [[nodiscard]] float drawSearchChips(Frame& frame, Screen& screen, ImVec2 origin, float width);
@@ -643,10 +643,15 @@ private:
     std::vector<Screen> m_stack;
     std::array<char, 256> m_query{};
     bool m_focusSearch = false;
+    bool m_searchTyping = false;
     std::vector<std::string> m_searchHistory; // Newest first.
     std::vector<std::string> m_suggestions;
     std::string m_suggestedFor;   // Query the suggestions shown complete.
     std::string m_suggestPending; // Query being completed by a request in flight.
+    std::string m_suggestTyped;
+    std::uint64_t m_suggestSeq = 0;
+    std::shared_ptr<std::atomic<bool>> m_suggestCancel;
+    std::chrono::steady_clock::time_point m_suggestNextAt{};
     innertube::SearchFilters m_filters;
     bool m_filtersOpen = false;
     float m_searchFiltersHeight = 0; // Measured on the previous frame.
