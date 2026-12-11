@@ -1,5 +1,7 @@
 #include "app/platform/Display.hpp"
 
+#include <android/native_window.h>
+
 #include <array>
 
 namespace sloptube::app {
@@ -49,6 +51,10 @@ void Display::attach(ANativeWindow* window) {
     m_surface = eglCreateWindowSurface(m_display, m_config, window, nullptr);
     eglMakeCurrent(m_display, m_surface, m_surface, m_context);
     eglSwapInterval(m_display, 1);
+    if (window != nullptr) {
+        ANativeWindow_setFrameRate(window, 120.0f,
+                                   ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
+    }
 }
 
 void Display::detach() {
