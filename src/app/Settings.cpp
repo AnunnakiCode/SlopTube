@@ -34,6 +34,9 @@ Settings Settings::load(const std::filesystem::path& file) {
         std::clamp<std::int64_t>(json::integer(*root, "/language"), 0, kLanguageChoices - 1));
     settings.appearance = static_cast<int>(
         std::clamp<std::int64_t>(json::integer(*root, "/appearance"), 0, kAppearanceChoices - 1));
+    if (json::has(*root, "/region")) {
+        settings.region = std::string(json::string(*root, "/region"));
+    }
     return settings;
 }
 
@@ -48,6 +51,7 @@ void Settings::save(const std::filesystem::path& file) const {
         .field("interfaceSize", static_cast<std::int64_t>(interfaceSize))
         .field("language", static_cast<std::int64_t>(language))
         .field("appearance", static_cast<std::int64_t>(appearance))
+        .field("region", region)
         .endObject();
     writeText(file, out.take());
 }
