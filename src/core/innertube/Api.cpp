@@ -989,7 +989,7 @@ Result<std::vector<std::string>> Api::accountSearchHistory(std::string_view yout
             .url = "https://suggestqueries-clients6.youtube.com/complete/search?client=youtube" + querySuffix,
             .headers =
                 {
-                    "User-Agent: " + userAgent(ClientKind::Web),
+                    "User-Agent: " + userAgent(ClientKind::Mweb),
                     "Origin: https://www.youtube.com",
                     "Referer: https://www.youtube.com/",
                     "Cookie: " + std::string(youtubeCookies),
