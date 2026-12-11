@@ -1239,7 +1239,10 @@ void App::selectHomeChip(int index) {
     if (m_homeChipIndex == index && index != 0) {
         index = 0;
     }
+    m_homeChipDir = (index > m_homeChipIndex) ? 1 : (index < m_homeChipIndex ? -1 : 0);
     m_homeChipIndex = index;
+    m_homeChipsScrollToSelected = true;
+    m_homeChipAnimStart = -1.0;
     const std::string token =
         (index >= 0 && static_cast<std::size_t>(index) < m_homeChips.size())
             ? m_homeChips[static_cast<std::size_t>(index)].token
@@ -1654,13 +1657,40 @@ void App::drawTab(Frame& frame, ImVec2 min, ImVec2 max) {
                     const float chipsTop = top.y + c.dp(8);
                     const ImVec2 chipsMin{top.x, chipsTop};
                     const ImVec2 chipsMax{top.x + w, chipsTop + c.dp(theme::kChipHeight)};
-                    float chipsWidth = c.dp(12) * 2;
-                    for (const auto& chip : m_homeChips) {
-                        chipsWidth += medium.measure(theme::kBodySize, chip.title).x +
-                                      c.dp(theme::kGutter) * 2 + c.dp(8);
+                    float chipsWidth = c.dp(12);
+                    float selectedCenterX = 0.0f;
+                    for (std::size_t i = 0; i < m_homeChips.size(); ++i) {
+                        const bool isSel = m_homeChipIndex == static_cast<int>(i);
+                        const float chipW =
+                            medium.measure(theme::kBodySize, m_homeChips[i].title).x +
+                            c.dp(theme::kGutter) * 2 + (isSel ? c.dp(6.0f) : 0.0f);
+                        if (isSel) {
+                            selectedCenterX = chipsWidth + chipW * 0.5f;
+                        }
+                        chipsWidth += chipW + c.dp(8);
+                    }
+                    chipsWidth += c.dp(12);
+                    if (m_homeChipsScrollToSelected) {
+                        const float maxScroll = std::max(0.0f, chipsWidth - w);
+                        m_homeChipsTargetOffset = std::clamp(selectedCenterX - w * 0.5f, 0.0f, maxScroll);
+                        m_homeChipsScrollToSelected = false;
+                        m_homeChipsAnimating = true;
+                    }
+                    if (f.touch.pressed(chipsMin, chipsMax)) {
+                        m_homeChipsAnimating = false;
                     }
                     m_homeChipsScroller.update(f.touch, chipsMin, chipsMax, chipsWidth, f.seconds,
                                                c.dp(1));
+                    if (m_homeChipsAnimating) {
+                        float cur = m_homeChipsScroller.offset();
+                        const bool moving =
+                            motion::approach(cur, m_homeChipsTargetOffset, f.seconds, 12.0f);
+                        m_homeChipsScroller.setOffset(cur);
+                        f.animating |= moving;
+                        if (!moving) {
+                            m_homeChipsAnimating = false;
+                        }
+                    }
                     f.animating |= m_homeChipsScroller.moving();
                     c.list()->PushClipRect(chipsMin, chipsMax, true);
                     float x = top.x + c.dp(12) - m_homeChipsScroller.offset();
@@ -1674,7 +1704,26 @@ void App::drawTab(Frame& frame, ImVec2 min, ImVec2 max) {
                     c.list()->PopClipRect();
                 };
             }
-            drawFeed(frame, m_tabFeeds[std::to_underlying(m_tab)], ItemStyle::Card, feedMin,
+            const auto& homeFeed = m_tabFeeds[std::to_underlying(Tab::Home)];
+            if (m_homeChipDir != 0) {
+                if (m_homeChipAnimStart < 0.0 && !homeFeed->loading) {
+                    m_homeChipAnimStart = frame.time;
+                }
+                if (m_homeChipAnimStart >= 0.0) {
+                    const float p = motion::progress(frame.time, m_homeChipAnimStart, 0.24f);
+                    const float eased = motion::easeOutCubic(p);
+                    homeHeader.contentOffsetX =
+                        static_cast<float>(m_homeChipDir) * frame.dp(34.0f) * (1.0f - eased);
+                    homeHeader.contentAlpha = 0.25f + 0.75f * eased;
+                    if (p < 1.0f) {
+                        frame.animating = true;
+                    } else {
+                        m_homeChipAnimStart = -1.0;
+                        m_homeChipDir = 0;
+                    }
+                }
+            }
+            drawFeed(frame, homeFeed, ItemStyle::Card, feedMin,
                      feedMax, homeHeader, shelves);
         }
         break;
