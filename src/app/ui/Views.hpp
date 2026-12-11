@@ -71,6 +71,8 @@ struct ListHeader {
     // Empty space above the header and below the last item, where the list runs under bars.
     float top = 0;
     float bottom = 0;
+    float contentOffsetX = 0;
+    float contentAlpha = 1;
 };
 
 // Full-width block scrolled between items, such as the Shorts shelf of the home feed. Inserts
