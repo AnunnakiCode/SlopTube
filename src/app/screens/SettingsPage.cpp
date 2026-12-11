@@ -88,8 +88,8 @@ void drawSettingIcon(ImDrawList* dl, SettingIcon icon, ImVec2 center, float dp, 
             meridian[static_cast<std::size_t>(i)] = {center.x + std::cos(a) * 4.4f * dp,
                                                      center.y + std::sin(a) * r};
         }
-        dl->AddPolyline(meridian.data(), static_cast<int>(meridian.size()), color,
-                        ImDrawFlags_Closed, stroke);
+        dl->AddPolyline(meridian.data(), static_cast<int>(meridian.size()), color, stroke,
+                        ImDrawFlags_Closed);
         break;
     }
     case SettingIcon::Notifications: {
@@ -129,8 +129,8 @@ void drawSettingIcon(ImDrawList* dl, SettingIcon icon, ImVec2 center, float dp, 
             shield[4],
             {center.x - 7.5f * dp, center.y - 6.0f * dp},
         }};
-        dl->AddPolyline(closed.data(), static_cast<int>(closed.size()), color,
-                        ImDrawFlags_Closed, stroke);
+        dl->AddPolyline(closed.data(), static_cast<int>(closed.size()), color, stroke,
+                        ImDrawFlags_Closed);
         dl->AddCircle(center, 2.0f * dp, color, 16, stroke);
         break;
     }
