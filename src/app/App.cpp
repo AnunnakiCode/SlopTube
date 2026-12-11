@@ -251,6 +251,9 @@ setYouTubeCookiesHandler([this](std::string cookies) {
             std::ofstream out(m_platform.dataDirectory() / "youtube_cookies.txt", std::ios::trunc);
             out << m_youtubeCookies;
         }
+        if (!m_youtubeCookies.empty()) {
+            syncSearchHistory(true);
+        }
         if (!m_youtubeCookies.empty() && m_session.signedIn()) {
             if (m_homeChips.empty()) {
                 load(m_tabFeeds[std::to_underlying(Tab::Home)], [this, cookies = m_youtubeCookies] {
@@ -1164,12 +1167,14 @@ void App::beginSignIn() {
 }
 
 void App::onSignedIn() {
+    syncSearchHistory(true);
     m_signIn.cancelled->store(true);
     if (!m_stack.empty() && m_stack.back().route == Route::SignIn) {
         m_stack.pop_back();
     }
     reloadAccountFeeds();
     refreshProfile();
+    syncSearchHistory(true);
     selectTab(Tab::Home);
 }
 
@@ -1830,6 +1835,7 @@ void App::openSearch() {
     m_focusSearch = true;
     m_searchTyping = true;
     m_filtersOpen = false;
+    syncSearchHistory(false);
     push(Screen{.route = Route::Search});
 }
 
