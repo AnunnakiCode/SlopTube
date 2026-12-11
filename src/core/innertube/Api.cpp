@@ -906,18 +906,18 @@ Result<std::vector<std::string>> Api::searchSuggestions(std::string_view query,
     url += "&hl=" + percentEncoded(m_locale.language);
     url += "&gl=" + percentEncoded(m_locale.region);
     url += "&q=" + percentEncoded(query);
-    auto response = m_http.send({.url = url, .cancelled = cancelled, .retryOnStall = false});
+    auto response = m_http.send({.url = url, .retryOnStall = false, .cancelled = cancelled});
     if (!response) {
         return std::unexpected(response.error());
     }
     if (!response->ok()) {
         return fail("suggestions: HTTP " + std::to_string(response->status));
     }
-    std::string_view body(response->body);
+    std::string& body = response->body;
     if (body.starts_with(")]}'")) {
         const auto nl = body.find('\n');
-        if (nl != std::string_view::npos) {
-            body.remove_prefix(nl + 1);
+        if (nl != std::string::npos) {
+            body.erase(0, nl + 1);
         }
     }
     auto root = json::parse(body);
