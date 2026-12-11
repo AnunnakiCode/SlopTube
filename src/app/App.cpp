@@ -1835,7 +1835,7 @@ void App::openSearch() {
     m_focusSearch = true;
     m_searchTyping = true;
     m_filtersOpen = false;
-    syncSearchHistory(false);
+    syncSearchHistory(m_lastSyncedSearches.empty());
     push(Screen{.route = Route::Search});
 }
 
