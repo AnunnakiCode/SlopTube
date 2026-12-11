@@ -384,6 +384,8 @@ private:
     [[nodiscard]] float drawSearchChips(Frame& frame, Screen& screen, ImVec2 origin, float width);
     void drawSearchFiltersModal(Frame& frame, ImVec2 min, ImVec2 max);
     void rememberSearch(const std::string& query);
+    void syncSearchHistory(bool force = false);
+    void mergeSyncedSearchHistory(std::vector<std::string> remote);
 
     // Live streams (LivePage.cpp): the chat, rewinding, going back to live.
     void openLiveChat();
@@ -645,6 +647,9 @@ private:
     bool m_focusSearch = false;
     bool m_searchTyping = false;
     std::vector<std::string> m_searchHistory; // Newest first.
+    std::vector<std::string> m_lastSyncedSearches;
+    bool m_searchHistorySyncing = false;
+    std::chrono::steady_clock::time_point m_searchHistorySyncedAt{};
     std::vector<std::string> m_suggestions;
     std::string m_suggestedFor;   // Query the suggestions shown complete.
     std::string m_suggestPending; // Query being completed by a request in flight.
