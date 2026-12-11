@@ -187,6 +187,9 @@ struct MiniPlayerState {
     bool controls = false;
     double controlsShownAt = 0;
     double lastTapAt = -1; // A second tap soon after restores the watch page.
+    bool restoring = false;
+    ImVec2 restoreFromMin{};
+    ImVec2 restoreFromMax{};
 };
 
 class App {
