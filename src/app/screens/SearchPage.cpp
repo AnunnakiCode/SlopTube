@@ -7,6 +7,7 @@
 #include "app/util/Files.hpp"
 
 #include <imgui.h>
+#include <cctype>
 #include <imgui_internal.h>
 
 namespace sloptube::app {
@@ -25,7 +26,7 @@ constexpr float kMicRight = 64.5f;     // Centre of the microphone, from the scr
 constexpr float kMoreRight = 22;       // Centre of "more".
 
 constexpr std::size_t kHistorySize = 30;
-constexpr std::size_t kHistoryShown = 10;     // Past searches listed under an empty field.
+constexpr std::size_t kHistoryShown = 15;     // Past searches listed under an empty field.
 constexpr float kSuggestionHeight = 48;       // dp
 constexpr float kFilterGroupTitleHeight = 28; // dp
 
@@ -96,18 +97,95 @@ constexpr std::array<FilterGroup, 5> kFilterGroups{{
 
 } // namespace
 
+namespace {
+
+bool startsWithCaseInsensitive(std::string_view text, std::string_view prefix) {
+    if (prefix.size() > text.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < prefix.size(); ++i) {
+        const auto a = static_cast<unsigned char>(text[i]);
+        const auto b = static_cast<unsigned char>(prefix[i]);
+        if (std::tolower(a) != std::tolower(b)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void saveSearchHistoryFile(const Platform& platform, const std::vector<std::string>& history) {
+    std::string text;
+    for (const auto& entry : history) {
+        text += entry;
+        text += '\n';
+    }
+    writeText(platform.dataDirectory() / kSearchHistoryFile, text);
+}
+
+} // namespace
+
 void App::rememberSearch(const std::string& query) {
     std::erase(m_searchHistory, query);
     m_searchHistory.insert(m_searchHistory.begin(), query);
     if (m_searchHistory.size() > kHistorySize) {
         m_searchHistory.resize(kHistorySize);
     }
-    std::string text;
-    for (const auto& entry : m_searchHistory) {
-        text += entry;
-        text += '\n';
+    saveSearchHistoryFile(m_platform, m_searchHistory);
+}
+
+void App::mergeSyncedSearchHistory(std::vector<std::string> remote) {
+    if (remote.empty() || remote == m_lastSyncedSearches) {
+        return;
     }
-    writeText(m_platform.dataDirectory() / kSearchHistoryFile, text);
+    std::vector<std::string> merged;
+    merged.reserve(kHistorySize);
+    for (const auto& item : remote) {
+        if (std::ranges::find(m_lastSyncedSearches, item) == m_lastSyncedSearches.end() &&
+            std::ranges::find(merged, item) == merged.end()) {
+            merged.push_back(item);
+        }
+    }
+    for (const auto& local : m_searchHistory) {
+        if (merged.size() >= kHistorySize) {
+            break;
+        }
+        if (std::ranges::find(merged, local) == merged.end()) {
+            merged.push_back(local);
+        }
+    }
+    for (const auto& item : remote) {
+        if (merged.size() >= kHistorySize) {
+            break;
+        }
+        if (std::ranges::find(merged, item) == merged.end()) {
+            merged.push_back(item);
+        }
+    }
+    m_lastSyncedSearches = std::move(remote);
+    m_searchHistory = std::move(merged);
+    saveSearchHistoryFile(m_platform, m_searchHistory);
+}
+
+void App::syncSearchHistory(bool force) {
+    if (m_searchHistorySyncing || (m_youtubeCookies.empty() && !m_session.signedIn())) {
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (!force && m_searchHistorySyncedAt.time_since_epoch().count() != 0 &&
+        (now - m_searchHistorySyncedAt) < std::chrono::seconds(15)) {
+        return;
+    }
+    m_searchHistorySyncing = true;
+    m_tasks.run([this, cookies = m_youtubeCookies] {
+        auto remote = m_api.accountSearchHistory(cookies);
+        m_tasks.post([this, remote = std::move(remote)]() mutable {
+            m_searchHistorySyncing = false;
+            m_searchHistorySyncedAt = std::chrono::steady_clock::now();
+            if (remote) {
+                mergeSyncedSearchHistory(std::move(*remote));
+            }
+        });
+    });
 }
 
 void App::searchFor(const std::string& query) {
@@ -319,7 +397,7 @@ void App::drawSearchSuggestions(Frame& frame, ImVec2 min, ImVec2 max) {
 
     std::vector<Entry> entries;
     for (const auto& past : m_searchHistory) {
-        if (entries.size() < kHistoryShown && past.starts_with(query)) {
+        if (entries.size() < kHistoryShown && startsWithCaseInsensitive(past, query)) {
             entries.push_back({past, true});
         }
     }
