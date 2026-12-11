@@ -723,6 +723,11 @@ private:
     std::vector<innertube::FeedChip> m_homeChips;
     int m_homeChipIndex = 0;
     Scroller m_homeChipsScroller{Axis::Horizontal};
+    bool m_homeChipsScrollToSelected = false;
+    bool m_homeChipsAnimating = false;
+    float m_homeChipsTargetOffset = 0.0f;
+    int m_homeChipDir = 0;
+    double m_homeChipAnimStart = -1.0;
     float m_profileHeight = 0;     // Of the "You" header, measured on the previous frame.
     bool m_libraryByTitle = false; // "Library" sorted by title.
     innertube::Item m_actionItem;  // Of the ⋮ menu.
