@@ -648,6 +648,7 @@ private:
     innertube::SearchFilters m_filters;
     bool m_filtersOpen = false;
     float m_searchFiltersHeight = 0; // Measured on the previous frame.
+    Scroller m_suggestionsScroller;
     WatchState m_watch;
     SignInState m_signIn;
     SheetState m_sheet;
