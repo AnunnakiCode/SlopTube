@@ -368,6 +368,8 @@ private:
     void drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max);
     void drawLanguageDialog(Frame& frame, ImVec2 min, ImVec2 max);
     void drawAppearanceDialog(Frame& frame, ImVec2 min, ImVec2 max);
+    void drawLocationDialog(Frame& frame, ImVec2 min, ImVec2 max);
+    [[nodiscard]] std::string_view currentLocationName() const;
     void applySettings();
     // Sizes everything for Settings::interfaceSize and Android's text size.
     void applyScale();
@@ -705,6 +707,10 @@ private:
     bool m_appearanceConfirmOpen = false;
     int m_appearancePending = 0;
     Scroller m_appearanceScroller;
+
+    // Location (country/region) picker.
+    bool m_locationDialogOpen = false;
+    Scroller m_locationScroller;
 
     struct UpdateState {
         std::optional<Release> available;
