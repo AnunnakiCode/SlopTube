@@ -78,6 +78,30 @@ protected void onCreate(Bundle state) {
                 error);
     }
 
+    // Request highest native refresh rate (90/120 Hz) supported at the current resolution.
+    try {
+        android.view.Display display = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ? getDisplay()
+                : getWindowManager().getDefaultDisplay();
+        if (display != null) {
+            android.view.Display.Mode current = display.getMode();
+            android.view.Display.Mode best = current;
+            for (android.view.Display.Mode mode : display.getSupportedModes()) {
+                if (mode.getPhysicalWidth() == current.getPhysicalWidth()
+                        && mode.getPhysicalHeight() == current.getPhysicalHeight()
+                        && mode.getRefreshRate() > best.getRefreshRate()) {
+                    best = mode;
+                }
+            }
+            if (best.getModeId() != current.getModeId()) {
+                android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+                lp.preferredDisplayModeId = best.getModeId();
+                getWindow().setAttributes(lp);
+            }
+        }
+    } catch (Exception ignored) {
+    }
+
     // The volume buttons set the media volume, even between videos.
     setVolumeControlStream(AudioManager.STREAM_MUSIC);
 
