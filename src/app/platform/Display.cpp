@@ -1,6 +1,7 @@
 #include "app/platform/Display.hpp"
 
 #include <android/native_window.h>
+#include <dlfcn.h>
 
 #include <array>
 
@@ -52,8 +53,13 @@ void Display::attach(ANativeWindow* window) {
     eglMakeCurrent(m_display, m_surface, m_surface, m_context);
     eglSwapInterval(m_display, 1);
     if (window != nullptr) {
-        ANativeWindow_setFrameRate(window, 120.0f,
-                                   ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
+        using SetFrameRateFn = int32_t (*)(ANativeWindow*, float, int8_t);
+        if (void* lib = dlopen("libandroid.so", RTLD_LAZY | RTLD_LOCAL)) {
+            if (auto fn = reinterpret_cast<SetFrameRateFn>(
+                    dlsym(lib, "ANativeWindow_setFrameRate"))) {
+                fn(window, 120.0f, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
+            }
+        }
     }
 }
 
