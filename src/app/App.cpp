@@ -2879,153 +2879,123 @@ void App::drawLanguageDialog(Frame& frame, ImVec2 min, ImVec2 max) {
 
 
 void App::drawAppearanceDialog(Frame& frame, ImVec2 min, ImVec2 max) {
-    constexpr float kWidth = 320;
-    constexpr float kRowHeight = 48;
-    constexpr float kPadding = 20;
-    constexpr float kButtonHeight = 42;
+    constexpr float kWidth = 286.0f;
+    constexpr float kPadding = 24.0f;
 
     const Canvas& c = frame.canvas;
+    const Canvas medium = c.with(Weight::Medium);
     ImDrawList* list = c.list();
 
-    // Darken the screen behind the dialog.
-    list->AddRectFilled(min, max, theme::kScrim);
+    // Darken the screen behind the dialog (Material modal scrim).
+    list->AddRectFilled(min, max, IM_COL32(0x00, 0x00, 0x00, 0x88));
 
     const float gutter = c.dp(theme::kGutter);
-    const float width = std::min(c.dp(kWidth), max.x - min.x - gutter * 2);
+    const float width = std::min(c.dp(kWidth), max.x - min.x - gutter * 4.0f);
+    const float pad = c.dp(kPadding);
 
-    if (m_appearanceConfirmOpen) {
-        const float height = c.dp(230);
-        const ImVec2 panelMin{(min.x + max.x - width) * 0.5f,
-                              (min.y + max.y - height) * 0.5f};
-        const ImVec2 panelMax{panelMin.x + width, panelMin.y + height};
+    // Compact Material dialog matching YouTube's Appearance modal.
+    const float firstRowH = c.dp(56.0f);
+    const float otherRowH = c.dp(46.0f);
+    const float titleH = c.lineHeight(theme::kSheetTitleSize);
+    const float footerH = c.dp(52.0f);
+    const float height = pad + titleH + c.dp(14.0f) + firstRowH + otherRowH * 2.0f + footerH;
 
-        c.rect(panelMin, panelMax, theme::kSurfaceRaised, theme::kCornerRadius);
-
-        const float pad = c.dp(kPadding);
-        float y = panelMin.y + pad;
-
-        c.text({panelMin.x + pad, y}, theme::kTitleSize,
-               theme::kTextPrimary, tr(Text::ThemeChangeTitle));
-        y += c.dp(42);
-
-        std::string_view selected = tr(Text::ThemeDevice);
-        switch (m_appearancePending) {
-        case 1: selected = tr(Text::ThemeLight); break;
-        case 2: selected = tr(Text::ThemeDark); break;
-        }
-
-        c.text({panelMin.x + pad, y}, theme::kBodySize,
-               theme::kTextPrimary, selected);
-        y += c.dp(28);
-
-        c.paragraph({panelMin.x + pad, y}, width - pad * 2,
-                    theme::kCaptionSize, theme::kTextSecondary,
-                    tr(Text::ThemeChangeMessage), 2);
-
-        const float buttonY = panelMax.y - c.dp(58);
-        const float buttonWidth = (width - pad * 2 - c.dp(12)) * 0.5f;
-        const ImVec2 cancelMin{panelMin.x + pad, buttonY};
-        const ImVec2 cancelMax{cancelMin.x + buttonWidth, buttonY + c.dp(kButtonHeight)};
-        const ImVec2 changeMin{cancelMax.x + c.dp(12), buttonY};
-        const ImVec2 changeMax{changeMin.x + buttonWidth, buttonY + c.dp(kButtonHeight)};
-
-        if (pillButton(frame, tr(Text::Cancel), cancelMin, cancelMax, false)) {
-            m_appearanceConfirmOpen = false;
-            m_appearanceDialogOpen = true;
-        }
-
-        if (pillButton(frame, tr(Text::ThemeChange), changeMin, changeMax, true)) {
-            m_settings.appearance = m_appearancePending;
-            applySettings();
-            theme::applyMode(m_settings.appearance);
-            m_appearanceConfirmOpen = false;
-        }
-        return;
-    }
-
-    const float rowHeight = c.dp(kRowHeight);
-    const float height = std::min(c.dp(390), max.y - min.y - gutter * 2);
     const ImVec2 panelMin{(min.x + max.x - width) * 0.5f,
                           (min.y + max.y - height) * 0.5f};
     const ImVec2 panelMax{panelMin.x + width, panelMin.y + height};
 
-    c.rect(panelMin, panelMax, theme::kSurfaceRaised, theme::kCornerRadius);
+    c.rect(panelMin, panelMax, theme::kSurfaceRaised, c.dp(4.0f));
 
-    const float pad = c.dp(kPadding);
-    float titleY = panelMin.y + pad;
+    float y = panelMin.y + pad;
+    std::string_view dialogTitle = "Apariencia";
+    std::string_view cancelLabel = "CANCELAR";
+    if (m_settings.language == 1) {
+        dialogTitle = "Appearance";
+        cancelLabel = "CANCEL";
+    } else if (m_settings.language == 2) {
+        dialogTitle = "Apparence";
+        cancelLabel = "ANNULER";
+    }
+    medium.text({panelMin.x + pad, y}, theme::kSheetTitleSize, theme::kTextPrimary, dialogTitle);
+    y += titleH + c.dp(14.0f);
 
-    c.text({panelMin.x + pad, titleY}, theme::kTitleSize,
-           theme::kTextPrimary, tr(Text::ThemeDialogTitle));
+    const float radius = c.dp(9.0f);
+    const float radioX = panelMin.x + pad + radius;
+    const float textX = radioX + radius + c.dp(20.0f);
+    const float textWidth = panelMax.x - pad - textX;
 
-    titleY += c.dp(38);
-    c.text({panelMin.x + pad, titleY}, theme::kCaptionSize,
-           theme::kTextSecondary, tr(Text::ThemeAll));
-
-    const ImVec2 listMin{panelMin.x, titleY + c.dp(28)};
-    const float footerHeight = c.dp(64);
-    const ImVec2 listMax{panelMax.x, panelMax.y - footerHeight};
-    constexpr int kChoices = 3;
-    const float contentHeight = rowHeight * kChoices;
-
-    m_appearanceScroller.update(m_touch, listMin, listMax, contentHeight,
-                                frame.seconds, c.dp(1));
-    frame.animating |= m_appearanceScroller.moving();
-
-    list->PushClipRect(listMin, listMax, true);
-
-    for (int i = 0; i < kChoices; ++i) {
-        const float top = listMin.y + rowHeight * static_cast<float>(i)
-                          - m_appearanceScroller.offset();
-        if (top + rowHeight < listMin.y || top > listMax.y) {
-            continue;
-        }
-
-        const ImVec2 rowMin{panelMin.x, std::max(top, listMin.y)};
-        const ImVec2 rowMax{panelMax.x, std::min(top + rowHeight, listMax.y)};
+    for (int i = 0; i < 3; ++i) {
+        const float rowH = (i == 0) ? firstRowH : otherRowH;
+        const ImVec2 rowMin{panelMin.x, y};
+        const ImVec2 rowMax{panelMax.x, y + rowH};
 
         std::string_view label;
         switch (i) {
-        case 0: label = tr(Text::ThemeDevice); break;
-        case 1: label = tr(Text::ThemeLight); break;
-        default: label = tr(Text::ThemeDark); break;
+        case 0:
+            label = (m_settings.language == 1)
+                        ? "Use device theme"
+                        : (m_settings.language == 2 ? "Utiliser le thème de l'appareil"
+                                                    : "Usar tema del dispositivo");
+            break;
+        case 1:
+            label = (m_settings.language == 1)
+                        ? "Light theme"
+                        : (m_settings.language == 2 ? "Thème clair" : "Tema claro");
+            break;
+        default:
+            label = (m_settings.language == 1)
+                        ? "Dark theme"
+                        : (m_settings.language == 2 ? "Thème sombre" : "Tema oscuro");
+            break;
         }
 
         drawPressed(frame, rowMin, rowMax);
 
-        const float radius = c.dp(8);
-        const ImVec2 radio{panelMin.x + pad + radius,
-                           top + rowHeight * 0.5f};
-
-        const bool selected = m_appearancePending == i;
-        list->AddCircle(radio, radius,
-                        selected ? theme::kAccent : theme::kTrack,
-                        0, c.dp(theme::kIconStroke));
-
+        const ImVec2 radio{radioX, y + rowH * 0.5f};
+        const bool selected = m_settings.appearance == i;
+        list->AddCircle(radio, radius, selected ? theme::kLink : theme::kTextSecondary, 24,
+                        c.dp(1.8f));
         if (selected) {
-            list->AddCircleFilled(radio, radius * 0.5f, theme::kAccent);
+            list->AddCircleFilled(radio, radius * 0.52f, theme::kLink, 20);
         }
 
-        c.text({radio.x + c.dp(24),
-                top + (rowHeight - c.lineHeight(theme::kBodySize)) * 0.5f},
-               theme::kBodySize, theme::kTextPrimary, label);
+        const float lineH = c.lineHeight(theme::kTitleSize);
+        if (i == 0) {
+            const float textTop = y + (rowH - lineH * 2.0f) * 0.5f;
+            c.paragraph({textX, textTop}, textWidth, theme::kTitleSize, theme::kTextPrimary,
+                        label, 2);
+        } else {
+            c.text({textX, y + (rowH - lineH) * 0.5f}, theme::kTitleSize, theme::kTextPrimary,
+                   label);
+        }
 
         if (m_touch.tapped(rowMin, rowMax)) {
+            m_settings.appearance = i;
             m_appearancePending = i;
             m_appearanceDialogOpen = false;
-            m_appearanceConfirmOpen = true;
+            m_appearanceConfirmOpen = false;
+            later([this] {
+                applySettings();
+                theme::applyMode(m_settings.appearance);
+            });
         }
+        y += rowH;
     }
 
-    list->PopClipRect();
-
-    const ImVec2 cancelMin{panelMin.x + pad, panelMax.y - c.dp(54)};
-    const ImVec2 cancelMax{panelMax.x - pad, panelMax.y - c.dp(12)};
-
-    if (pillButton(frame, tr(Text::Cancel), cancelMin, cancelMax, false)) {
+    // Plain right-aligned text action ("CANCELAR") like YouTube's Material dialog.
+    const float cancelW = medium.measure(theme::kBodySize, cancelLabel).x + c.dp(20.0f);
+    const float cancelH = c.dp(36.0f);
+    const ImVec2 cancelMax{panelMax.x - c.dp(12.0f), panelMax.y - c.dp(10.0f)};
+    const ImVec2 cancelMin{cancelMax.x - cancelW, cancelMax.y - cancelH};
+    drawPressed(frame, cancelMin, cancelMax);
+    medium.text({cancelMin.x + c.dp(10.0f),
+                 cancelMin.y + (cancelH - c.lineHeight(theme::kBodySize)) * 0.5f},
+                theme::kBodySize, theme::kTextPrimary, cancelLabel);
+    if (m_touch.tapped(cancelMin, cancelMax)) {
         m_appearanceDialogOpen = false;
+        m_appearanceConfirmOpen = false;
     }
 }
-
 
 void App::setFullscreen(bool fullscreen) {
     m_fullscreen = fullscreen;
