@@ -155,7 +155,6 @@ void drawProgressBar(const Canvas& c, float x0, float x1, float y0, float y1, fl
 }
 
 constexpr float kScreenSlide = 0.2f; // Fraction of the width a pushed screen slides in from.
-constexpr float kWatchRise = 0.12f;  // Fraction of the height the watch page rises from.
 // The top bar, as measured on the official app.
 constexpr float kBarIconInset = 24;        // dp from the right edge to the last icon's centre.
 constexpr float kBarIconSpacing = 48;      // dp between icon centres.
@@ -1474,10 +1473,32 @@ void App::drawScreen(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
         drawFeedScreen(frame, screen, min, screenMax);
         break;
     }
-    const ImVec2 offset = screen.route == Route::Watch
-                              ? ImVec2{0, (1 - shown) * (max.y - min.y) * kWatchRise}
-                              : ImVec2{(1 - shown) * (max.x - min.x) * kScreenSlide, 0};
-    layer.end(offset, shown * fade);
+    if (screen.route == Route::Watch) {
+        if (m_mini.restoring && shown < 1.0f) {
+            const float screenW = std::max(1.0f, max.x - min.x);
+            const float miniW = std::max(1.0f, m_mini.restoreFromMax.x - m_mini.restoreFromMin.x);
+            const float startScale = std::clamp(miniW / screenW, 0.35f, 0.95f);
+            const float scale = std::lerp(startScale, 1.0f, shown);
+            const ImVec2 startCenter{
+                (m_mini.restoreFromMin.x + m_mini.restoreFromMax.x) * 0.5f,
+                (m_mini.restoreFromMin.y + m_mini.restoreFromMax.y) * 0.5f};
+            const ImVec2 targetCenter{
+                (min.x + max.x) * 0.5f, min.y + screenW * theme::kAspect16x9 * 0.5f};
+            const ImVec2 offset{
+                std::lerp(startCenter.x - targetCenter.x, 0.0f, shown),
+                std::lerp(startCenter.y - targetCenter.y, 0.0f, shown)};
+            layer.end(offset, (0.35f + 0.65f * shown) * fade, scale, targetCenter);
+        } else {
+            m_mini.restoring = false;
+            const ImVec2 pivot{(min.x + max.x) * 0.5f, min.y + (max.y - min.y) * 0.25f};
+            const float scale = std::lerp(0.94f, 1.0f, shown);
+            const ImVec2 offset{0.0f, (1.0f - shown) * (max.y - min.y) * 0.08f};
+            layer.end(offset, std::clamp(shown * 1.15f, 0.0f, 1.0f) * fade, scale, pivot);
+        }
+    } else {
+        const ImVec2 offset{(1 - shown) * (max.x - min.x) * kScreenSlide, 0};
+        layer.end(offset, shown * fade);
+    }
     if (navigation) {
         drawNavigationBar(frame, {min.x, screenMax.y}, max.x - min.x);
     }
