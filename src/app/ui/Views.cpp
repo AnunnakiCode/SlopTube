@@ -765,9 +765,9 @@ bool chipButton(Frame& frame, std::string_view label, ImVec2 origin, bool select
     const float extra = selected ? c.dp(6.0f) : 0.0f;
     const float width = medium.measure(theme::kBodySize, label).x + gutter * 2 + extra;
     const ImVec2 max{origin.x + width, origin.y + height};
-    const float chipR = c.dp(7.5f);
+    const float chipR = c.dp(8.0f);
     if (selected) {
-        c.list()->AddRectFilled(origin, max, IM_COL32(0xf0, 0xf2, 0xf6, 0xff), chipR,
+        c.list()->AddRectFilled(origin, max, IM_COL32(0xec, 0xed, 0xf0, 0xff), chipR,
                                 ImDrawFlags_RoundCornersAll);
         const float barW = c.dp(2.2f);
         const float barH = c.dp(16.0f);
@@ -777,10 +777,7 @@ bool chipButton(Frame& frame, std::string_view label, ImVec2 origin, bool select
                                 IM_COL32(0xe0, 0x3b, 0x3b, 0xff), barW * 0.5f,
                                 ImDrawFlags_RoundCornersAll);
     } else {
-        c.list()->AddRectFilled(origin, max, IM_COL32(0x1d, 0x1f, 0x26, 0xff), chipR,
-                                ImDrawFlags_RoundCornersAll);
-        c.list()->AddRect(origin, max, IM_COL32(0xd4, 0xdc, 0xe8, 0x58), chipR, c.dp(1.0f),
-                          ImDrawFlags_RoundCornersAll);
+        c.rect(origin, max, theme::kSurface, 8.0f);
     }
     drawPressed(frame, origin, max, chipR);
     const ImU32 textCol = selected ? IM_COL32(0x0f, 0x11, 0x16, 0xff) : theme::kTextPrimary;
