@@ -1,5 +1,5 @@
-// Settings: a list of categories, each opening a page of its own: appearance, languages,
-// playback, notifications, updates and the search history.
+// Settings: a list of categories, each opening a page of its own: general (appearance & size),
+// languages, playback, notifications, updates and the search history.
 
 #include "app/App.hpp"
 #include "app/DataFiles.hpp"
@@ -7,7 +7,13 @@
 #include "app/ui/Theme.hpp"
 #include "core/BuildInfo.hpp"
 
+#include <array>
+#include <cmath>
 #include <filesystem>
+#include <format>
+#include <fstream>
+#include <numbers>
+#include <string_view>
 
 namespace sloptube::app {
 namespace {
@@ -20,6 +26,135 @@ constexpr std::string_view kPlayerPage = "player";
 constexpr std::string_view kNotificationsPage = "notifications";
 constexpr std::string_view kUpdatesPage = "updates";
 constexpr std::string_view kPrivacyPage = "privacy";
+
+enum class SettingIcon {
+    General,
+    Languages,
+    Notifications,
+    Privacy,
+    Playback,
+    Updates,
+};
+
+std::string_view localizedGeneralLabel(int language) {
+    // 0: follow phone (defaulting to Spanish for es-PE), 1: English, 2: French, 3: Spanish
+    if (language == 1) {
+        return "General";
+    }
+    if (language == 2) {
+        return "Général";
+    }
+    return "General";
+}
+
+std::string_view localizedMediaPrefsLabel(int language) {
+    if (language == 1) {
+        return "Video and audio preferences";
+    }
+    if (language == 2) {
+        return "Préférences vidéo et audio";
+    }
+    return "Preferencias de video y audio";
+}
+
+void drawSettingIcon(ImDrawList* dl, SettingIcon icon, ImVec2 center, float dp, ImU32 color) {
+    const float stroke = std::max(1.25f, 1.65f * dp);
+    const float r = 9.0f * dp;
+
+    switch (icon) {
+    case SettingIcon::General: {
+        // Gear outline: inner circle + outer ring with 6 rounded teeth.
+        dl->AddCircle(center, 3.2f * dp, color, 20, stroke);
+        constexpr int kTeeth = 6;
+        constexpr float kTwoPi = 2.0f * std::numbers::pi_v<float>;
+        for (int i = 0; i < kTeeth; ++i) {
+            const float a = kTwoPi * static_cast<float>(i) / static_cast<float>(kTeeth);
+            const float c = std::cos(a);
+            const float s = std::sin(a);
+            dl->AddLine({center.x + c * 6.2f * dp, center.y + s * 6.2f * dp},
+                        {center.x + c * 9.0f * dp, center.y + s * 9.0f * dp}, color, stroke * 1.35f);
+        }
+        dl->AddCircle(center, 6.4f * dp, color, 24, stroke);
+        break;
+    }
+    case SettingIcon::Languages: {
+        // Minimal globe icon (circle + equator + meridian).
+        dl->AddCircle(center, r, color, 24, stroke);
+        dl->AddLine({center.x - r, center.y}, {center.x + r, center.y}, color, stroke);
+        std::array<ImVec2, 24> meridian{};
+        constexpr float kTwoPi = 2.0f * std::numbers::pi_v<float>;
+        for (int i = 0; i < 24; ++i) {
+            const float a = kTwoPi * static_cast<float>(i) / 24.0f;
+            meridian[static_cast<std::size_t>(i)] = {center.x + std::cos(a) * 4.4f * dp,
+                                                     center.y + std::sin(a) * r};
+        }
+        dl->AddPolyline(meridian.data(), static_cast<int>(meridian.size()), color,
+                        ImDrawFlags_Closed, stroke);
+        break;
+    }
+    case SettingIcon::Notifications: {
+        // Clean bell outline + clapper dot.
+        const float topY = center.y - 8.0f * dp;
+        const float botY = center.y + 4.5f * dp;
+        const std::array<ImVec2, 6> bell{{
+            {center.x - 6.8f * dp, botY},
+            {center.x - 5.2f * dp, topY + 3.0f * dp},
+            {center.x, topY},
+            {center.x + 5.2f * dp, topY + 3.0f * dp},
+            {center.x + 6.8f * dp, botY},
+            {center.x - 7.8f * dp, botY},
+        }};
+        dl->AddLine(bell[0], bell[1], color, stroke);
+        dl->AddLine(bell[1], bell[2], color, stroke);
+        dl->AddLine(bell[2], bell[3], color, stroke);
+        dl->AddLine(bell[3], bell[4], color, stroke);
+        dl->AddLine({center.x - 7.8f * dp, botY}, {center.x + 7.8f * dp, botY}, color, stroke);
+        dl->AddCircleFilled({center.x, center.y + 7.5f * dp}, 1.6f * dp, color, 12);
+        break;
+    }
+    case SettingIcon::Privacy: {
+        // Shield outline with keyhole dot.
+        const std::array<ImVec2, 5> shield{{
+            {center.x, center.y - 9.0f * dp},
+            {center.x + 7.5f * dp, center.y - 6.0f * dp},
+            {center.x + 6.5f * dp, center.y + 2.5f * dp},
+            {center.x, center.y + 9.0f * dp},
+            {center.x - 6.5f * dp, center.y + 2.5f * dp},
+        }};
+        const std::array<ImVec2, 6> closed{{
+            shield[0],
+            shield[1],
+            shield[2],
+            shield[3],
+            shield[4],
+            {center.x - 7.5f * dp, center.y - 6.0f * dp},
+        }};
+        dl->AddPolyline(closed.data(), static_cast<int>(closed.size()), color,
+                        ImDrawFlags_Closed, stroke);
+        dl->AddCircle(center, 2.0f * dp, color, 16, stroke);
+        break;
+    }
+    case SettingIcon::Playback: {
+        // Play triangle outline (same clean style as YouTube's Reproducción).
+        const ImVec2 p0{center.x - 5.0f * dp, center.y - 7.0f * dp};
+        const ImVec2 p1{center.x + 7.5f * dp, center.y};
+        const ImVec2 p2{center.x - 5.0f * dp, center.y + 7.0f * dp};
+        dl->AddTriangle(p0, p1, p2, color, stroke);
+        break;
+    }
+    case SettingIcon::Updates: {
+        // Circular arrow / download indicator.
+        dl->AddCircle(center, r, color, 24, stroke);
+        dl->AddLine({center.x, center.y - 4.5f * dp}, {center.x, center.y + 4.0f * dp}, color,
+                    stroke);
+        dl->AddLine({center.x - 3.5f * dp, center.y + 0.8f * dp}, {center.x, center.y + 4.3f * dp},
+                    color, stroke);
+        dl->AddLine({center.x + 3.5f * dp, center.y + 0.8f * dp}, {center.x, center.y + 4.3f * dp},
+                    color, stroke);
+        break;
+    }
+    }
+}
 
 } // namespace
 
@@ -36,6 +171,7 @@ void App::applySettings() {
 void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     const Canvas& c = frame.canvas;
     const Canvas medium = c.with(Weight::Medium);
+    const Canvas heading = c.with(theme::kHeadingWeight);
     const float width = max.x - min.x;
     const float bar = c.dp(theme::kTopBarHeight);
     const float row = c.dp(kSettingRowHeight);
@@ -58,23 +194,26 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     }};
     constexpr std::array<Text, kInterfaceSizes> kSizeLabels{Text::SizeNormal, Text::SizeLarge,
                                                             Text::SizeExtraLarge};
-    constexpr std::array<Text, kLanguageChoices> kLanguageLabels{
-        Text::LanguagePhone, Text::LanguageEnglish, Text::LanguageFrench, Text::LanguageSpanish};
-    
+
     const float gutter = c.dp(theme::kGutter);
+    const float dp = c.dp(1.0f);
     const float captionHeight = c.lineHeight(theme::kCaptionSize);
+    const float sectionHeaderHeight = c.lineHeight(theme::kSectionSize) + gutter * 1.5f;
     const float chipBlock = row + c.dp(theme::kChipHeight) + gutter;
-    // The main list has one row for each page; updates only exist in release builds.
-    const float pageRows = build::kChecksForUpdates ? 7.0f : 6.0f;
-    float content = row * pageRows + gutter * 3 + captionHeight;
+
+    // Main list: 4 general rows + divider + section header + 1 playback row (+ optional updates) + footer.
+    const float mainRows = build::kChecksForUpdates ? 6.0f : 5.0f;
+    float content = row * mainRows + sectionHeaderHeight + gutter * 5.0f + captionHeight;
     if (page == kAppearancePage) {
-    // The theme row, then the text and button size.
-    content = row * 2 + chipBlock + gutter * 2;
+        // The theme row, then the text and button size.
+        content = row * 2 + chipBlock + gutter * 2;
     } else if (page == kLanguagePage) {
         content = chipBlock + gutter * 2;
     } else if (page == kPlayerPage) {
         content = row * 3 + gutter * 2;
-    } else if (page == kNotificationsPage || page == kPrivacyPage) {
+    } else if (page == kNotificationsPage) {
+        content = row * 2 + gutter * 2;
+    } else if (page == kPrivacyPage) {
         content = row + gutter * 2;
     } else if (page == kUpdatesPage) {
         content = row * 2 + gutter * 2;
@@ -95,33 +234,44 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
         }
         y += row;
     };
-    // A row with just a large title that opens one of the pages of Settings.
-    const auto pageRow = [&](Text label, std::string_view target) {
+
+    // Clean YouTube-style settings row: left outline icon + single-line title, no internal dividers.
+    const auto iconPageRow = [&](std::string_view titleText, SettingIcon icon,
+                                 std::string_view target) {
         const ImVec2 rowMin{min.x, y};
         const ImVec2 rowMax{max.x, y + row};
         drawPressed(frame, rowMin, rowMax);
-        medium.text({min.x + gutter, y + (row - c.lineHeight(theme::kTitleSize)) * 0.5f},
-                    theme::kTitleSize, theme::kTextPrimary, tr(label));
+        const ImVec2 iconCenter{min.x + gutter + c.dp(12.0f), y + row * 0.5f};
+        drawSettingIcon(c.list(), icon, iconCenter, dp, theme::kTextPrimary);
+        const float textX = min.x + gutter + c.dp(40.0f);
+        medium.text({textX, y + (row - c.lineHeight(theme::kTitleSize)) * 0.5f},
+                    theme::kTitleSize, theme::kTextPrimary, titleText);
         if (!screen.feed->scroller.moving() && frame.touch.tapped(rowMin, rowMax)) {
-            later([this, label, target] {
+            const std::string titleCopy(titleText);
+            later([this, titleCopy, target] {
                 push(Screen{.route = Route::Settings,
                             .argument = std::string(target),
-                            .title = std::string(tr(label))});
+                            .title = titleCopy});
             });
         }
         y += row;
     };
-    
+
+    const auto drawDivider = [&]() {
+        y += gutter * 0.5f;
+        c.list()->AddLine({min.x, y}, {max.x, y}, theme::kDivider, std::max(1.0f, dp));
+        y += gutter * 0.5f;
+    };
 
     if (page == kAppearancePage) {
-    if (switchRow(frame, tr(Text::ThemeSetting), tr(Text::ThemeSettingDetail),
-                  {min.x, y}, width, std::nullopt) &&
-        !screen.feed->scroller.moving()) {
-        m_appearancePending = m_settings.appearance;
-        m_appearanceDialogOpen = true;
-    }
-    y += row;
-    y += gutter;
+        if (switchRow(frame, tr(Text::ThemeSetting), tr(Text::ThemeSettingDetail),
+                      {min.x, y}, width, std::nullopt) &&
+            !screen.feed->scroller.moving()) {
+            m_appearancePending = m_settings.appearance;
+            m_appearanceDialogOpen = true;
+        }
+        y += row;
+        y += gutter;
         // Text and button size: the setting that decides whether the rest can be read.
         (void)switchRow(frame, tr(Text::InterfaceSize), tr(Text::InterfaceSizeDetail), {min.x, y},
                         width, std::nullopt);
@@ -154,6 +304,15 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
         }
     } else if (page == kNotificationsPage) {
         toggleRow(kToggles[3]);
+        std::string status = "Sin revisiones aún (esperando ~15 min)";
+        if (std::ifstream in(m_platform.dataDirectory() / "uploads_status.txt"); in) {
+            std::string line;
+            if (std::getline(in, line) && !line.empty()) {
+                status = std::move(line);
+            }
+        }
+        switchRow(frame, "Última revisión", status, {min.x, y}, width, std::nullopt);
+        y += row;
     } else if (page == kUpdatesPage) {
         if (switchRow(frame, tr(Text::CheckUpdatesAutomatically), tr(Text::CheckUpdatesDetail),
                       {min.x, y}, width, m_settings.checkUpdates) &&
@@ -185,16 +344,28 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
         }
         y += row;
     } else {
-        pageRow(Text::SectionAppearance, kAppearancePage);
-        pageRow(Text::SectionLanguages, kLanguagePage);
-        pageRow(Text::SectionPlayer, kPlayerPage);
-        pageRow(Text::SectionNotifications, kNotificationsPage);
-        if (build::kChecksForUpdates) {
-            pageRow(Text::SectionUpdates, kUpdatesPage);
-        }
-                pageRow(Text::SectionPrivacy, kPrivacyPage);
-        y += gutter * 2;
+        // Section 1: General (Theme & Size), Languages, Notifications, Privacy.
+        iconPageRow(localizedGeneralLabel(m_settings.language), SettingIcon::General,
+                    kAppearancePage);
+        iconPageRow(tr(Text::SectionLanguages), SettingIcon::Languages, kLanguagePage);
+        iconPageRow(tr(Text::SectionNotifications), SettingIcon::Notifications, kNotificationsPage);
+        iconPageRow(tr(Text::SectionPrivacy), SettingIcon::Privacy, kPrivacyPage);
 
+        // Single clean group divider, then "Preferencias de video y audio".
+        drawDivider();
+        y += gutter * 0.5f;
+        heading.text({min.x + gutter, y}, theme::kSectionSize, theme::kTextPrimary,
+                     localizedMediaPrefsLabel(m_settings.language));
+        y += c.lineHeight(theme::kSectionSize) + gutter * 0.5f;
+
+        iconPageRow(tr(Text::SectionPlayer), SettingIcon::Playback, kPlayerPage);
+
+        if (build::kChecksForUpdates) {
+            drawDivider();
+            iconPageRow(tr(Text::SectionUpdates), SettingIcon::Updates, kUpdatesPage);
+        }
+
+        y += gutter * 2;
         const std::string version =
             std::string(build::kAppName) + ' ' + std::string(build::kVersion);
         c.line({min.x + gutter, y}, width - gutter * 2, theme::kCaptionSize, theme::kTextSecondary,
@@ -203,21 +374,21 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     c.list()->PopClipRect();
 
     // The title is drawn from the language in use, so changing it here updates it at once.
-    Text titleText = Text::Settings;
+    std::string barTitle(tr(Text::Settings));
     if (page == kAppearancePage) {
-        titleText = Text::SectionAppearance;
+        barTitle = std::string(localizedGeneralLabel(m_settings.language));
     } else if (page == kLanguagePage) {
-        titleText = Text::SectionLanguages;
+        barTitle = std::string(tr(Text::SectionLanguages));
     } else if (page == kPlayerPage) {
-        titleText = Text::SectionPlayer;
+        barTitle = std::string(tr(Text::SectionPlayer));
     } else if (page == kNotificationsPage) {
-        titleText = Text::SectionNotifications;
+        barTitle = std::string(tr(Text::SectionNotifications));
     } else if (page == kUpdatesPage) {
-        titleText = Text::SectionUpdates;
+        barTitle = std::string(tr(Text::SectionUpdates));
     } else if (page == kPrivacyPage) {
-        titleText = Text::SectionPrivacy;
+        barTitle = std::string(tr(Text::SectionPrivacy));
     }
-    drawTitleBar(frame, std::string(tr(titleText)), {min.x, 0}, width);
+    drawTitleBar(frame, barTitle, {min.x, 0}, width);
 }
 
 } // namespace sloptube::app
