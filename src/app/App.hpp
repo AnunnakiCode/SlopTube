@@ -382,6 +382,7 @@ private:
     void drawSearchSuggestions(Frame& frame, ImVec2 min, ImVec2 max);
     [[nodiscard]] float drawSearchFilters(Frame& frame, Screen& screen, ImVec2 origin, float width);
     [[nodiscard]] float drawSearchChips(Frame& frame, Screen& screen, ImVec2 origin, float width);
+    void drawSearchFiltersModal(Frame& frame, ImVec2 min, ImVec2 max);
     void rememberSearch(const std::string& query);
 
     // Live streams (LivePage.cpp): the chat, rewinding, going back to live.
@@ -653,6 +654,9 @@ private:
     Scroller m_searchChipsScroller{Axis::Horizontal};
     int m_searchChipIndex = 0;
     bool m_searchUnwatched = false;
+    bool m_searchFiltersModalOpen = false;
+    int m_searchFilterDropdown = -1;
+    innertube::SearchFilters m_filtersPending;
     WatchState m_watch;
     SignInState m_signIn;
     SheetState m_sheet;
