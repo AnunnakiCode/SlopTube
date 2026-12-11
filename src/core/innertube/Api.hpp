@@ -38,6 +38,8 @@ struct Locale {
 class Api {
 public:
     Api(const http::Client& http, auth::Session& session, Locale locale);
+    void setRegion(std::string region) { m_locale.region = std::move(region); }
+    [[nodiscard]] const std::string& region() const { return m_locale.region; }
 
     [[nodiscard]] Result<Page> feed(Feed feed, std::string_view youtubeCookies = {});
     [[nodiscard]] Result<Page> homeChip(std::string_view token, std::string_view youtubeCookies = {});
