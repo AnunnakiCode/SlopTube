@@ -80,9 +80,7 @@ protected void onCreate(Bundle state) {
 
     // Request highest native refresh rate (90/120 Hz) supported at the current resolution.
     try {
-        android.view.Display display = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                ? getDisplay()
-                : getWindowManager().getDefaultDisplay();
+        android.view.Display display = getDisplay();
         if (display != null) {
             android.view.Display.Mode current = display.getMode();
             android.view.Display.Mode best = current;
