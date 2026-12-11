@@ -417,6 +417,12 @@ void App::goBack() {
     return;
  }
     
+    if (!m_stack.empty() && m_stack.back().route == Route::Search && m_searchTyping &&
+        !m_stack.back().argument.empty()) {
+        m_searchTyping = false;
+        ImGui::ClearActiveID();
+        return;
+    }
     if (m_searchFiltersModalOpen) {
         if (m_searchFilterDropdown >= 0) {
             m_searchFilterDropdown = -1;
@@ -1822,6 +1828,7 @@ void App::drawTab(Frame& frame, ImVec2 min, ImVec2 max) {
 void App::openSearch() {
     m_query.fill(0);
     m_focusSearch = true;
+    m_searchTyping = true;
     m_filtersOpen = false;
     push(Screen{.route = Route::Search});
 }
