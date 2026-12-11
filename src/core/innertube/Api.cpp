@@ -138,8 +138,15 @@ constexpr std::uint32_t kType = 2;
 constexpr std::uint32_t kDuration = 3;
 constexpr std::uint32_t kHd = 4;
 constexpr std::uint32_t kSubtitles = 5;
+constexpr std::uint32_t kCreativeCommons = 6;
+constexpr std::uint32_t kThreeD = 7;
 constexpr std::uint32_t kLive = 8;
+constexpr std::uint32_t kPurchased = 9;
 constexpr std::uint32_t kFourK = 14;
+constexpr std::uint32_t kThreeSixty = 15;
+constexpr std::uint32_t kLocation = 23;
+constexpr std::uint32_t kHdr = 25;
+constexpr std::uint32_t kVr180 = 26;
 // Indexed by the enums; 0 leaves the filter out.
 constexpr std::array<std::uint64_t, 6> kDates{0, 1, 2, 3, 4, 5};
 constexpr std::array<std::uint64_t, 6> kTypes{0, 1, 9, 2, 3, 4};
@@ -161,6 +168,13 @@ std::string searchParams(const SearchFilters& filters) {
     add(kSubtitles, filters.subtitles ? 1 : 0);
     add(kLive, filters.live ? 1 : 0);
     add(kFourK, filters.fourK ? 1 : 0);
+    add(kCreativeCommons, filters.creativeCommons ? 1 : 0);
+    add(kThreeSixty, filters.threeSixty ? 1 : 0);
+    add(kVr180, filters.vr180 ? 1 : 0);
+    add(kThreeD, filters.threeD ? 1 : 0);
+    add(kHdr, filters.hdr ? 1 : 0);
+    add(kLocation, filters.location ? 1 : 0);
+    add(kPurchased, filters.purchased ? 1 : 0);
     protobuf::Writer params;
     if (filters.popular) {
         params.varint(kSort, kSortPopular);
