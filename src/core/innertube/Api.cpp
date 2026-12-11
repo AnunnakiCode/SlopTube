@@ -941,6 +941,89 @@ Result<std::vector<std::string>> Api::searchSuggestions(std::string_view query,
     return suggestions;
 }
 
+Result<std::vector<std::string>> Api::accountSearchHistory(std::string_view youtubeCookies) {
+    if (youtubeCookies.empty() && !m_session.signedIn()) {
+        return std::vector<std::string>{};
+    }
+    auto parseSuggestList = [](std::string& body) -> Result<std::vector<std::string>> {
+        if (body.starts_with(")]}'")) {
+            const auto nl = body.find('\n');
+            if (nl != std::string::npos) {
+                body.erase(0, nl + 1);
+            }
+        }
+        const auto start = body.find('[');
+        const auto end = body.rfind(']');
+        if (start == std::string::npos || end == std::string::npos || end <= start) {
+            return fail("search history: invalid payload");
+        }
+        if (start > 0 || end + 1 < body.size()) {
+            body = body.substr(start, end - start + 1);
+        }
+        auto root = json::parse(body);
+        if (!root) {
+            return std::unexpected(root.error());
+        }
+        std::vector<std::string> out;
+        simdjson::dom::array entries;
+        if (!root->at_pointer("/1").get_array().get(entries)) {
+            for (const auto entry : entries) {
+                std::string text;
+                std::string_view direct;
+                if (!entry.get_string().get(direct)) {
+                    text = std::string(direct);
+                } else {
+                    text = json::string(entry, "/0");
+                }
+                if (!text.empty() && std::ranges::find(out, text) == out.end()) {
+                    out.push_back(std::move(text));
+                }
+            }
+        }
+        return out;
+    };
+    const std::string querySuffix =
+        "&ds=yt&xhr=t&q=&hl=" + percentEncoded(m_locale.language) + "&gl=" + percentEncoded(m_locale.region);
+    if (!youtubeCookies.empty()) {
+        http::Request req{
+            .url = "https://suggestqueries-clients6.youtube.com/complete/search?client=youtube" + querySuffix,
+            .headers =
+                {
+                    "User-Agent: " + userAgent(ClientKind::Web),
+                    "Origin: https://www.youtube.com",
+                    "Referer: https://www.youtube.com/",
+                    "Cookie: " + std::string(youtubeCookies),
+                },
+            .retryOnStall = false,
+        };
+        if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
+            req.headers.push_back("Authorization: " + auth);
+        }
+        if (auto response = m_http.send(req); response && response->ok()) {
+            if (auto parsed = parseSuggestList(response->body); parsed && !parsed->empty()) {
+                return parsed;
+            }
+        }
+    }
+    if (m_session.signedIn()) {
+        if (auto authorization = m_session.authorization(); authorization) {
+            http::Request req{
+                .url = "https://suggestqueries-clients6.youtube.com/complete/search?client=youtube-lr" + querySuffix,
+                .headers =
+                    {
+                        "User-Agent: " + userAgent(ClientKind::Tv),
+                        "Authorization: " + *authorization,
+                    },
+                .retryOnStall = false,
+            };
+            if (auto response = m_http.send(req); response && response->ok()) {
+                return parseSuggestList(response->body);
+            }
+        }
+    }
+    return std::vector<std::string>{};
+}
+
 Result<Page> Api::shorts() {
     auto body = openBody();
     body.field("query", "").field("params", kShortsSearchParams);
