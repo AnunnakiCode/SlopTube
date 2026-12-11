@@ -104,6 +104,13 @@ struct SearchFilters {
     bool hd = false;
     bool fourK = false;
     bool subtitles = false;
+    bool creativeCommons = false;
+    bool threeSixty = false;
+    bool vr180 = false;
+    bool threeD = false;
+    bool hdr = false;
+    bool location = false;
+    bool purchased = false;
 
     [[nodiscard]] bool operator==(const SearchFilters&) const = default;
 };
