@@ -2,6 +2,7 @@
 
 #include <array>
 #include <filesystem>
+#include <string>
 
 namespace sloptube::app {
 
@@ -26,6 +27,8 @@ struct Settings {
     int language = 0;
     // Appearance: 0 follows the phone, 1 light, 2 dark.
     int appearance = 0;
+    // Region override (ISO 3166-1 alpha-2, e.g. "PE", "US"); empty uses device locale.
+    std::string region;
 
     // Defaults for anything missing or unreadable.
     [[nodiscard]] static Settings load(const std::filesystem::path& file);
