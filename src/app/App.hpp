@@ -313,6 +313,7 @@ private:
         std::string standby;        // Video id preloaded on the player's standby session.
         std::optional<float> scrub; // Fraction while dragging the progress bar.
         double seekedAt = 0;        // Last seek while scrubbing, to pace them.
+        double loopSeekAt = -1;     // Last auto-loop seek, so Ended doesn't re-seek every frame.
         float seekedTo = -1;        // Fraction of that seek.
         float scrubFrom = 0;        // Fraction playing when the drag began; undo returns there.
         SeekUndo undo;
