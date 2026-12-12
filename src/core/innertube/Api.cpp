@@ -1049,7 +1049,110 @@ void Api::deleteAccountSearch(std::string_view deleteUrl, std::string_view youtu
     (void)m_http.send(req);
 }
 
-Result<Page> Api::shorts() {
+Result<Page> Api::shorts(std::string_view youtubeCookies) {
+    auto fillTitles = [&](Page& page) {
+        std::erase_if(page.items, [&](Item& item) {
+            if (!item.title.empty()) {
+                return false;
+            }
+            auto details = openBody();
+            details.field("videoId", item.id);
+            auto player = checked(Endpoint::Player, ClientKind::Mweb, std::move(details));
+            if (player) {
+                parser::videoDetails(*player, item);
+            }
+            return item.title.empty();
+        });
+    };
+
+    if (!youtubeCookies.empty()) {
+        // 1) Official authenticated WEB seedless Shorts feed.
+        constexpr std::string_view kWebVersion = "2.20250122.04.00";
+        auto body = openBody();
+        body.beginObject("context")
+            .beginObject("client")
+            .field("hl", m_locale.language)
+            .field("gl", m_locale.region)
+            .field("clientName", "WEB")
+            .field("clientVersion", kWebVersion)
+            .field("originalUrl", "https://www.youtube.com/shorts")
+            .field("platform", "DESKTOP")
+            .field("utcOffsetMinutes", std::int64_t{0})
+            .endObject()
+            .beginObject("request")
+            .beginArray("internalExperimentFlags")
+            .endArray()
+            .field("useSsl", true)
+            .endObject()
+            .beginObject("user")
+            .field("lockedSafetyMode", false)
+            .endObject()
+            .endObject()
+            .field("inputType", "REEL_WATCH_INPUT_TYPE_SEEDLESS")
+            .endObject();
+
+        http::Request request{
+            .method = http::Method::Post,
+            .url = "https://www.youtube.com/youtubei/v1/reel/reel_watch_sequence?prettyPrint=false",
+            .headers =
+                {
+                    std::string(http::kJsonContentType),
+                    "Origin: https://www.youtube.com",
+                    "Referer: https://www.youtube.com/shorts",
+                    "X-Origin: https://www.youtube.com",
+                    "X-YouTube-Client-Name: 1",
+                    "X-YouTube-Client-Version: " + std::string(kWebVersion),
+                    "DNT: 1",
+                    "Cookie: " + std::string(youtubeCookies),
+                },
+            .body = body.take(),
+            .retryOnStall = true,
+        };
+        if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
+            request.headers.push_back("Authorization: " + auth);
+        }
+        if (auto response = m_http.send(request); response && response->ok()) {
+            if (auto root = json::parse(response->body)) {
+                Page page = parser::reelSequence(*root);
+                fillTitles(page);
+                if (!page.items.empty()) {
+                    page.source = Endpoint::ReelSequence;
+                    if (page.continuation.empty()) {
+                        page.continuation = reelSequenceParams(page.items.back().id);
+                    }
+                    return page;
+                }
+            }
+        }
+    }
+
+    // 2) Personalized Home / Subscriptions Shorts fallback when signed in.
+    if (!youtubeCookies.empty() || m_session.signedIn()) {
+        Page combined;
+        if (auto home = feed(Feed::Home, youtubeCookies)) {
+            for (auto& item : home->items) {
+                if (item.kind == ItemKind::Short) {
+                    combined.items.push_back(std::move(item));
+                }
+            }
+        }
+        if (combined.items.size() < 6) {
+            if (auto subs = feed(Feed::Subscriptions, youtubeCookies)) {
+                for (auto& item : subs->items) {
+                    if (item.kind == ItemKind::Short) {
+                        combined.items.push_back(std::move(item));
+                    }
+                }
+            }
+        }
+        if (!combined.items.empty()) {
+            combined.continuation = reelSequenceParams(combined.items.back().id);
+            combined.source = Endpoint::ReelSequence;
+            return combined;
+        }
+    }
+
+    // 3) Signed-out / fallback search Shorts.
     auto body = openBody();
     body.field("query", "").field("params", kShortsSearchParams);
     auto page = pageRequest(Endpoint::Search, std::move(body));
@@ -1065,14 +1168,70 @@ Result<Page> Api::shorts() {
     return page;
 }
 
-Result<Page> Api::reelSequence(std::string_view token) {
-    auto body = openBody();
-    body.field("sequenceParams", token);
-    auto root = checked(Endpoint::ReelSequence, ClientKind::Mweb, std::move(body));
-    if (!root) {
-        return std::unexpected(root.error());
+Result<Page> Api::reelSequence(std::string_view token, std::string_view youtubeCookies) {
+    Page page;
+    bool loaded = false;
+    if (!youtubeCookies.empty()) {
+        constexpr std::string_view kWebVersion = "2.20250122.04.00";
+        auto body = openBody();
+        body.beginObject("context")
+            .beginObject("client")
+            .field("hl", m_locale.language)
+            .field("gl", m_locale.region)
+            .field("clientName", "WEB")
+            .field("clientVersion", kWebVersion)
+            .field("originalUrl", "https://www.youtube.com/shorts")
+            .field("platform", "DESKTOP")
+            .field("utcOffsetMinutes", std::int64_t{0})
+            .endObject()
+            .beginObject("request")
+            .beginArray("internalExperimentFlags")
+            .endArray()
+            .field("useSsl", true)
+            .endObject()
+            .beginObject("user")
+            .field("lockedSafetyMode", false)
+            .endObject()
+            .endObject()
+            .field("sequenceParams", token)
+            .endObject();
+
+        http::Request request{
+            .method = http::Method::Post,
+            .url = "https://www.youtube.com/youtubei/v1/reel/reel_watch_sequence?prettyPrint=false",
+            .headers =
+                {
+                    std::string(http::kJsonContentType),
+                    "Origin: https://www.youtube.com",
+                    "Referer: https://www.youtube.com/shorts",
+                    "X-Origin: https://www.youtube.com",
+                    "X-YouTube-Client-Name: 1",
+                    "X-YouTube-Client-Version: " + std::string(kWebVersion),
+                    "DNT: 1",
+                    "Cookie: " + std::string(youtubeCookies),
+                },
+            .body = body.take(),
+            .retryOnStall = true,
+        };
+        if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
+            request.headers.push_back("Authorization: " + auth);
+        }
+        if (auto response = m_http.send(request); response && response->ok()) {
+            if (auto root = json::parse(response->body)) {
+                page = parser::reelSequence(*root);
+                loaded = !page.items.empty();
+            }
+        }
     }
-    Page page = parser::reelSequence(*root);
+    if (!loaded) {
+        auto body = openBody();
+        body.field("sequenceParams", token);
+        auto root = checked(Endpoint::ReelSequence, ClientKind::Mweb, std::move(body));
+        if (!root) {
+            return std::unexpected(root.error());
+        }
+        page = parser::reelSequence(*root);
+    }
     page.source = Endpoint::ReelSequence;
     // Sequence entries carry no title; the uploader's MWEB `player` (~13 KB) does. Shorts it
     // cannot describe are dropped.
@@ -1462,7 +1621,7 @@ Result<void> Api::reply(std::string_view videoId, std::string_view commentId,
 
 Result<Page> Api::continuation(const Page& page, std::string_view youtubeCookies) {
     if (page.source == Endpoint::ReelSequence) {
-        return reelSequence(page.continuation);
+        return reelSequence(page.continuation, youtubeCookies);
     }
     if (page.source == Endpoint::ChannelTab) {
         if (!youtubeCookies.empty()) {
