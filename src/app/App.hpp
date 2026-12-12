@@ -31,6 +31,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -383,7 +384,9 @@ private:
     [[nodiscard]] float drawSearchFilters(Frame& frame, Screen& screen, ImVec2 origin, float width);
     [[nodiscard]] float drawSearchChips(Frame& frame, Screen& screen, ImVec2 origin, float width);
     void drawSearchFiltersModal(Frame& frame, ImVec2 min, ImVec2 max);
+    void drawSearchDeleteDialog(Frame& frame, ImVec2 min, ImVec2 max);
     void rememberSearch(const std::string& query);
+    void removeSearchHistoryEntry(const std::string& query);
     void syncSearchHistory(bool force = false);
     void mergeSyncedSearchHistory(std::vector<std::string> remote);
 
@@ -648,6 +651,9 @@ private:
     bool m_searchTyping = false;
     std::vector<std::string> m_searchHistory; // Newest first.
     std::vector<std::string> m_lastSyncedSearches;
+    std::vector<std::string> m_removedSearches;
+    std::unordered_map<std::string, std::string> m_searchDeleteUrls;
+    std::string m_searchDeleteTarget;
     bool m_searchHistorySyncing = false;
     bool m_searchHistoryResync = false;
     std::chrono::steady_clock::time_point m_searchHistorySyncedAt{};
