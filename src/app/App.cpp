@@ -1200,7 +1200,8 @@ void App::reloadAccountFeeds() {
                  });
         }
     }
-    load(m_tabFeeds[std::to_underlying(Tab::Shorts)], [this] { return m_api.shorts(); });
+    load(m_tabFeeds[std::to_underlying(Tab::Shorts)],
+         [this, cookies = m_youtubeCookies] { return m_api.shorts(cookies); });
     if (!signedIn) {
         return;
     }
