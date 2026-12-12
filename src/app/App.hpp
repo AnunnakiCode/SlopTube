@@ -266,6 +266,7 @@ private:
         std::shared_ptr<LiveChat> chat; // Live streams: shown in place of the comments teaser.
         Scroller queueScroller;
         bool queueLoop = false;
+        std::optional<std::size_t> queueDragIndex;
     };
 
     struct SheetState {
