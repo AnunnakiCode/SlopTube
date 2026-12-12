@@ -400,7 +400,7 @@ std::int32_t App::onInput(const AInputEvent* event) {
 bool App::canGoBack() const {
     return m_languageDialogOpen || m_languageConfirmOpen ||
            m_appearanceDialogOpen || m_appearanceConfirmOpen || m_locationDialogOpen ||
-           m_searchFiltersModalOpen ||
+           m_searchFiltersModalOpen || !m_searchDeleteTarget.empty() ||
            m_fullscreen || m_watch.menu != PlayerMenu::None || m_sheet.kind != Sheet::None ||
            !m_stack.empty() || m_tab != Tab::Home || m_mini.watch.has_value();
 }
@@ -424,6 +424,10 @@ void App::goBack() {
         !m_stack.back().argument.empty()) {
         m_searchTyping = false;
         ImGui::ClearActiveID();
+        return;
+    }
+    if (!m_searchDeleteTarget.empty()) {
+        m_searchDeleteTarget.clear();
         return;
     }
     if (m_searchFiltersModalOpen) {
@@ -1383,7 +1387,8 @@ void App::drawInterface(Frame& frame, ImVec2 min, ImVec2 max, ImVec2 display) {
     const bool languageModal = m_languageDialogOpen || m_languageConfirmOpen;
 const bool appearanceModal = m_appearanceDialogOpen || m_appearanceConfirmOpen;
 const bool locationModal = m_locationDialogOpen;
-const bool modal = m_sheet.modal() || languageModal || appearanceModal || locationModal || m_searchFiltersModalOpen;
+const bool modal = m_sheet.modal() || languageModal || appearanceModal || locationModal ||
+                   m_searchFiltersModalOpen || !m_searchDeleteTarget.empty();
 
 if (modal) {
     list->ChannelsSplit(2);
@@ -1407,6 +1412,10 @@ if (modal) {
 
     if (m_searchFiltersModalOpen) {
         drawSearchFiltersModal(frame, min, max);
+    }
+
+    if (!m_searchDeleteTarget.empty()) {
+        drawSearchDeleteDialog(frame, min, max);
     }
 
     list->ChannelsSetCurrent(0);
@@ -1835,7 +1844,7 @@ void App::openSearch() {
     m_focusSearch = true;
     m_searchTyping = true;
     m_filtersOpen = false;
-    syncSearchHistory(m_lastSyncedSearches.empty());
+    syncSearchHistory(true);
     push(Screen{.route = Route::Search});
 }
 
