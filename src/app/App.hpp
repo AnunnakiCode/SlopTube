@@ -265,8 +265,10 @@ private:
         bool autoplayCancelled = false; // The countdown was cancelled for this video.
         std::shared_ptr<LiveChat> chat; // Live streams: shown in place of the comments teaser.
         Scroller queueScroller;
-        bool queueLoop = false;
+        enum class QueueRepeat : std::uint8_t { Off, All, One };
+        QueueRepeat queueRepeat = QueueRepeat::Off;
         std::optional<std::size_t> queueDragIndex;
+        float queueDragGrabOffset = 0;
     };
 
     struct SheetState {
