@@ -324,6 +324,13 @@ constexpr std::array<Translation, std::to_underlying(Text::Count)> kTranslations
   "L'application utilisera le thème sélectionné.",
   "La app utilizará el tema seleccionado."}},
 {Text::ThemeChange, {"Change", "Changer", "Cambiar"}},
+    {Text::MixBadge, {"Mix", "Mix", "Mix"}},
+    {Text::UpNextPrefix, {"Next: ", "Suivant : ", "Siguiente: "}},
+    {Text::MixSubtitle,
+     {"Mixes are playlists YouTube makes for you",
+      "Les mix sont des playlists créées par YouTube pour vous",
+      "Los mixes son playlists que crea YouTube para ti"}},
+    {Text::MixDefaultTitle, {"Mix", "Mix", "Mix"}},
 }};
 
 // Catch a missing or misordered row at compile time rather than showing the wrong text.
