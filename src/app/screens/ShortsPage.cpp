@@ -49,9 +49,9 @@ constexpr float kBurstStroke = 3;      // dp
 constexpr std::size_t kBurstRays = 8;
 // Shorts around the current one whose responses and posters are fetched ahead; the next one is
 // also preloaded on the player's standby session.
-constexpr std::size_t kPrefetchNext = 2;
+constexpr std::size_t kPrefetchNext = 3;
 constexpr std::size_t kPrefetchPrevious = 1;
-constexpr std::size_t kPrefetchedShorts = 4; // Responses kept, oldest dropped first.
+constexpr std::size_t kPrefetchedShorts = 6; // Responses kept, oldest dropped first.
 // Largest zoom a short is cropped by to fill the page, as in the official app: a 9:16 video on a
 // 20:9 screen needs about 1.1.
 constexpr float kShortFillLimit = 1.3f;
@@ -104,6 +104,7 @@ void App::playShort(const innertube::Item& item) {
         startPlayback(item.id);
     }
     m_shorts.standby.clear();
+    m_shorts.loopSeekAt = -1;
 }
 
 void App::prefetchShorts(std::span<const innertube::Item> items, std::size_t index) {
@@ -124,27 +125,31 @@ void App::prefetchShorts(std::span<const innertube::Item> items, std::size_t ind
         }
         prefetched.push_back({.id = item.id, .watch = {}, .player = {}});
         m_tasks.run([this, id = item.id] {
-            auto watch = m_api.watch(id);
             auto player = m_api.player(id);
-            m_tasks.post(
-                [this, id, watch = std::move(watch), player = std::move(player)]() mutable {
-                    auto& entries = m_shorts.prefetched;
-                    const auto found = std::ranges::find(entries, id, &ShortsState::Prefetched::id);
-                    if (found == entries.end()) {
-                        return;
-                    }
-                    if (watch) {
-                        found->watch = std::move(*watch);
-                    }
-                    if (player) {
-                        found->player = std::move(*player);
-                    }
-                });
+            m_tasks.post([this, id, player = std::move(player)]() mutable {
+                auto& entries = m_shorts.prefetched;
+                const auto found = std::ranges::find(entries, id, &ShortsState::Prefetched::id);
+                if (found != entries.end() && player) {
+                    found->player = std::move(*player);
+                }
+            });
+        });
+        m_tasks.run([this, id = item.id] {
+            auto watch = m_api.watch(id);
+            m_tasks.post([this, id, watch = std::move(watch)]() mutable {
+                auto& entries = m_shorts.prefetched;
+                const auto found = std::ranges::find(entries, id, &ShortsState::Prefetched::id);
+                if (found != entries.end() && watch) {
+                    found->watch = std::move(*watch);
+                }
+            });
         });
     }
 
-    // The next short is opened once the current one plays, so that it does not compete with it.
-    if (index + 1 >= items.size() || m_player.state() != media::PlayerState::Playing) {
+    // Preload the next short as soon as the current one has started (playing or paused).
+    const auto state = m_player.state();
+    if (index + 1 >= items.size() ||
+        (state != media::PlayerState::Playing && state != media::PlayerState::Paused)) {
         return;
     }
     const std::string& next = items[index + 1].id;
@@ -404,8 +409,13 @@ void App::drawShort(Frame& frame, const innertube::Item& item, bool current, ImV
         }
         holdForSpeed(frame, min, max, min.y + m_insets.top + c.dp(theme::kGutter));
         if (state == media::PlayerState::Ended) {
-            m_player.seek(0); // Shorts loop.
-            m_player.setPaused(false);
+            if (m_shorts.loopSeekAt < 0 || frame.time - m_shorts.loopSeekAt > 0.5) {
+                m_shorts.loopSeekAt = frame.time;
+                m_player.seek(0); // Shorts loop.
+                m_player.setPaused(false);
+            }
+        } else {
+            m_shorts.loopSeekAt = -1;
         }
         if ((state == media::PlayerState::Loading || m_player.buffering()) && !m_shorts.scrub) {
             c.spinner({(min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f}, theme::kSpinnerSize * 1.4f,
