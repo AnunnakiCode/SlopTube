@@ -203,6 +203,10 @@ enum class Text : std::uint8_t {
     ThemeChangeTitle,
     ThemeChangeMessage,
     ThemeChange,
+    MixBadge,
+    UpNextPrefix,
+    MixSubtitle,
+    MixDefaultTitle,
     Count,
 };
 
