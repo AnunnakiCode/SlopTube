@@ -167,7 +167,13 @@ void App::mergeSyncedSearchHistory(std::vector<std::string> remote) {
 }
 
 void App::syncSearchHistory(bool force) {
-    if (m_searchHistorySyncing || (m_youtubeCookies.empty() && !m_session.signedIn())) {
+    if (m_youtubeCookies.empty() && !m_session.signedIn()) {
+        return;
+    }
+    if (m_searchHistorySyncing) {
+        if (force) {
+            m_searchHistoryResync = true;
+        }
         return;
     }
     const auto now = std::chrono::steady_clock::now();
@@ -176,6 +182,7 @@ void App::syncSearchHistory(bool force) {
         return;
     }
     m_searchHistorySyncing = true;
+    m_searchHistoryResync = false;
     m_tasks.run([this, cookies = m_youtubeCookies] {
         auto remote = m_api.accountSearchHistory(cookies);
         m_tasks.post([this, remote = std::move(remote)]() mutable {
@@ -183,6 +190,10 @@ void App::syncSearchHistory(bool force) {
             m_searchHistorySyncedAt = std::chrono::steady_clock::now();
             if (remote) {
                 mergeSyncedSearchHistory(std::move(*remote));
+            }
+            if (m_searchHistoryResync) {
+                m_searchHistoryResync = false;
+                syncSearchHistory(true);
             }
         });
     });
