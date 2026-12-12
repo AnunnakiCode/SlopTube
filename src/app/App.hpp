@@ -76,6 +76,7 @@ enum class Sheet : std::uint8_t {
     LiveChat,
     Update,      // A newer release of the app is offered.
     ItemActions, // The ⋮ / ••• menu of a video.
+    Queue,       // Active Mix or playlist queue.
 };
 
 // A paginated list of comments: a video's top-level comments or the replies to one.
@@ -153,6 +154,10 @@ enum class PlayerMenu : std::uint8_t {
 struct VideoSource {
     std::shared_ptr<Feed> feed;
     std::size_t index = 0;
+    bool isQueue = false;
+    bool isMix = false;
+    std::string title;
+    std::string playlistId;
 };
 
 struct Screen {
@@ -259,6 +264,8 @@ private:
         double endedAt = -1;            // The video ended: the autoplay countdown runs from here.
         bool autoplayCancelled = false; // The countdown was cancelled for this video.
         std::shared_ptr<LiveChat> chat; // Live streams: shown in place of the comments teaser.
+        Scroller queueScroller;
+        bool queueLoop = false;
     };
 
     struct SheetState {
@@ -433,7 +440,7 @@ private:
     void stopFeedPreview();
     void playPrevious();
     // A mix ("Radio") plays as a queue: its first video, then the others (innertube::isMix).
-    void openMix(const std::string& playlistId);
+    void openMix(const std::string& playlistId, std::string title = {});
     // The item after the current video in the list it was opened from, else the first related
     // video.
     [[nodiscard]] std::optional<std::pair<innertube::Item, VideoSource>> nextVideo() const;
@@ -553,6 +560,8 @@ private:
     void drawSheet(Frame& frame, ImVec2 min, ImVec2 max);
     void drawCommentsSheet(Frame& frame, ImVec2 min, ImVec2 max);
     void drawDescriptionSheet(Frame& frame, ImVec2 min, ImVec2 max);
+    void drawQueueBar(Frame& frame, ImVec2 min, ImVec2 max);
+    void drawQueueSheet(Frame& frame, ImVec2 min, ImVec2 max);
     void drawAccountsSheet(Frame& frame, ImVec2 min, ImVec2 max);
     void drawCommentList(Frame& frame, const std::shared_ptr<CommentList>& list, ImVec2 min,
                          ImVec2 max, bool allowReplies, const ListHeader& header = {});
