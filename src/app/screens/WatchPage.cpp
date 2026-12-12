@@ -737,7 +737,6 @@ void App::drawCommentsSheet(Frame& frame, ImVec2 min, ImVec2 max) {
                          tr(replies ? Text::AddReply : Text::AddComment))) {
         later([this] { submitComment(); });
     }
-    c.list()->AddLine({min.x, listTop - c.dp(1)}, {max.x, listTop - c.dp(1)}, theme::kDivider);
     // Rows clamp their hit boxes to the list's clip rectangle, so the header keeps its taps.
     drawCommentList(frame, list, {min.x, listTop}, max, !replies);
 
@@ -933,17 +932,30 @@ void App::drawQueueSheet(Frame& frame, ImVec2 min, ImVec2 max) {
         later([this] { closeSheet(); });
     }
 
-    // Controls row: loop toggle + more menu.
+    // Controls row: repeat toggle (Off -> All -> One) + more menu.
     const float controlsCenterY = controlsTop + c.dp(20);
     const ImVec2 loopCenter{min.x + c.dp(26), controlsCenterY};
-    if (m_watch.queueLoop) {
-        c.list()->AddCircleFilled(loopCenter, c.dp(16), IM_COL32(0xff, 0xff, 0xff, 0x22));
+    const bool repeatActive = m_watch.queueRepeat != WatchState::QueueRepeat::Off;
+    const Icon repeatIcon =
+        m_watch.queueRepeat == WatchState::QueueRepeat::One ? Icon::RepeatOne : Icon::Repeat;
+    c.icon(repeatIcon, loopCenter, 24, repeatActive ? theme::kTextPrimary : theme::kTextSecondary);
+    if (m_watch.queueRepeat == WatchState::QueueRepeat::All) {
+        c.list()->AddCircleFilled({loopCenter.x, loopCenter.y + c.dp(12)}, c.dp(2.0f),
+                                  theme::kTextPrimary);
     }
-    c.icon(Icon::Repeat, loopCenter, 20,
-           m_watch.queueLoop ? theme::kTextPrimary : theme::kTextSecondary);
     if (frame.touch.tapped({min.x + c.dp(4), controlsTop},
                            {min.x + c.dp(50), controlsTop + c.dp(40)})) {
-        m_watch.queueLoop = !m_watch.queueLoop;
+        switch (m_watch.queueRepeat) {
+        case WatchState::QueueRepeat::Off:
+            m_watch.queueRepeat = WatchState::QueueRepeat::All;
+            break;
+        case WatchState::QueueRepeat::All:
+            m_watch.queueRepeat = WatchState::QueueRepeat::One;
+            break;
+        case WatchState::QueueRepeat::One:
+            m_watch.queueRepeat = WatchState::QueueRepeat::Off;
+            break;
+        }
     }
     if (iconButton(frame, Icon::MoreVertical, {max.x - row * 0.5f, controlsCenterY},
                    theme::kTextPrimary)) {
@@ -964,7 +976,8 @@ void App::drawQueueSheet(Frame& frame, ImVec2 min, ImVec2 max) {
         totalHeight += rowHeightFor(i);
     }
 
-    // Drag on the left '=' handle to reorder tracks in the Mix/playlist.
+    // Drag on the left '=' handle to reorder tracks 1:1 with the finger.
+    float dragVisualY = 0;
     if (frame.touch.dragging()) {
         if (!m_watch.queueDragIndex &&
             frame.touch.startedIn({min.x, listTop}, {min.x + c.dp(38), max.y})) {
@@ -974,6 +987,7 @@ void App::drawQueueSheet(Frame& frame, ImVec2 min, ImVec2 max) {
                 const float h = rowHeightFor(i);
                 if (startY >= scanY && startY < scanY + h) {
                     m_watch.queueDragIndex = i;
+                    m_watch.queueDragGrabOffset = startY - scanY;
                     break;
                 }
                 scanY += h;
@@ -981,18 +995,29 @@ void App::drawQueueSheet(Frame& frame, ImVec2 min, ImVec2 max) {
         }
         if (m_watch.queueDragIndex && *m_watch.queueDragIndex < items.size()) {
             const std::size_t dragIdx = *m_watch.queueDragIndex;
-            float dragY = listTop + c.dp(4) - m_watch.queueScroller.offset();
-            for (std::size_t i = 0; i < dragIdx; ++i) {
-                dragY += rowHeightFor(i);
-            }
             const float dragH = rowHeightFor(dragIdx);
-            const float posY = frame.touch.position().y;
-            if (dragIdx > 0 && posY < dragY) {
-                std::swap(items[dragIdx], items[dragIdx - 1]);
-                m_watch.queueDragIndex = dragIdx - 1;
-            } else if (dragIdx + 1 < items.size() && posY > dragY + dragH) {
-                std::swap(items[dragIdx], items[dragIdx + 1]);
-                m_watch.queueDragIndex = dragIdx + 1;
+            dragVisualY = std::clamp(frame.touch.position().y - m_watch.queueDragGrabOffset,
+                                     listTop, max.y - dragH);
+            const float dragCenterY = dragVisualY + dragH * 0.5f;
+
+            float dragSlotY = listTop + c.dp(4) - m_watch.queueScroller.offset();
+            for (std::size_t i = 0; i < dragIdx; ++i) {
+                dragSlotY += rowHeightFor(i);
+            }
+            if (dragIdx > 0) {
+                const float prevCenterY = dragSlotY - rowHeightFor(dragIdx - 1) * 0.5f;
+                if (dragCenterY < prevCenterY) {
+                    std::swap(items[dragIdx], items[dragIdx - 1]);
+                    m_watch.queueDragIndex = dragIdx - 1;
+                }
+            }
+            if (*m_watch.queueDragIndex + 1 < items.size()) {
+                const std::size_t curIdx = *m_watch.queueDragIndex;
+                const float nextCenterY = dragSlotY + dragH + rowHeightFor(curIdx + 1) * 0.5f;
+                if (dragCenterY > nextCenterY) {
+                    std::swap(items[curIdx], items[curIdx + 1]);
+                    m_watch.queueDragIndex = curIdx + 1;
+                }
             }
         }
     } else {
@@ -1006,102 +1031,114 @@ void App::drawQueueSheet(Frame& frame, ImVec2 min, ImVec2 max) {
     frame.animating |= m_watch.queueScroller.moving() || m_watch.queueDragIndex.has_value();
 
     c.list()->PushClipRect(listMin, max, true);
-    float y = listTop + c.dp(4) - m_watch.queueScroller.offset();
     const float thumbW = c.dp(156);
     const float thumbH = thumbW * theme::kAspect16x9;
-    for (std::size_t i = 0; i < items.size(); ++i) {
+    const auto drawQueueRow = [&](std::size_t i, float rowY, bool isDragging) {
         const innertube::Item& item = items[i];
         const bool isCurrent = item.id == m_watch.item.id;
-        const bool isDragging = m_watch.queueDragIndex && *m_watch.queueDragIndex == i;
         const float rowH = isCurrent ? activeRowH : normalRowH;
-        const ImVec2 rowMin{min.x, y};
-        const ImVec2 rowMax{max.x, y + rowH};
-        if (rowMax.y >= listTop && rowMin.y < max.y) {
-            if (isDragging) {
-                c.rect(rowMin, rowMax, IM_COL32(0x28, 0x2a, 0x3a, 0xff));
-            } else if (isCurrent) {
-                c.rect(rowMin, rowMax, kQueueHighlight);
-            }
-            if (!m_watch.queueDragIndex) {
-                drawPressed(frame, rowMin, rowMax);
-            }
+        const ImVec2 rowMin{min.x, rowY};
+        const ImVec2 rowMax{max.x, rowY + rowH};
+        if (rowMax.y < listTop || rowMin.y >= max.y) {
+            return;
+        }
+        if (isDragging) {
+            c.rect(rowMin, rowMax, IM_COL32(0x28, 0x2a, 0x3a, 0xf2));
+            c.list()->AddRect(rowMin, rowMax, IM_COL32(0xff, 0xff, 0xff, 0x24), 0.0f, c.dp(1));
+        } else if (isCurrent) {
+            c.rect(rowMin, rowMax, kQueueHighlight);
+        }
+        if (!m_watch.queueDragIndex) {
+            drawPressed(frame, rowMin, rowMax);
+        }
 
-            const float thumbTop = y + c.dp(8);
-            const ImVec2 thumbMin{min.x + c.dp(30), thumbTop};
-            const ImVec2 thumbMax{thumbMin.x + thumbW, thumbTop + thumbH};
-            c.icon(Icon::DragHandle, {min.x + c.dp(15), thumbTop + thumbH * 0.5f}, 14,
-                   theme::kTextSecondary);
-            drawThumbnail(frame, imageUrl(item), thumbMin, thumbMax, 8.0f);
+        const float thumbTop = rowY + c.dp(8);
+        const ImVec2 thumbMin{min.x + c.dp(30), thumbTop};
+        const ImVec2 thumbMax{thumbMin.x + thumbW, thumbTop + thumbH};
+        c.icon(Icon::DragHandle, {min.x + c.dp(15), thumbTop + thumbH * 0.5f}, 14,
+               isDragging ? theme::kTextPrimary : theme::kTextSecondary);
+        drawThumbnail(frame, imageUrl(item), thumbMin, thumbMax, 8.0f);
 
-            if (isCurrent) {
-                const float padX = c.dp(6);
-                const float padY = c.dp(3);
-                const float eqSize = c.dp(13);
-                const ImVec2 bMax{thumbMax.x - c.dp(theme::kBadgeMargin),
-                                  thumbMax.y - c.dp(theme::kBadgeMargin)};
-                const ImVec2 bMin{bMax.x - eqSize - padX * 2, bMax.y - eqSize - padY * 2};
-                c.rect(bMin, bMax, theme::kBadge, 4.0f);
-                c.icon(Icon::Equalizer, {(bMin.x + bMax.x) * 0.5f, (bMin.y + bMax.y) * 0.5f}, 13,
-                       IM_COL32_WHITE);
-            } else {
-                drawDurationBadge(frame, item.badge, thumbMax);
-            }
+        if (isCurrent) {
+            const float padX = c.dp(6);
+            const float padY = c.dp(3);
+            const float eqSize = c.dp(13);
+            const ImVec2 bMax{thumbMax.x - c.dp(theme::kBadgeMargin),
+                              thumbMax.y - c.dp(theme::kBadgeMargin)};
+            const ImVec2 bMin{bMax.x - eqSize - padX * 2, bMax.y - eqSize - padY * 2};
+            c.rect(bMin, bMax, theme::kBadge, 4.0f);
+            c.icon(Icon::Equalizer, {(bMin.x + bMax.x) * 0.5f, (bMin.y + bMax.y) * 0.5f}, 13,
+                   IM_COL32_WHITE);
+        } else {
+            drawDurationBadge(frame, item.badge, thumbMax);
+        }
 
-            const float textX = thumbMax.x + gutter;
-            const float menuX = max.x - c.dp(20);
-            const float textWidth = std::max(1.0f, menuX - c.dp(12) - textX);
-            float ty = thumbTop;
-            ty += medium.paragraph({textX, ty}, textWidth, theme::kBodySize, theme::kTextPrimary,
-                                   item.title, 2);
-            ty += c.dp(2);
-            c.line({textX, ty}, textWidth, theme::kCaptionSize, theme::kTextSecondary,
-                   item.channel);
-            ty += c.lineHeight(theme::kCaptionSize);
-            c.line({textX, ty}, textWidth, theme::kCaptionSize, theme::kTextSecondary, item.detail);
+        const float textX = thumbMax.x + gutter;
+        const float menuX = max.x - c.dp(20);
+        const float textWidth = std::max(1.0f, menuX - c.dp(12) - textX);
+        float ty = thumbTop;
+        ty += medium.paragraph({textX, ty}, textWidth, theme::kBodySize, theme::kTextPrimary,
+                               item.title, 2);
+        ty += c.dp(2);
+        c.line({textX, ty}, textWidth, theme::kCaptionSize, theme::kTextSecondary, item.channel);
+        ty += c.lineHeight(theme::kCaptionSize);
+        c.line({textX, ty}, textWidth, theme::kCaptionSize, theme::kTextSecondary, item.detail);
 
-            bool actionHandled = false;
-            if (isCurrent && canRate) {
-                const float rateY = ty + c.lineHeight(theme::kCaptionSize) + c.dp(14);
-                const bool liked = m_watch.info->rating == Rating::Like;
-                const bool disliked = m_watch.info->rating == Rating::Dislike;
-                const ImVec2 likeCenter{textX + c.dp(10), rateY};
-                const ImVec2 dislikeCenter{textX + c.dp(52), rateY};
-                c.icon(liked ? Icon::ThumbUpFilled : Icon::ThumbUp, likeCenter, 17,
-                       theme::kTextPrimary);
-                c.icon(disliked ? Icon::ThumbDownFilled : Icon::ThumbDown, dislikeCenter, 17,
-                       theme::kTextPrimary);
-                if (tappedWithin(frame, {likeCenter.x - c.dp(18), rateY - c.dp(16)},
-                                 {likeCenter.x + c.dp(18), rateY + c.dp(16)}, listMin, max)) {
-                    rateVideo(toggled(m_watch.info->rating, Rating::Like));
-                    actionHandled = true;
-                } else if (tappedWithin(frame, {dislikeCenter.x - c.dp(18), rateY - c.dp(16)},
-                                        {dislikeCenter.x + c.dp(18), rateY + c.dp(16)}, listMin,
-                                        max)) {
-                    rateVideo(toggled(m_watch.info->rating, Rating::Dislike));
-                    actionHandled = true;
-                }
-            }
-
-            c.icon(Icon::MoreVertical, {menuX, thumbTop + c.dp(12)}, 18, theme::kTextPrimary);
-            if (!actionHandled &&
-                tappedWithin(frame, {menuX - c.dp(20), rowMin.y}, {max.x, rowMax.y}, listMin, max)) {
-                later([this, item] { openItemActions(item); });
+        bool actionHandled = false;
+        if (isCurrent && canRate && !m_watch.queueDragIndex) {
+            const float rateY = ty + c.lineHeight(theme::kCaptionSize) + c.dp(14);
+            const bool liked = m_watch.info->rating == Rating::Like;
+            const bool disliked = m_watch.info->rating == Rating::Dislike;
+            const ImVec2 likeCenter{textX + c.dp(10), rateY};
+            const ImVec2 dislikeCenter{textX + c.dp(52), rateY};
+            c.icon(liked ? Icon::ThumbUpFilled : Icon::ThumbUp, likeCenter, 17,
+                   theme::kTextPrimary);
+            c.icon(disliked ? Icon::ThumbDownFilled : Icon::ThumbDown, dislikeCenter, 17,
+                   theme::kTextPrimary);
+            if (tappedWithin(frame, {likeCenter.x - c.dp(18), rateY - c.dp(16)},
+                             {likeCenter.x + c.dp(18), rateY + c.dp(16)}, listMin, max)) {
+                rateVideo(toggled(m_watch.info->rating, Rating::Like));
+                actionHandled = true;
+            } else if (tappedWithin(frame, {dislikeCenter.x - c.dp(18), rateY - c.dp(16)},
+                                    {dislikeCenter.x + c.dp(18), rateY + c.dp(16)}, listMin,
+                                    max)) {
+                rateVideo(toggled(m_watch.info->rating, Rating::Dislike));
                 actionHandled = true;
             }
-            if (!actionHandled && !m_watch.queueDragIndex &&
-                tappedWithin(frame, rowMin, rowMax, listMin, max) &&
-                !m_watch.queueScroller.moving()) {
-                later([this, item, feed, i] {
-                    openVideo(item, VideoSource{.feed = feed,
-                                                .index = i,
-                                                .isQueue = true,
-                                                .isMix = m_watch.source.isMix,
-                                                .title = m_watch.source.title,
-                                                .playlistId = m_watch.source.playlistId});
-                });
-            }
+        }
+
+        c.icon(Icon::MoreVertical, {menuX, thumbTop + c.dp(12)}, 18, theme::kTextPrimary);
+        if (!actionHandled && !m_watch.queueDragIndex &&
+            tappedWithin(frame, {menuX - c.dp(20), rowMin.y}, {max.x, rowMax.y}, listMin, max)) {
+            later([this, item] { openItemActions(item); });
+            actionHandled = true;
+        }
+        if (!actionHandled && !m_watch.queueDragIndex &&
+            tappedWithin(frame, rowMin, rowMax, listMin, max) && !m_watch.queueScroller.moving()) {
+            later([this, item, feed, i] {
+                openVideo(item, VideoSource{.feed = feed,
+                                            .index = i,
+                                            .isQueue = true,
+                                            .isMix = m_watch.source.isMix,
+                                            .title = m_watch.source.title,
+                                            .playlistId = m_watch.source.playlistId});
+            });
+        }
+    };
+
+    float y = listTop + c.dp(4) - m_watch.queueScroller.offset();
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const float rowH = rowHeightFor(i);
+        if (m_watch.queueDragIndex && *m_watch.queueDragIndex == i) {
+            // Leave an empty slot where the dragged row will drop.
+            c.rect({min.x, y}, {max.x, y + rowH}, IM_COL32(0x00, 0x00, 0x00, 0x40));
+        } else {
+            drawQueueRow(i, y, false);
         }
         y += rowH;
+    }
+    if (m_watch.queueDragIndex && *m_watch.queueDragIndex < items.size()) {
+        drawQueueRow(*m_watch.queueDragIndex, dragVisualY, true);
     }
     c.list()->PopClipRect();
 }
