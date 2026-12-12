@@ -34,7 +34,8 @@ void App::onStop() {
 int App::idleWakeMs() const {
     const auto state = m_player.state();
     // An ended video keeps the loop awake only when autoplay is about to start the next one.
-    const bool autoplay = state == media::PlayerState::Ended && m_watch.endedAt >= 0 &&
+    const bool repeatOne = m_watch.source.isQueue && m_watch.queueRepeat == WatchState::QueueRepeat::One;
+    const bool autoplay = !repeatOne && state == media::PlayerState::Ended && m_watch.endedAt >= 0 &&
                           m_settings.autoplay && !m_watch.autoplayCancelled &&
                           nextVideo().has_value();
     const bool going =
@@ -123,6 +124,12 @@ void App::playNext() {
 void App::updateAutoplay() {
     if (m_player.state() != media::PlayerState::Ended || !watching()) {
         m_watch.endedAt = -1;
+        return;
+    }
+    if (m_watch.source.isQueue && m_watch.queueRepeat == WatchState::QueueRepeat::One) {
+        m_watch.endedAt = -1;
+        m_player.seek(0);
+        m_player.setPaused(false);
         return;
     }
     if (m_watch.endedAt < 0) {
