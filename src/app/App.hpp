@@ -654,6 +654,7 @@ private:
     std::vector<std::string> m_removedSearches;
     std::unordered_map<std::string, std::string> m_searchDeleteUrls;
     std::string m_searchDeleteTarget;
+    bool m_searchDeleteWaitRelease = false;
     bool m_searchHistorySyncing = false;
     bool m_searchHistoryResync = false;
     std::chrono::steady_clock::time_point m_searchHistorySyncedAt{};
