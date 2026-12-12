@@ -112,6 +112,8 @@ enum class Text : std::uint8_t {
     ClearSearchHistoryDetail,
     SearchHistoryEmpty,
     SearchHistoryCleared,
+    RemoveSearchHistoryPrompt,
+    RemoveButton,
     UpNextIn,
     Cancel,
     PlayNow,
