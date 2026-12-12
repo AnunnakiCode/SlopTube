@@ -580,17 +580,20 @@ void App::stopFeedPreview() {
 void App::openVideo(Item item, VideoSource source, bool recordHistory) {
     stopFeedPreview();
     closeMiniPlayer();
+    const bool sameQueue = m_watch.source.feed && m_watch.source.feed == source.feed;
+    const bool keepQueueSheet = sameQueue && m_sheet.kind == Sheet::Queue;
+    const bool prevLoop = sameQueue ? m_watch.queueLoop : false;
+    Scroller prevQueueScroller = sameQueue ? m_watch.queueScroller : Scroller{};
     if (!m_stack.empty() && m_stack.back().route == Route::Watch) {
         if (recordHistory) {
             m_watchHistory.emplace_back(m_watch.item, m_watch.source);
         }
         closeVideo();
-        m_stack.pop_back();
+        if (!keepQueueSheet) {
+            m_stack.pop_back();
+        }
     }
     const std::string id = item.id;
-    const bool sameQueue = m_watch.source.feed && m_watch.source.feed == source.feed;
-    const bool prevLoop = sameQueue ? m_watch.queueLoop : false;
-    Scroller prevQueueScroller = sameQueue ? m_watch.queueScroller : Scroller{};
     if (m_sheet.kind == Sheet::Queue && !source.isQueue) {
         m_sheet = SheetState{};
     }
@@ -603,10 +606,16 @@ void App::openVideo(Item item, VideoSource source, bool recordHistory) {
         m_subtitles->open(id);
     }
 
-    Screen screen{.route = Route::Watch, .argument = id};
-    // One `next` request yields both the page details and the related videos.
-    load(screen.feed, [this, id] { return fetchWatch(id); });
-    push(std::move(screen));
+    if (keepQueueSheet && !m_stack.empty() && m_stack.back().route == Route::Watch) {
+        m_stack.back().argument = id;
+        m_stack.back().feed = std::make_shared<Feed>();
+        load(m_stack.back().feed, [this, id] { return fetchWatch(id); });
+    } else {
+        Screen screen{.route = Route::Watch, .argument = id};
+        // One `next` request yields both the page details and the related videos.
+        load(screen.feed, [this, id] { return fetchWatch(id); });
+        push(std::move(screen));
+    }
     m_player.closeStandby(); // Only Shorts preload.
     m_shorts.standby.clear();
     startPlayback(id);
@@ -633,6 +642,7 @@ void App::openMix(const std::string& playlistId, std::string title) {
                                   .title = title.empty() ? std::string(tr(Text::MixDefaultTitle))
                                                          : std::move(title),
                                   .playlistId = playlistId});
+            openSheet(Sheet::Queue);
         });
     });
 }
@@ -2170,8 +2180,12 @@ void App::drawWatch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     }
     const bool hasQueue = m_watch.source.isQueue && m_watch.source.feed != nullptr &&
                           !m_watch.source.feed->page.items.empty();
-    const float barHeight = (hasQueue && !sheet) ? c.dp(58.0f) : 0.0f;
-    const ImVec2 feedMax{max.x, max.y - barHeight};
+    const bool showQueueBar = hasQueue && !sheet;
+    const ImVec2 barMin{min.x + c.dp(12), max.y - c.dp(70)};
+    const ImVec2 barMax{max.x - c.dp(12), max.y - c.dp(12)};
+    if (showQueueBar && frame.touch.startedIn(barMin, barMax)) {
+        m_touch.setBlocked(true);
+    }
     const bool covered =
         sheet && m_sheet.closingAt < 0 && frame.time - m_sheet.openedAt > motion::kSheetDuration;
     if (!covered) {
@@ -2183,11 +2197,11 @@ void App::drawWatch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
         if (header.height == 0) {
             header.height = c.dp(theme::kTopBarHeight) * 4; // First frame estimate.
         }
-        drawFeed(frame, screen.feed, ItemStyle::Card, belowVideo, feedMax, header);
+        drawFeed(frame, screen.feed, ItemStyle::Card, belowVideo, max, header);
     }
     m_touch.setBlocked(blocked);
-    if (barHeight > 0.0f) {
-        drawQueueBar(frame, {min.x, feedMax.y}, max);
+    if (showQueueBar) {
+        drawQueueBar(frame, barMin, barMax);
     }
     drawPlayer(frame, min, {max.x, belowVideo.y});
     if (sheet && sheetReady) {
