@@ -845,14 +845,31 @@ void videoDetails(Element root, Item& item) {
 
 Page reelSequence(Element root) {
     Page page;
-    json::forEachKey(root, "reelWatchEndpoint", [&](Element endpoint) {
+    auto addEndpoint = [&](Element endpoint) {
+        if (!endpoint["adParams"].error()) {
+            return;
+        }
         Item item{.kind = ItemKind::Short, .id = std::string(json::string(endpoint, "/videoId"))};
         if (item.id.empty()) {
             return;
         }
         item.thumbnail = json::string(endpoint, "/thumbnail/thumbnails/0/url");
         page.items.push_back(std::move(item));
-    });
+    };
+    simdjson::dom::array entries;
+    if (!root["entries"].get_array().get(entries)) {
+        for (const auto entry : entries) {
+            if (!entry["adSlotRenderer"].error() || !entry["adPlacementRenderer"].error()) {
+                continue;
+            }
+            Element endpoint;
+            if (!entry["command"]["reelWatchEndpoint"].get(endpoint)) {
+                addEndpoint(endpoint);
+            }
+        }
+    } else {
+        json::forEachKey(root, "reelWatchEndpoint", addEndpoint);
+    }
     page.continuation = json::string(root, "/continuationEndpoint/continuationCommand/token");
     return page;
 }
