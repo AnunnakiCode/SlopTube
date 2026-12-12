@@ -467,6 +467,73 @@ void drawPressed(Frame& frame, ImVec2 min, ImVec2 max, float roundingDp) {
     frame.animating = true;
 }
 
+struct ShortGridMetrics {
+    float padX;
+    float gap;
+    float colWidth;
+    float cardHeight;
+    float rowStride;
+};
+
+ShortGridMetrics shortGridMetrics(const Canvas& c, float width) {
+    const float padX = c.dp(8);
+    const float gap = c.dp(8);
+    const float colWidth = std::max(1.0f, (width - padX * 2.0f - gap) * 0.5f);
+    const float cardHeight = colWidth * 1.62f;
+    return {padX, gap, colWidth, cardHeight, cardHeight + gap};
+}
+
+bool drawShortGridCard(Frame& frame, const Item& item, ImVec2 min, ImVec2 max, bool hasMenu) {
+    const Canvas& c = frame.canvas;
+    const Canvas medium = c.with(Weight::Medium);
+    drawThumbnail(frame, imageUrl(item), min, max, 10.0f);
+
+    const float cardH = max.y - min.y;
+    const float gradTop = max.y - cardH * 0.42f;
+    c.list()->AddRectFilledMultiColor({min.x, gradTop}, max, IM_COL32(0, 0, 0, 0),
+                                      IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 185),
+                                      IM_COL32(0, 0, 0, 185));
+
+    bool menuTapped = false;
+    if (hasMenu) {
+        const ImVec2 menuCenter{max.x - c.dp(16), min.y + c.dp(18)};
+        c.icon(Icon::MoreVertical, {menuCenter.x + c.dp(0.8f), menuCenter.y + c.dp(0.8f)}, 18,
+               IM_COL32(0, 0, 0, 140));
+        c.icon(Icon::MoreVertical, menuCenter, 18, IM_COL32(255, 255, 255, 240));
+        const ImVec2 menuMin{max.x - c.dp(36), min.y};
+        const ImVec2 menuMax{max.x, min.y + c.dp(38)};
+        menuTapped = frame.touch.tapped(menuMin, menuMax);
+    }
+
+    const float pad = c.dp(10);
+    const float innerW = std::max(1.0f, (max.x - min.x) - pad * 2.0f);
+    float bottomY = max.y - pad;
+
+    if (!item.detail.empty()) {
+        std::string_view views(item.detail);
+        if (const auto sep = views.find(" · "); sep != std::string_view::npos) {
+            views = views.substr(0, sep);
+        } else if (const auto dot = views.find(" • "); dot != std::string_view::npos) {
+            views = views.substr(0, dot);
+        }
+        const float viewsH = c.lineHeight(theme::kCaptionSize);
+        bottomY -= viewsH;
+        c.line({min.x + pad, bottomY}, innerW, theme::kCaptionSize, IM_COL32(235, 235, 235, 255),
+               views);
+        bottomY -= c.dp(2);
+    }
+
+    if (!item.title.empty()) {
+        const float titleSize = theme::kBodySize;
+        const int lines = std::clamp(medium.lineCount(innerW, titleSize, item.title, 2), 1, 2);
+        const float titleH = medium.lineHeight(titleSize) * static_cast<float>(lines);
+        medium.paragraph({min.x + pad, bottomY - titleH}, innerW, titleSize,
+                         IM_COL32(255, 255, 255, 255), item.title, 2);
+    }
+
+    return menuTapped;
+}
+
 void drawSkeleton(Frame& frame, ItemStyle style, ImVec2 min, ImVec2 max) {
     const Canvas& c = frame.canvas;
     const float width = max.x - min.x;
@@ -489,6 +556,15 @@ void drawSkeleton(Frame& frame, ItemStyle style, ImVec2 min, ImVec2 max) {
             c.rect({textX, top + line * 1.6f}, {textX + (max.x - textX) * 0.55f, top + line * 2.6f},
                    theme::kPlaceholder, 4);
             y += cardMetrics(frame, width).height;
+        } else if (style == ItemStyle::ShortGrid) {
+            const ShortGridMetrics grid = shortGridMetrics(c, width);
+            const ImVec2 leftMin{min.x + grid.padX, y};
+            const ImVec2 leftMax{leftMin.x + grid.colWidth, y + grid.cardHeight};
+            const ImVec2 rightMin{leftMax.x + grid.gap, y};
+            const ImVec2 rightMax{rightMin.x + grid.colWidth, y + grid.cardHeight};
+            c.rect(leftMin, leftMax, theme::kPlaceholder, 10.0f);
+            c.rect(rightMin, rightMax, theme::kPlaceholder, 10.0f);
+            y += grid.rowStride;
         } else {
             const float thumbWidth = c.dp(theme::kRowThumbnailWidth);
             c.rect({min.x + gutter, y},
@@ -540,9 +616,15 @@ std::optional<std::size_t> drawList(Frame& frame, Feed& feed, ItemStyle style, I
     for (const auto& insert : inserts) {
         insertsHeight += insert.height;
     }
+    const ShortGridMetrics shortGrid = shortGridMetrics(frame.canvas, width);
     float itemsHeight = 0;
-    for (const Item& item : feed.page.items) {
-        itemsHeight += itemHeight(item);
+    if (style == ItemStyle::ShortGrid) {
+        const std::size_t rows = (count + 1) / 2;
+        itemsHeight = rows > 0 ? static_cast<float>(rows) * shortGrid.rowStride : 0.0f;
+    } else {
+        for (const Item& item : feed.page.items) {
+            itemsHeight += itemHeight(item);
+        }
     }
     const float content =
         header.top + header.height + itemsHeight + insertsHeight + footer + header.bottom;
@@ -576,43 +658,72 @@ std::optional<std::size_t> drawList(Frame& frame, Feed& feed, ItemStyle style, I
     std::optional<std::size_t> bestCenter;
     float bestCenterDist = 1e9f;
     const float readingY = min.y + (max.y - min.y) * 0.45f;
-    for (std::size_t index = 0; index < count && y < max.y; ++index) {
-        drawInsertsBefore(index);
-        const Item& item = feed.page.items[index];
-        const float height = itemHeight(item);
-        const ImVec2 origin{min.x, y};
-        y += height;
-        if (origin.y >= max.y || y <= min.y) {
-            continue;
-        }
-        if (item.kind == ItemKind::Channel && style == ItemStyle::Card) {
-            if (drawChannelCard(frame, item, origin, width)) {
-                tapped = index;
+    if (style == ItemStyle::ShortGrid) {
+        for (std::size_t index = 0; index < count && y < max.y; index += 2) {
+            drawInsertsBefore(index);
+            const ImVec2 rowOrigin{min.x, y};
+            y += shortGrid.rowStride;
+            if (rowOrigin.y >= max.y || rowOrigin.y + shortGrid.cardHeight <= min.y) {
+                continue;
             }
-        } else if (style == ItemStyle::Card) {
-            if (item.kind == ItemKind::Video || item.kind == ItemKind::Live) {
-                const float midY = (origin.y + y) * 0.5f;
-                const float dist = std::abs(midY - readingY);
-                if (midY >= min.y && midY <= max.y && dist < bestCenterDist) {
-                    bestCenterDist = dist;
-                    bestCenter = index;
+            for (std::size_t col = 0; col < 2 && index + col < count; ++col) {
+                const std::size_t itemIndex = index + col;
+                const float x = min.x + shortGrid.padX +
+                                static_cast<float>(col) * (shortGrid.colWidth + shortGrid.gap);
+                const ImVec2 cardMin{x, rowOrigin.y};
+                const ImVec2 cardMax{x + shortGrid.colWidth, rowOrigin.y + shortGrid.cardHeight};
+                if (drawShortGridCard(frame, feed.page.items[itemIndex], cardMin, cardMax,
+                                      menu != nullptr) &&
+                    menu != nullptr) {
+                    *menu = itemIndex;
+                    continue;
+                }
+                const ImVec2 hitMin{cardMin.x, std::max(cardMin.y, min.y)};
+                const ImVec2 hitMax{cardMax.x, std::min(cardMax.y, max.y)};
+                if (frame.touch.tapped(hitMin, hitMax)) {
+                    tapped = itemIndex;
                 }
             }
-            bool muteTapped = false;
-            if (drawCard(frame, item, origin, width, &muteTapped) && menu != nullptr) {
-                *menu = index;
-                continue; // The ••• took the tap.
-            }
-            if (muteTapped) {
-                continue; // The speaker button took the tap.
-            }
-        } else {
-            drawRow(frame, item, origin, width);
         }
-        const ImVec2 hitMin{origin.x, std::max(origin.y, min.y)};
-        const ImVec2 hitMax{origin.x + width, std::min(y, max.y)};
-        if (frame.touch.tapped(hitMin, hitMax)) {
-            tapped = index;
+    } else {
+        for (std::size_t index = 0; index < count && y < max.y; ++index) {
+            drawInsertsBefore(index);
+            const Item& item = feed.page.items[index];
+            const float height = itemHeight(item);
+            const ImVec2 origin{min.x, y};
+            y += height;
+            if (origin.y >= max.y || y <= min.y) {
+                continue;
+            }
+            if (item.kind == ItemKind::Channel && style == ItemStyle::Card) {
+                if (drawChannelCard(frame, item, origin, width)) {
+                    tapped = index;
+                }
+            } else if (style == ItemStyle::Card) {
+                if (item.kind == ItemKind::Video || item.kind == ItemKind::Live) {
+                    const float midY = (origin.y + y) * 0.5f;
+                    const float dist = std::abs(midY - readingY);
+                    if (midY >= min.y && midY <= max.y && dist < bestCenterDist) {
+                        bestCenterDist = dist;
+                        bestCenter = index;
+                    }
+                }
+                bool muteTapped = false;
+                if (drawCard(frame, item, origin, width, &muteTapped) && menu != nullptr) {
+                    *menu = index;
+                    continue; // The ••• took the tap.
+                }
+                if (muteTapped) {
+                    continue; // The speaker button took the tap.
+                }
+            } else {
+                drawRow(frame, item, origin, width);
+            }
+            const ImVec2 hitMin{origin.x, std::max(origin.y, min.y)};
+            const ImVec2 hitMax{origin.x + width, std::min(y, max.y)};
+            if (frame.touch.tapped(hitMin, hitMax)) {
+                tapped = index;
+            }
         }
     }
     drawInsertsBefore(count);
