@@ -845,8 +845,23 @@ void videoDetails(Element root, Item& item) {
 
 Page reelSequence(Element root) {
     Page page;
+    auto hasAdMarker = [](Element node) {
+        bool isAd = false;
+        constexpr std::array<std::string_view, 9> kAdKeys{
+            "adSlotRenderer", "adPlacementRenderer", "adParams", "adClientParams",
+            "adInfo",         "adBadgeRenderer",     "adBadge",  "promotedSparklesWebRenderer",
+            "isAd",
+        };
+        for (const std::string_view key : kAdKeys) {
+            json::forEachKey(node, key, [&](Element) { isAd = true; });
+            if (isAd) {
+                return true;
+            }
+        }
+        return false;
+    };
     auto addEndpoint = [&](Element endpoint) {
-        if (!endpoint["adParams"].error()) {
+        if (hasAdMarker(endpoint)) {
             return;
         }
         Item item{.kind = ItemKind::Short, .id = std::string(json::string(endpoint, "/videoId"))};
@@ -859,7 +874,7 @@ Page reelSequence(Element root) {
     simdjson::dom::array entries;
     if (!root["entries"].get_array().get(entries)) {
         for (const auto entry : entries) {
-            if (!entry["adSlotRenderer"].error() || !entry["adPlacementRenderer"].error()) {
+            if (hasAdMarker(entry)) {
                 continue;
             }
             Element endpoint;
