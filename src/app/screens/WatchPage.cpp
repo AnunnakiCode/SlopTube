@@ -854,7 +854,7 @@ void App::drawQueueBar(Frame& frame, ImVec2 min, ImVec2 max) {
     const Canvas& c = frame.canvas;
     const Canvas medium = c.with(Weight::Medium);
     c.list()->AddRectFilled(min, max, kBarBg, c.dp(kBarRadius));
-    c.list()->AddRect(min, max, IM_COL32(0xff, 0xff, 0xff, 0x1a), c.dp(kBarRadius), 0, c.dp(1));
+    c.list()->AddRect(min, max, IM_COL32(0xff, 0xff, 0xff, 0x1a), c.dp(kBarRadius), c.dp(1));
     drawPressed(frame, min, max, kBarRadius);
 
     const float centerY = (min.y + max.y) * 0.5f;
