@@ -115,6 +115,9 @@ void App::drawSheet(Frame& frame, ImVec2 min, ImVec2 max) {
     case Sheet::ItemActions:
         drawItemActionsSheet(frame, min, max);
         break;
+    case Sheet::Queue:
+        drawQueueSheet(frame, min, max);
+        break;
     case Sheet::None:
         break;
     }
