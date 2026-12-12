@@ -1059,7 +1059,12 @@ Result<Page> Api::shorts(std::string_view youtubeCookies) {
             details.field("videoId", item.id);
             auto player = checked(Endpoint::Player, ClientKind::Mweb, std::move(details));
             if (player) {
-                if (json::boolean(*player, "/microformat/playerMicroformatRenderer/isUnlisted")) {
+                bool crawlable = true;
+                const bool hasCrawlable =
+                    !(*player).at_pointer("/videoDetails/isCrawlable").get_bool().get(crawlable);
+                if (json::boolean(*player, "/microformat/playerMicroformatRenderer/isUnlisted") ||
+                    json::boolean(*player, "/videoDetails/isUnlisted") ||
+                    (hasCrawlable && !crawlable)) {
                     return true;
                 }
                 parser::videoDetails(*player, item);
@@ -1243,7 +1248,12 @@ Result<Page> Api::reelSequence(std::string_view token, std::string_view youtubeC
         details.field("videoId", item.id);
         auto player = checked(Endpoint::Player, ClientKind::Mweb, std::move(details));
         if (player) {
-            if (json::boolean(*player, "/microformat/playerMicroformatRenderer/isUnlisted")) {
+            bool crawlable = true;
+            const bool hasCrawlable =
+                !(*player).at_pointer("/videoDetails/isCrawlable").get_bool().get(crawlable);
+            if (json::boolean(*player, "/microformat/playerMicroformatRenderer/isUnlisted") ||
+                json::boolean(*player, "/videoDetails/isUnlisted") ||
+                (hasCrawlable && !crawlable)) {
                 return true;
             }
             parser::videoDetails(*player, item);
