@@ -57,6 +57,7 @@ enum class Icon : std::uint8_t {
     Mix,            // ((▶)) Mix / radio badge and header icon.
     ChevronUp,      // ^ Opens the Mix/playlist queue sheet.
     Repeat,         // Loop toggle in queue sheet.
+    RepeatOne,      // Repeat current track in queue sheet.
     DragHandle,     // = Row handle in queue sheet.
     Equalizer,      // Playing indicator bars on active queue thumbnail.
 };
