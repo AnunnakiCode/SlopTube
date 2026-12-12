@@ -59,8 +59,9 @@ struct Feed {
 };
 
 enum class ItemStyle : std::uint8_t {
-    Card, // Full-width thumbnail with text below, as on the home feed.
-    Row,  // Thumbnail on the left with text beside it, as in history and playlists.
+    Card,      // Full-width thumbnail with text below, as on the home feed.
+    Row,       // Thumbnail on the left with text beside it, as in history and playlists.
+    ShortGrid, // 2-column vertical 9:16 Shorts grid, as on Subscriptions -> Shorts.
 };
 
 // Draws `feed` virtualised inside [min, max] with an optional scrolling header, and returns the
