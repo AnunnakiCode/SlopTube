@@ -1483,7 +1483,7 @@ Result<std::vector<Post>> Api::subscriptionPosts(std::span<const std::string> pr
         std::string lower;
         lower.reserve(published.size());
         for (unsigned char ch : published) {
-            lower.push_back(static_cast<char>(std::tolower(ch)));
+            lower.push_back(ch < 0x80 ? static_cast<char>(std::tolower(ch)) : static_cast<char>(ch));
         }
         std::int64_t n = 0;
         bool hasDigit = false;
@@ -1504,7 +1504,7 @@ Result<std::vector<Post>> Api::subscriptionPosts(std::span<const std::string> pr
         if (lower.contains("hora") || lower.contains("hour") || lower.contains("hr")) {
             return n;
         }
-        if (lower.contains("dÃ­a") || lower.contains("dia") || lower.contains("day")) {
+        if (lower.contains("día") || lower.contains("dia") || lower.contains("day")) {
             return n * 24;
         }
         if (lower.contains("semana") || lower.contains("week") || lower.contains("sem")) {
@@ -1513,10 +1513,10 @@ Result<std::vector<Post>> Api::subscriptionPosts(std::span<const std::string> pr
         if (lower.contains("mes") || lower.contains("month")) {
             return n * 24 * 30;
         }
-        if (lower.contains("aÃ±o") || lower.contains("ano") || lower.contains("year")) {
+        if (lower.contains("año") || lower.contains("ano") || lower.contains("year")) {
             return n * 24 * 365;
         }
-        return 24 * 31;
+        return 24 * 365;
     };
 
     std::vector<std::vector<Post>> perChannel;
