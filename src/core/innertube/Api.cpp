@@ -124,8 +124,8 @@ constexpr std::string_view kChannelSearchTabParams = "EgZzZWFyY2jyBgQKAloA";
 constexpr std::string_view kPostsTabParams = "EgVwb3N0c_IGBAoCSgA%3D";
 // Home feed posts: a handful of channels, the newest few posts of each, so the requests stay
 // few and run once in the background.
-constexpr std::size_t kPostChannels = 6;
-constexpr std::size_t kPostsPerChannel = 3;
+constexpr std::size_t kPostChannels = 16;
+constexpr std::size_t kPostsPerChannel = 2;
 
 // Search filter params (field numbers and values of the web client's filter menu): sort, then a
 // message of filters.
@@ -1476,12 +1476,62 @@ Result<std::vector<Post>> Api::subscriptionPosts(std::span<const std::string> pr
         }
     }
 
+    auto postAgeHours = [](std::string_view published) -> std::int64_t {
+        if (published.empty()) {
+            return 24 * 365;
+        }
+        std::string lower;
+        lower.reserve(published.size());
+        for (unsigned char ch : published) {
+            lower.push_back(static_cast<char>(std::tolower(ch)));
+        }
+        std::int64_t n = 0;
+        bool hasDigit = false;
+        for (char ch : lower) {
+            if (ch >= '0' && ch <= '9') {
+                n = n * 10 + (ch - '0');
+                hasDigit = true;
+            } else if (hasDigit) {
+                break;
+            }
+        }
+        if (!hasDigit || n <= 0) {
+            n = 1;
+        }
+        if (lower.contains("seg") || lower.contains("sec") || lower.contains("min")) {
+            return 0;
+        }
+        if (lower.contains("hora") || lower.contains("hour") || lower.contains("hr")) {
+            return n;
+        }
+        if (lower.contains("dÃ­a") || lower.contains("dia") || lower.contains("day")) {
+            return n * 24;
+        }
+        if (lower.contains("semana") || lower.contains("week") || lower.contains("sem")) {
+            return n * 24 * 7;
+        }
+        if (lower.contains("mes") || lower.contains("month")) {
+            return n * 24 * 30;
+        }
+        if (lower.contains("aÃ±o") || lower.contains("ano") || lower.contains("year")) {
+            return n * 24 * 365;
+        }
+        return 24 * 31;
+    };
+
     std::vector<std::vector<Post>> perChannel;
     Error lastError{"posts: no subscribed channel"};
     for (const auto& id : channels) {
         auto page = channelPosts(id);
         if (!page) {
             lastError = std::move(page.error());
+            continue;
+        }
+        // Keep only recent posts (<= ~1 month old) so stale 9-month / 2-year posts are dropped.
+        std::erase_if(page->posts, [&](const Post& p) {
+            return postAgeHours(p.published) > 24 * 31;
+        });
+        if (page->posts.empty()) {
             continue;
         }
         if (page->posts.size() > kPostsPerChannel) {
@@ -1492,7 +1542,7 @@ Result<std::vector<Post>> Api::subscriptionPosts(std::span<const std::string> pr
     if (perChannel.empty()) {
         return std::unexpected(std::move(lastError));
     }
-    // Round robin: every channel's newest post first, then the second ones, and so on.
+    // Round robin: every channel's newest post first, then sort by recency.
     std::vector<Post> result;
     for (std::size_t round = 0; round < kPostsPerChannel; ++round) {
         for (auto& posts : perChannel) {
@@ -1501,6 +1551,9 @@ Result<std::vector<Post>> Api::subscriptionPosts(std::span<const std::string> pr
             }
         }
     }
+    std::ranges::stable_sort(result, [&](const Post& a, const Post& b) {
+        return postAgeHours(a.published) < postAgeHours(b.published);
+    });
     return result;
 }
 
