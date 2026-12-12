@@ -342,9 +342,9 @@ void Canvas::icon(Icon icon, ImVec2 c, float sizeDp, ImU32 color) const {
         m_list->AddTriangleFilled(p(-2.5f, -3.5f), p(-2.5f, 3.5f), p(3.5f, 0), color);
         for (const float r : {6.5f, 10.0f}) {
             m_list->PathArcTo(c, unit * r, pi * 0.72f, pi * 1.28f);
-            m_list->PathStroke(color, 0, stroke * 0.9f);
+            m_list->PathStroke(color, stroke * 0.9f);
             m_list->PathArcTo(c, unit * r, -pi * 0.28f, pi * 0.28f);
-            m_list->PathStroke(color, 0, stroke * 0.9f);
+            m_list->PathStroke(color, stroke * 0.9f);
         }
         break;
     }
