@@ -1236,9 +1236,21 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
                     result->continuation.clear();
                 }
             }
-            if (!result->chips.empty() &&
-                feed == m_tabFeeds[std::to_underlying(Tab::Home)]) {
-                m_homeChips = result->chips;
+            if (feed == m_tabFeeds[std::to_underlying(Tab::Home)]) {
+                if (!result->chips.empty()) {
+                    m_homeChips = result->chips;
+                }
+                if (!append) {
+                    m_posts->cards.clear();
+                    m_posts->requested = false;
+                }
+                for (auto& post : result->posts) {
+                    const bool exists = std::ranges::any_of(
+                        m_posts->cards, [&](const PostCard& c) { return c.post.id == post.id; });
+                    if (!exists) {
+                        m_posts->cards.push_back(PostCard{.post = std::move(post)});
+                    }
+                }
             }
             if (feed == m_tabFeeds[std::to_underlying(Tab::Subscriptions)] &&
                 !result->items.empty()) {
