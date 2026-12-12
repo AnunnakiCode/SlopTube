@@ -62,7 +62,7 @@ public:
         std::string_view youtubeCookies = {});
     void deleteAccountSearch(std::string_view deleteUrl, std::string_view youtubeCookies);
     // Shorts picked for the signed-in account (or popular ones when signed out).
-    [[nodiscard]] Result<Page> shorts();
+    [[nodiscard]] Result<Page> shorts(std::string_view youtubeCookies = {});
     [[nodiscard]] Result<Page> playlist(std::string_view playlistId);
     // The videos a mix plays, in order, from the first (see isMix).
     [[nodiscard]] Result<Page> mix(std::string_view playlistId);
@@ -151,7 +151,8 @@ private:
     [[nodiscard]] Result<Page> browse(std::string_view browseId);
     [[nodiscard]] Result<Page> pageRequest(Endpoint endpoint, json::Writer body);
     // A page of the Shorts sequence, each short completed with its title and uploader.
-    [[nodiscard]] Result<Page> reelSequence(std::string_view token);
+    [[nodiscard]] Result<Page> reelSequence(std::string_view token,
+                                            std::string_view youtubeCookies = {});
     // Metadata request whose response must not carry an error object.
     [[nodiscard]] Result<json::Element> checked(Endpoint endpoint, ClientKind client,
                                                 json::Writer body);
