@@ -45,16 +45,29 @@ void App::loadPosts() {
                 return; // Posts are extras: the feed is complete without them.
             }
             for (auto& post : *posts) {
-                feed->cards.push_back(PostCard{.post = std::move(post)});
+                const bool exists = std::ranges::any_of(
+                    feed->cards, [&](const PostCard& c) { return c.post.id == post.id; });
+                if (!exists) {
+                    feed->cards.push_back(PostCard{.post = std::move(post)});
+                }
             }
         });
     });
 }
 
 void App::addPostInserts(const Canvas& c, float width, std::vector<ListInsert>& inserts) {
+    std::size_t fallbackAfter = kFirstPostAfter;
     for (std::size_t index = 0; index < m_posts->cards.size(); ++index) {
+        std::size_t after = 0;
+        if (m_posts->cards[index].post.feedAfter) {
+            after = *m_posts->cards[index].post.feedAfter;
+            fallbackAfter = std::max(fallbackAfter, after + kPostEvery);
+        } else {
+            after = fallbackAfter;
+            fallbackAfter += kPostEvery;
+        }
         inserts.push_back({
-            .after = kFirstPostAfter + index * kPostEvery,
+            .after = after,
             .height = postCardHeight(c, m_posts->cards[index], width, PostLayout::Feed),
             .draw =
                 [this, posts = m_posts, index](Frame& frame, ImVec2 origin, float cardWidth) {
