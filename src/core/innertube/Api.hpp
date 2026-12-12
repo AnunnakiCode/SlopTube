@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 namespace sloptube::http {
 class Client;
@@ -52,9 +53,14 @@ public:
     // Completions of a partly typed query, best first (the suggestion service, not InnerTube).
     [[nodiscard]] Result<std::vector<std::string>> searchSuggestions(
         std::string_view query, const std::atomic<bool>* cancelled = nullptr);
+    struct SyncedSearchHistory {
+        std::vector<std::string> queries;
+        std::unordered_map<std::string, std::string> deleteUrls;
+    };
     // Recent searches synced from the signed-in YouTube account (newest first).
-    [[nodiscard]] Result<std::vector<std::string>> accountSearchHistory(
+    [[nodiscard]] Result<SyncedSearchHistory> accountSearchHistory(
         std::string_view youtubeCookies = {});
+    void deleteAccountSearch(std::string_view deleteUrl, std::string_view youtubeCookies);
     // Shorts picked for the signed-in account (or popular ones when signed out).
     [[nodiscard]] Result<Page> shorts();
     [[nodiscard]] Result<Page> playlist(std::string_view playlistId);
