@@ -31,10 +31,21 @@ void App::loadPosts() {
     }
     m_posts->requested = true;
     std::vector<std::string> channels;
-    for (const auto& item : subscriptions.page.items) {
-        if (!item.channelId.empty() &&
-            std::ranges::find(channels, item.channelId) == channels.end()) {
-            channels.push_back(item.channelId);
+    const auto addChannel = [&](const std::string& id) {
+        if (!id.empty() && std::ranges::find(channels, id) == channels.end()) {
+            channels.push_back(id);
+        }
+    };
+    // Mix algorithm-recommended channels from Home with subscribed channels so posts/polls
+    // reflect both recommendations and subscriptions, as in the official app.
+    const std::size_t maxCount =
+        std::max(home.page.items.size(), subscriptions.page.items.size());
+    for (std::size_t i = 0; i < maxCount; ++i) {
+        if (i < home.page.items.size()) {
+            addChannel(home.page.items[i].channelId);
+        }
+        if (i < subscriptions.page.items.size()) {
+            addChannel(subscriptions.page.items[i].channelId);
         }
     }
     m_tasks.run([this, target = std::weak_ptr(m_posts), channels = std::move(channels)] {
@@ -63,8 +74,10 @@ void App::addPostInserts(const Canvas& c, float width, std::vector<ListInsert>& 
             after = *m_posts->cards[index].post.feedAfter;
             fallbackAfter = std::max(fallbackAfter, after + kPostEvery);
         } else {
-            after = fallbackAfter;
-            fallbackAfter += kPostEvery;
+            const auto& id = m_posts->cards[index].post.id;
+            const std::size_t jitter = id.empty() ? 0 : (static_cast<unsigned char>(id.back()) % 4);
+            after = fallbackAfter + jitter;
+            fallbackAfter = after + 4 + (id.empty() ? 2 : (static_cast<unsigned char>(id.front()) % 4));
         }
         inserts.push_back({
             .after = after,
