@@ -846,4 +846,217 @@ void App::drawDescriptionSheet(Frame& frame, ImVec2 min, ImVec2 max) {
     }
 }
 
+// --- Mix / Playlist queue bar & sheet -------------------------------------------------------------
+
+void App::drawQueueBar(Frame& frame, ImVec2 min, ImVec2 max) {
+    constexpr ImU32 kQueuePurple = IM_COL32(0x21, 0x19, 0x2b, 0xff);
+    const Canvas& c = frame.canvas;
+    const Canvas medium = c.with(Weight::Medium);
+    c.list()->AddRectFilled(min, max, kQueuePurple, c.dp(theme::kSheetRadius),
+                            ImDrawFlags_RoundCornersTop);
+    c.list()->AddLine({min.x, min.y}, {max.x, min.y}, IM_COL32(0xff, 0xff, 0xff, 0x18), c.dp(1));
+    drawPressed(frame, min, max, theme::kSheetRadius);
+
+    const float centerY = (min.y + max.y) * 0.5f;
+    c.icon(Icon::Mix, {min.x + c.dp(24), centerY}, 20, theme::kTextPrimary);
+    c.icon(Icon::ChevronUp, {max.x - c.dp(24), centerY}, 18, theme::kTextPrimary);
+
+    std::string nextTitle;
+    if (const auto next = nextVideo()) {
+        nextTitle = next->first.title;
+    } else if (m_watch.source.feed && !m_watch.source.feed->page.items.empty()) {
+        nextTitle = m_watch.source.feed->page.items.front().title;
+    } else {
+        nextTitle = m_watch.item.title;
+    }
+    const std::string queueTitle =
+        m_watch.source.title.empty() ? std::string(tr(Text::MixDefaultTitle)) : m_watch.source.title;
+
+    const float textX = min.x + c.dp(50);
+    const float textWidth = std::max(1.0f, max.x - c.dp(46) - textX);
+    const float line1H = medium.lineHeight(theme::kBodySize);
+    const float line2H = c.lineHeight(theme::kCaptionSize);
+    const float totalTextH = line1H + c.dp(2) + line2H;
+    const float textTop = centerY - totalTextH * 0.5f;
+
+    medium.line({textX, textTop}, textWidth, theme::kBodySize, theme::kTextPrimary,
+                std::string(tr(Text::UpNextPrefix)) + nextTitle);
+    c.line({textX, textTop + line1H + c.dp(2)}, textWidth, theme::kCaptionSize,
+           theme::kTextSecondary, queueTitle);
+
+    if (frame.touch.tapped(min, max)) {
+        later([this] { openSheet(Sheet::Queue); });
+    }
+}
+
+void App::drawQueueSheet(Frame& frame, ImVec2 min, ImVec2 max) {
+    constexpr ImU32 kQueuePurple = IM_COL32(0x21, 0x19, 0x2b, 0xff);
+    if (!m_watch.source.feed) {
+        return;
+    }
+    const Canvas& c = frame.canvas;
+    const Canvas heading = c.with(theme::kHeadingWeight);
+    const Canvas medium = c.with(Weight::Medium);
+    const float gutter = c.dp(theme::kGutter);
+    const float width = max.x - min.x;
+    const float row = c.dp(kRowHeight);
+    const auto& feed = m_watch.source.feed;
+    const auto& items = feed->page.items;
+
+    std::size_t activeIndex = 0;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        if (items[i].id == m_watch.item.id) {
+            activeIndex = i;
+            break;
+        }
+    }
+
+    const float headerTop = min.y + c.dp(14);
+    const float controlsTop = headerTop + c.dp(48);
+    const float listTop = controlsTop + c.dp(42);
+
+    // Header: Mix icon + title + subtitle + X close button.
+    const float titleLineH = heading.lineHeight(theme::kSheetTitleSize);
+    c.icon(Icon::Mix, {min.x + c.dp(24), headerTop + titleLineH * 0.5f}, 20, theme::kTextPrimary);
+    const std::string queueTitle =
+        m_watch.source.title.empty() ? std::string(tr(Text::MixDefaultTitle)) : m_watch.source.title;
+    heading.line({min.x + c.dp(44), headerTop}, std::max(1.0f, width - c.dp(92)),
+                 theme::kSheetTitleSize, theme::kTextPrimary, queueTitle);
+    const std::string subtitle =
+        m_watch.source.isMix
+            ? std::string(tr(Text::MixSubtitle))
+            : std::format("{}/{}", activeIndex + 1, std::max<std::size_t>(1, items.size()));
+    c.line({min.x + c.dp(18), headerTop + titleLineH + c.dp(3)}, std::max(1.0f, width - c.dp(66)),
+           theme::kCaptionSize, theme::kTextSecondary, subtitle);
+    if (iconButton(frame, Icon::Close, {max.x - row * 0.5f, headerTop + c.dp(16)},
+                   theme::kTextPrimary)) {
+        later([this] { closeSheet(); });
+    }
+
+    // Controls row: loop toggle + more menu.
+    const float controlsCenterY = controlsTop + c.dp(20);
+    const ImVec2 loopCenter{min.x + c.dp(26), controlsCenterY};
+    if (m_watch.queueLoop) {
+        c.list()->AddCircleFilled(loopCenter, c.dp(16), IM_COL32(0xff, 0xff, 0xff, 0x22));
+    }
+    c.icon(Icon::Repeat, loopCenter, 20,
+           m_watch.queueLoop ? theme::kTextPrimary : theme::kTextSecondary);
+    if (frame.touch.tapped({min.x + c.dp(4), controlsTop},
+                           {min.x + c.dp(50), controlsTop + c.dp(40)})) {
+        m_watch.queueLoop = !m_watch.queueLoop;
+    }
+    if (iconButton(frame, Icon::MoreVertical, {max.x - row * 0.5f, controlsCenterY},
+                   theme::kTextPrimary)) {
+        later([this, item = m_watch.item] { openItemActions(item); });
+    }
+    c.list()->AddLine({min.x, listTop - c.dp(1)}, {max.x, listTop - c.dp(1)}, theme::kDivider);
+
+    // Scrollable queue track list.
+    const ImVec2 listMin{min.x, listTop};
+    const bool canRate = m_watch.info && m_watch.info->likesAllowed;
+    const float normalRowH = c.dp(88);
+    const float activeRowH = canRate ? c.dp(114) : normalRowH;
+    float totalHeight = c.dp(8);
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        totalHeight += (items[i].id == m_watch.item.id) ? activeRowH : normalRowH;
+    }
+
+    m_watch.queueScroller.update(frame.touch, listMin, max, totalHeight, frame.seconds, c.dp(1));
+    frame.animating |= m_watch.queueScroller.moving();
+
+    c.list()->PushClipRect(listMin, max, true);
+    float y = listTop + c.dp(4) - m_watch.queueScroller.offset();
+    const float thumbW = c.dp(116);
+    const float thumbH = thumbW * theme::kAspect16x9;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const innertube::Item& item = items[i];
+        const bool isCurrent = item.id == m_watch.item.id;
+        const float rowH = isCurrent ? activeRowH : normalRowH;
+        const ImVec2 rowMin{min.x, y};
+        const ImVec2 rowMax{max.x, y + rowH};
+        if (rowMax.y >= listTop && rowMin.y < max.y) {
+            if (isCurrent) {
+                c.rect(rowMin, rowMax, kQueuePurple);
+            }
+            drawPressed(frame, rowMin, rowMax);
+
+            const float thumbTop = y + c.dp(10);
+            const ImVec2 thumbMin{min.x + c.dp(34), thumbTop};
+            const ImVec2 thumbMax{thumbMin.x + thumbW, thumbTop + thumbH};
+            c.icon(Icon::DragHandle, {min.x + c.dp(17), thumbTop + thumbH * 0.5f}, 14,
+                   theme::kTextSecondary);
+            drawThumbnail(frame, imageUrl(item), thumbMin, thumbMax, 6.0f);
+
+            if (isCurrent) {
+                const float padX = c.dp(6);
+                const float padY = c.dp(3);
+                const float eqSize = c.dp(13);
+                const ImVec2 bMax{thumbMax.x - c.dp(theme::kBadgeMargin),
+                                  thumbMax.y - c.dp(theme::kBadgeMargin)};
+                const ImVec2 bMin{bMax.x - eqSize - padX * 2, bMax.y - eqSize - padY * 2};
+                c.rect(bMin, bMax, theme::kBadge, 4.0f);
+                c.icon(Icon::Equalizer, {(bMin.x + bMax.x) * 0.5f, (bMin.y + bMax.y) * 0.5f}, 13,
+                       IM_COL32_WHITE);
+            } else {
+                drawDurationBadge(frame, item.badge, thumbMax);
+            }
+
+            const float textX = thumbMax.x + gutter;
+            const float menuX = max.x - c.dp(20);
+            const float textWidth = std::max(1.0f, menuX - c.dp(12) - textX);
+            float ty = thumbTop;
+            ty += medium.paragraph({textX, ty}, textWidth, theme::kBodySize, theme::kTextPrimary,
+                                   item.title, 2);
+            ty += c.dp(2);
+            c.line({textX, ty}, textWidth, theme::kCaptionSize, theme::kTextSecondary,
+                   item.channel);
+            ty += c.lineHeight(theme::kCaptionSize);
+            c.line({textX, ty}, textWidth, theme::kCaptionSize, theme::kTextSecondary, item.detail);
+
+            bool actionHandled = false;
+            if (isCurrent && canRate) {
+                const float rateY = ty + c.lineHeight(theme::kCaptionSize) + c.dp(14);
+                const bool liked = m_watch.info->rating == Rating::Like;
+                const bool disliked = m_watch.info->rating == Rating::Dislike;
+                const ImVec2 likeCenter{textX + c.dp(10), rateY};
+                const ImVec2 dislikeCenter{textX + c.dp(52), rateY};
+                c.icon(liked ? Icon::ThumbUpFilled : Icon::ThumbUp, likeCenter, 17,
+                       theme::kTextPrimary);
+                c.icon(disliked ? Icon::ThumbDownFilled : Icon::ThumbDown, dislikeCenter, 17,
+                       theme::kTextPrimary);
+                if (tappedWithin(frame, {likeCenter.x - c.dp(18), rateY - c.dp(16)},
+                                 {likeCenter.x + c.dp(18), rateY + c.dp(16)}, listMin, max)) {
+                    rateVideo(toggled(m_watch.info->rating, Rating::Like));
+                    actionHandled = true;
+                } else if (tappedWithin(frame, {dislikeCenter.x - c.dp(18), rateY - c.dp(16)},
+                                        {dislikeCenter.x + c.dp(18), rateY + c.dp(16)}, listMin,
+                                        max)) {
+                    rateVideo(toggled(m_watch.info->rating, Rating::Dislike));
+                    actionHandled = true;
+                }
+            }
+
+            c.icon(Icon::MoreVertical, {menuX, thumbTop + c.dp(12)}, 18, theme::kTextPrimary);
+            if (!actionHandled &&
+                tappedWithin(frame, {menuX - c.dp(20), rowMin.y}, {max.x, rowMax.y}, listMin, max)) {
+                later([this, item] { openItemActions(item); });
+                actionHandled = true;
+            }
+            if (!actionHandled && tappedWithin(frame, rowMin, rowMax, listMin, max) &&
+                !m_watch.queueScroller.moving()) {
+                later([this, item, feed, i] {
+                    openVideo(item, VideoSource{.feed = feed,
+                                                .index = i,
+                                                .isQueue = true,
+                                                .isMix = m_watch.source.isMix,
+                                                .title = m_watch.source.title,
+                                                .playlistId = m_watch.source.playlistId});
+                });
+            }
+        }
+        y += rowH;
+    }
+    c.list()->PopClipRect();
+}
+
 } // namespace sloptube::app
