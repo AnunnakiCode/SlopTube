@@ -582,7 +582,7 @@ void App::openVideo(Item item, VideoSource source, bool recordHistory) {
     closeMiniPlayer();
     const bool sameQueue = m_watch.source.feed && m_watch.source.feed == source.feed;
     const bool keepQueueSheet = sameQueue && m_sheet.kind == Sheet::Queue;
-    const bool prevLoop = sameQueue ? m_watch.queueLoop : false;
+    const auto prevRepeat = sameQueue ? m_watch.queueRepeat : WatchState::QueueRepeat::Off;
     Scroller prevQueueScroller = sameQueue ? m_watch.queueScroller : Scroller{};
     if (!m_stack.empty() && m_stack.back().route == Route::Watch) {
         if (recordHistory) {
@@ -598,7 +598,7 @@ void App::openVideo(Item item, VideoSource source, bool recordHistory) {
         m_sheet = SheetState{};
     }
     m_watch = WatchState{.item = std::move(item), .source = std::move(source)};
-    m_watch.queueLoop = prevLoop;
+    m_watch.queueRepeat = prevRepeat;
     m_watch.queueScroller = prevQueueScroller;
     if (auto local = m_downloads->localCaptions(id)) {
         m_subtitles->openLocal(id, std::move(*local));
@@ -1131,7 +1131,7 @@ std::optional<std::pair<Item, VideoSource>> App::nextVideo() const {
             if (auto next = firstPlayable(feed, index + 1)) {
                 return next;
             }
-            if (m_watch.source.isQueue && m_watch.queueLoop) {
+            if (m_watch.source.isQueue && m_watch.queueRepeat == WatchState::QueueRepeat::All) {
                 if (auto wrapped = firstPlayable(feed, 0)) {
                     return wrapped;
                 }
@@ -2405,7 +2405,8 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
         }
     }
     // The autoplay countdown replaces the controls once the video has ended.
-    const bool autoplaying = m_watch.endedAt >= 0 && m_settings.autoplay &&
+    const bool repeatOne = m_watch.source.isQueue && m_watch.queueRepeat == WatchState::QueueRepeat::One;
+    const bool autoplaying = !repeatOne && m_watch.endedAt >= 0 && m_settings.autoplay &&
                              !m_watch.autoplayCancelled && nextVideo().has_value();
     if (autoplaying) {
         drawAutoplay(frame, min, max);
