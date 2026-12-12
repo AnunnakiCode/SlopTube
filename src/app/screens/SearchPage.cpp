@@ -125,6 +125,7 @@ void saveSearchHistoryFile(const Platform& platform, const std::vector<std::stri
 } // namespace
 
 void App::rememberSearch(const std::string& query) {
+    std::erase(m_removedSearches, query);
     std::erase(m_searchHistory, query);
     m_searchHistory.insert(m_searchHistory.begin(), query);
     if (m_searchHistory.size() > kHistorySize) {
@@ -133,14 +134,34 @@ void App::rememberSearch(const std::string& query) {
     saveSearchHistoryFile(m_platform, m_searchHistory);
 }
 
+void App::removeSearchHistoryEntry(const std::string& query) {
+    std::erase(m_searchHistory, query);
+    if (std::ranges::find(m_removedSearches, query) == m_removedSearches.end()) {
+        m_removedSearches.push_back(query);
+    }
+    saveSearchHistoryFile(m_platform, m_searchHistory);
+    if (const auto it = m_searchDeleteUrls.find(query);
+        it != m_searchDeleteUrls.end() && !m_youtubeCookies.empty()) {
+        std::string deleteUrl = it->second;
+        m_searchDeleteUrls.erase(it);
+        m_tasks.run([this, deleteUrl = std::move(deleteUrl), cookies = m_youtubeCookies] {
+            m_api.deleteAccountSearch(deleteUrl, cookies);
+        });
+    }
+}
+
 void App::mergeSyncedSearchHistory(std::vector<std::string> remote) {
     if (remote.empty() || remote == m_lastSyncedSearches) {
         return;
     }
     std::vector<std::string> merged;
     merged.reserve(kHistorySize);
+    auto isRemoved = [this](const std::string& item) {
+        return std::ranges::find(m_removedSearches, item) != m_removedSearches.end();
+    };
     for (const auto& item : remote) {
-        if (std::ranges::find(m_lastSyncedSearches, item) == m_lastSyncedSearches.end() &&
+        if (!isRemoved(item) &&
+            std::ranges::find(m_lastSyncedSearches, item) == m_lastSyncedSearches.end() &&
             std::ranges::find(merged, item) == merged.end()) {
             merged.push_back(item);
         }
@@ -157,7 +178,7 @@ void App::mergeSyncedSearchHistory(std::vector<std::string> remote) {
         if (merged.size() >= kHistorySize) {
             break;
         }
-        if (std::ranges::find(merged, item) == merged.end()) {
+        if (!isRemoved(item) && std::ranges::find(merged, item) == merged.end()) {
             merged.push_back(item);
         }
     }
@@ -178,7 +199,7 @@ void App::syncSearchHistory(bool force) {
     }
     const auto now = std::chrono::steady_clock::now();
     if (!force && m_searchHistorySyncedAt.time_since_epoch().count() != 0 &&
-        (now - m_searchHistorySyncedAt) < std::chrono::seconds(15)) {
+        (now - m_searchHistorySyncedAt) < std::chrono::seconds(5)) {
         return;
     }
     m_searchHistorySyncing = true;
@@ -189,7 +210,10 @@ void App::syncSearchHistory(bool force) {
             m_searchHistorySyncing = false;
             m_searchHistorySyncedAt = std::chrono::steady_clock::now();
             if (remote) {
-                mergeSyncedSearchHistory(std::move(*remote));
+                for (const auto& [query, du] : remote->deleteUrls) {
+                    m_searchDeleteUrls[query] = du;
+                }
+                mergeSyncedSearchHistory(std::move(remote->queries));
             }
             if (m_searchHistoryResync) {
                 m_searchHistoryResync = false;
@@ -289,6 +313,9 @@ void App::drawSearch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     // The field keeps focus while typing: suggestions replace the results until it is left.
     const bool typing = m_searchTyping || screen.argument.empty();
     if (typing) {
+        if (m_query[0] == '\0') {
+            syncSearchHistory(false);
+        }
         drawSearchSuggestions(frame, contentMin, max);
     } else if (screen.feed->loaded || screen.feed->loading) {
         if (m_searchUnwatched && !screen.feed->page.items.empty() && !m_watchHistory.empty()) {
@@ -363,7 +390,8 @@ void App::drawSearch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     ImGui::PushStyleColor(ImGuiCol_TextDisabled, theme::kTextSecondary);
     const bool modalOpen = m_searchFiltersModalOpen || m_locationDialogOpen ||
                            m_appearanceDialogOpen || m_appearanceConfirmOpen ||
-                           m_languageDialogOpen || m_languageConfirmOpen;
+                           m_languageDialogOpen || m_languageConfirmOpen ||
+                           !m_searchDeleteTarget.empty();
     bool submitted = false;
     if (modalOpen) {
         const std::string_view shown =
@@ -437,7 +465,6 @@ void App::drawSearchSuggestions(Frame& frame, ImVec2 min, ImVec2 max) {
         const ImVec2 rowMax{max.x, y + row};
         const float centerY = y + row * 0.5f;
         const float iconX = min.x + gutter + c.dp(theme::kIconSize) * 0.5f;
-        drawPressed(frame, {min.x, y}, rowMax);
         c.icon(entry.past ? Icon::History : Icon::Search, {iconX, centerY}, theme::kIconSize,
                theme::kTextSecondary);
         const float textX = iconX + c.dp(theme::kIconSize) * 0.5f + gutter;
@@ -453,10 +480,21 @@ void App::drawSearchSuggestions(Frame& frame, ImVec2 min, ImVec2 max) {
             m_query[std::min(entry.text.size(), m_query.size() - 2)] = ' ';
             m_focusSearch = true;
             m_searchTyping = true;
-        } else if (!m_suggestionsScroller.moving() &&
-                   frame.touch.tapped({min.x, std::max(y, min.y)},
-                                      {max.x - insert, std::min(rowMax.y, max.y)})) {
-            later([this, text = std::string(entry.text)] { searchFor(text); });
+        } else {
+            const ImVec2 hitMin{min.x, std::max(y, min.y)};
+            const ImVec2 hitMax{max.x - insert, std::min(rowMax.y, max.y)};
+            if (entry.past && m_searchDeleteTarget.empty() && !m_suggestionsScroller.moving() &&
+                !frame.touch.dragging() && frame.touch.pressed(hitMin, hitMax)) {
+                frame.animating = true;
+                if (frame.touch.pressDuration() >= 0.45f) {
+                    m_searchDeleteTarget = std::string(entry.text);
+                    ImGui::ClearActiveID();
+                }
+            }
+            if (m_searchDeleteTarget.empty() && !m_suggestionsScroller.moving() &&
+                frame.touch.tapped(hitMin, hitMax)) {
+                later([this, text = std::string(entry.text)] { searchFor(text); });
+            }
         }
         y += row;
     }
@@ -602,6 +640,70 @@ float App::drawSearchFilters(Frame& frame, Screen& screen, ImVec2 origin, float 
         });
     }
     return y - origin.y;
+}
+
+void App::drawSearchDeleteDialog(Frame& frame, ImVec2 min, ImVec2 max) {
+    if (m_searchDeleteTarget.empty()) {
+        return;
+    }
+    const Canvas& c = frame.canvas;
+    const Canvas medium = c.with(Weight::Medium);
+    c.rect(min, max, IM_COL32(0, 0, 0, 145));
+
+    const float cardW = std::min((max.x - min.x) - c.dp(48), c.dp(310));
+    const float padX = c.dp(24);
+    const float padTop = c.dp(22);
+    const float padBot = c.dp(14);
+    const float innerW = cardW - padX * 2.0f;
+    const float titleH = c.lineHeight(theme::kTitleSize + 1);
+    const float bodySize = theme::kBodySize;
+    const float bodyLineH = c.lineHeight(bodySize);
+    const std::string_view prompt = tr(Text::RemoveSearchHistoryPrompt);
+    const int promptLines = std::max(1, c.lineCount(innerW, bodySize, prompt, 3));
+    const float promptH = bodyLineH * static_cast<float>(promptLines);
+    const float btnH = c.dp(36);
+    const float cardH = padTop + titleH + c.dp(12) + promptH + c.dp(20) + btnH + padBot;
+
+    const ImVec2 cardMin{
+        min.x + ((max.x - min.x) - cardW) * 0.5f,
+        min.y + ((max.y - min.y) - cardH) * 0.5f,
+    };
+    const ImVec2 cardMax{cardMin.x + cardW, cardMin.y + cardH};
+    c.rect(cardMin, cardMax, IM_COL32(36, 36, 36, 255), c.dp(8));
+
+    float y = cardMin.y + padTop;
+    medium.line({cardMin.x + padX, y}, innerW, theme::kTitleSize + 1, theme::kTextPrimary,
+                m_searchDeleteTarget);
+    y += titleH + c.dp(12);
+    c.paragraph({cardMin.x + padX, y}, innerW, bodySize, IM_COL32(220, 220, 220, 255),
+                prompt, 3);
+    y += promptH + c.dp(20);
+
+    const std::string_view cancelLabel = tr(Text::Cancel);
+    const std::string_view removeLabel = tr(Text::RemoveButton);
+    const float btnPad = c.dp(14);
+    const float removeW = medium.measure(bodySize, removeLabel).x + btnPad * 2.0f;
+    const float cancelW = medium.measure(bodySize, cancelLabel).x + btnPad * 2.0f;
+    const ImVec2 removeMax{cardMax.x - c.dp(10), y + btnH};
+    const ImVec2 removeMin{removeMax.x - removeW, y};
+    const ImVec2 cancelMax{removeMin.x - c.dp(4), y + btnH};
+    const ImVec2 cancelMin{cancelMax.x - cancelW, y};
+
+    drawPressed(frame, cancelMin, cancelMax);
+    medium.line({cancelMin.x + btnPad, y + (btnH - bodyLineH) * 0.5f}, cancelW, bodySize,
+                theme::kTextPrimary, cancelLabel);
+    drawPressed(frame, removeMin, removeMax);
+    medium.line({removeMin.x + btnPad, y + (btnH - bodyLineH) * 0.5f}, removeW, bodySize,
+                theme::kTextPrimary, removeLabel);
+
+    if (frame.touch.tapped(removeMin, removeMax)) {
+        const std::string target = m_searchDeleteTarget;
+        m_searchDeleteTarget.clear();
+        removeSearchHistoryEntry(target);
+    } else if (frame.touch.tapped(cancelMin, cancelMax) ||
+               (frame.touch.tapped(min, max) && !frame.touch.startedIn(cardMin, cardMax))) {
+        m_searchDeleteTarget.clear();
+    }
 }
 
 void App::drawSearchFiltersModal(Frame& frame, ImVec2 min, ImVec2 max) {
