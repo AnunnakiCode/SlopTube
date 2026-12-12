@@ -941,11 +941,11 @@ Result<std::vector<std::string>> Api::searchSuggestions(std::string_view query,
     return suggestions;
 }
 
-Result<std::vector<std::string>> Api::accountSearchHistory(std::string_view youtubeCookies) {
+Result<Api::SyncedSearchHistory> Api::accountSearchHistory(std::string_view youtubeCookies) {
     if (youtubeCookies.empty() && !m_session.signedIn()) {
-        return std::vector<std::string>{};
+        return SyncedSearchHistory{};
     }
-    auto parseSuggestList = [](std::string& body) -> Result<std::vector<std::string>> {
+    auto parseSuggestList = [](std::string& body) -> Result<SyncedSearchHistory> {
         if (body.starts_with(")]}'")) {
             const auto nl = body.find('\n');
             if (nl != std::string::npos) {
@@ -964,7 +964,7 @@ Result<std::vector<std::string>> Api::accountSearchHistory(std::string_view yout
         if (!root) {
             return std::unexpected(root.error());
         }
-        std::vector<std::string> out;
+        SyncedSearchHistory out;
         simdjson::dom::array entries;
         if (!root->at_pointer("/1").get_array().get(entries)) {
             for (const auto entry : entries) {
@@ -975,8 +975,11 @@ Result<std::vector<std::string>> Api::accountSearchHistory(std::string_view yout
                 } else {
                     text = json::string(entry, "/0");
                 }
-                if (!text.empty() && std::ranges::find(out, text) == out.end()) {
-                    out.push_back(std::move(text));
+                if (!text.empty() && std::ranges::find(out.queries, text) == out.queries.end()) {
+                    if (auto du = json::string(entry, "/3/du"); !du.empty()) {
+                        out.deleteUrls.emplace(text, std::string(du));
+                    }
+                    out.queries.push_back(std::move(text));
                 }
             }
         }
@@ -996,9 +999,9 @@ Result<std::vector<std::string>> Api::accountSearchHistory(std::string_view yout
             .retryOnStall = false,
         };
         if (auto response = m_http.send(req); response && response->ok()) {
-            if (auto parsed = parseSuggestList(response->body); parsed && !parsed->empty()) {
+            if (auto parsed = parseSuggestList(response->body); parsed && !parsed->queries.empty()) {
                 __android_log_print(ANDROID_LOG_INFO, "SlopTubeSearchSync",
-                                    "web cookies synced=%zu", parsed->size());
+                                    "web cookies synced=%zu", parsed->queries.size());
                 return parsed;
             }
         } else {
@@ -1023,7 +1026,27 @@ Result<std::vector<std::string>> Api::accountSearchHistory(std::string_view yout
             }
         }
     }
-    return std::vector<std::string>{};
+    return SyncedSearchHistory{};
+}
+
+void Api::deleteAccountSearch(std::string_view deleteUrl, std::string_view youtubeCookies) {
+    if (deleteUrl.empty() || youtubeCookies.empty()) {
+        return;
+    }
+    std::string url = deleteUrl.starts_with("http")
+                          ? std::string(deleteUrl)
+                          : "https://suggestqueries-clients6.youtube.com" + std::string(deleteUrl);
+    http::Request req{
+        .url = std::move(url),
+        .headers =
+            {
+                "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                "Cookie: " + std::string(youtubeCookies),
+            },
+        .retryOnStall = false,
+    };
+    (void)m_http.send(req);
 }
 
 Result<Page> Api::shorts() {
