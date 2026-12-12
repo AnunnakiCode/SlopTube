@@ -488,6 +488,7 @@ void App::drawSearchSuggestions(Frame& frame, ImVec2 min, ImVec2 max) {
                 frame.animating = true;
                 if (frame.touch.pressDuration() >= 0.45f) {
                     m_searchDeleteTarget = std::string(entry.text);
+                    m_searchDeleteWaitRelease = true;
                     ImGui::ClearActiveID();
                 }
             }
@@ -647,54 +648,63 @@ void App::drawSearchDeleteDialog(Frame& frame, ImVec2 min, ImVec2 max) {
         return;
     }
     const Canvas& c = frame.canvas;
-    const Canvas medium = c.with(Weight::Medium);
     c.rect(min, max, IM_COL32(0, 0, 0, 145));
 
-    const float cardW = std::min((max.x - min.x) - c.dp(48), c.dp(310));
+    const float cardW = std::min((max.x - min.x) - c.dp(80), c.dp(280));
     const float padX = c.dp(24);
     const float padTop = c.dp(22);
-    const float padBot = c.dp(14);
+    const float padBot = c.dp(12);
     const float innerW = cardW - padX * 2.0f;
-    const float titleH = c.lineHeight(theme::kTitleSize + 1);
-    const float bodySize = theme::kBodySize;
+    const float titleSize = theme::kTitleSize + 2;
+    const float titleH = c.lineHeight(titleSize);
+    const float bodySize = theme::kTitleSize - 1;
     const float bodyLineH = c.lineHeight(bodySize);
     const std::string_view prompt = tr(Text::RemoveSearchHistoryPrompt);
     const int promptLines = std::max(1, c.lineCount(innerW, bodySize, prompt, 3));
     const float promptH = bodyLineH * static_cast<float>(promptLines);
+    const float btnSize = theme::kBodySize;
+    const float btnLineH = c.lineHeight(btnSize);
     const float btnH = c.dp(36);
-    const float cardH = padTop + titleH + c.dp(12) + promptH + c.dp(20) + btnH + padBot;
+    const float cardH = padTop + titleH + c.dp(14) + promptH + c.dp(22) + btnH + padBot;
 
     const ImVec2 cardMin{
         min.x + ((max.x - min.x) - cardW) * 0.5f,
         min.y + ((max.y - min.y) - cardH) * 0.5f,
     };
     const ImVec2 cardMax{cardMin.x + cardW, cardMin.y + cardH};
-    c.rect(cardMin, cardMax, IM_COL32(36, 36, 36, 255), c.dp(8));
+    c.rect(cardMin, cardMax, IM_COL32(33, 33, 33, 255), c.dp(2));
 
     float y = cardMin.y + padTop;
-    medium.line({cardMin.x + padX, y}, innerW, theme::kTitleSize + 1, theme::kTextPrimary,
-                m_searchDeleteTarget);
-    y += titleH + c.dp(12);
-    c.paragraph({cardMin.x + padX, y}, innerW, bodySize, IM_COL32(220, 220, 220, 255),
+    c.line({cardMin.x + padX, y}, innerW, titleSize, theme::kTextPrimary,
+           m_searchDeleteTarget);
+    y += titleH + c.dp(14);
+    c.paragraph({cardMin.x + padX, y}, innerW, bodySize, IM_COL32(235, 235, 235, 255),
                 prompt, 3);
-    y += promptH + c.dp(20);
+    y += promptH + c.dp(22);
 
     const std::string_view cancelLabel = tr(Text::Cancel);
     const std::string_view removeLabel = tr(Text::RemoveButton);
-    const float btnPad = c.dp(14);
-    const float removeW = medium.measure(bodySize, removeLabel).x + btnPad * 2.0f;
-    const float cancelW = medium.measure(bodySize, cancelLabel).x + btnPad * 2.0f;
-    const ImVec2 removeMax{cardMax.x - c.dp(10), y + btnH};
+    const float btnPad = c.dp(12);
+    const float removeW = c.measure(btnSize, removeLabel).x + btnPad * 2.0f;
+    const float cancelW = c.measure(btnSize, cancelLabel).x + btnPad * 2.0f;
+    const ImVec2 removeMax{cardMax.x - c.dp(12), y + btnH};
     const ImVec2 removeMin{removeMax.x - removeW, y};
-    const ImVec2 cancelMax{removeMin.x - c.dp(4), y + btnH};
+    const ImVec2 cancelMax{removeMin.x - c.dp(6), y + btnH};
     const ImVec2 cancelMin{cancelMax.x - cancelW, y};
 
     drawPressed(frame, cancelMin, cancelMax);
-    medium.line({cancelMin.x + btnPad, y + (btnH - bodyLineH) * 0.5f}, cancelW, bodySize,
-                theme::kTextPrimary, cancelLabel);
+    c.line({cancelMin.x + btnPad, y + (btnH - btnLineH) * 0.5f}, cancelW, btnSize,
+           theme::kTextPrimary, cancelLabel);
     drawPressed(frame, removeMin, removeMax);
-    medium.line({removeMin.x + btnPad, y + (btnH - bodyLineH) * 0.5f}, removeW, bodySize,
-                theme::kTextPrimary, removeLabel);
+    c.line({removeMin.x + btnPad, y + (btnH - btnLineH) * 0.5f}, removeW, btnSize,
+           theme::kTextPrimary, removeLabel);
+
+    if (m_searchDeleteWaitRelease) {
+        if (!frame.touch.down()) {
+            m_searchDeleteWaitRelease = false;
+        }
+        return;
+    }
 
     if (frame.touch.tapped(removeMin, removeMax)) {
         const std::string target = m_searchDeleteTarget;
