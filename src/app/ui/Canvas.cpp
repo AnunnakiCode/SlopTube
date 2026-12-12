@@ -333,6 +333,41 @@ void Canvas::icon(Icon icon, ImVec2 c, float sizeDp, ImU32 color) const {
         m_list->AddLine(p(-6, -3), p(0, 3), color, stroke);
         m_list->AddLine(p(0, 3), p(6, -3), color, stroke);
         break;
+    case Icon::ChevronUp:
+        m_list->AddLine(p(-6, 3), p(0, -3), color, stroke);
+        m_list->AddLine(p(0, -3), p(6, 3), color, stroke);
+        break;
+    case Icon::Mix: {
+        constexpr float pi = std::numbers::pi_v<float>;
+        m_list->AddTriangleFilled(p(-2.5f, -3.5f), p(-2.5f, 3.5f), p(3.5f, 0), color);
+        for (const float r : {6.5f, 10.0f}) {
+            m_list->PathArcTo(c, unit * r, pi * 0.72f, pi * 1.28f);
+            m_list->PathStroke(color, 0, stroke * 0.9f);
+            m_list->PathArcTo(c, unit * r, -pi * 0.28f, pi * 0.28f);
+            m_list->PathStroke(color, 0, stroke * 0.9f);
+        }
+        break;
+    }
+    case Icon::Repeat: {
+        m_list->AddLine(p(-7, -4), p(7, -4), color, stroke);
+        m_list->AddLine(p(-7, -4), p(-7, -1), color, stroke);
+        m_list->AddLine(p(4, -7), p(7, -4), color, stroke);
+        m_list->AddLine(p(4, -1), p(7, -4), color, stroke);
+        m_list->AddLine(p(-7, 4), p(7, 4), color, stroke);
+        m_list->AddLine(p(7, 4), p(7, 1), color, stroke);
+        m_list->AddLine(p(-4, 1), p(-7, 4), color, stroke);
+        m_list->AddLine(p(-4, 7), p(-7, 4), color, stroke);
+        break;
+    }
+    case Icon::DragHandle:
+        m_list->AddLine(p(-7, -2.5f), p(7, -2.5f), color, stroke);
+        m_list->AddLine(p(-7, 2.5f), p(7, 2.5f), color, stroke);
+        break;
+    case Icon::Equalizer:
+        m_list->AddRectFilled(p(-7, -1), p(-3.5f, 7), color);
+        m_list->AddRectFilled(p(-1.75f, -7), p(1.75f, 7), color);
+        m_list->AddRectFilled(p(3.5f, 1), p(7, 7), color);
+        break;
     case Icon::MoreVertical:
         for (const float y : {-6.0f, 0.0f, 6.0f}) {
             m_list->AddCircleFilled(p(0, y), unit * 2.1f, color);
