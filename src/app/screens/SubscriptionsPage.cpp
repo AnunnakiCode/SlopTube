@@ -208,7 +208,8 @@ void App::drawSubscriptions(Frame& frame, ImVec2 min, ImVec2 max) {
                 c.list()->PopClipRect();
             },
     };
-    drawFeed(frame, feed, ItemStyle::Card, min, max, header);
+    const ItemStyle style = (m_subscriptionsFilter == 3) ? ItemStyle::ShortGrid : ItemStyle::Card;
+    drawFeed(frame, feed, style, min, max, header);
 }
 
 } // namespace sloptube::app
