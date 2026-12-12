@@ -408,13 +408,17 @@ void App::drawShort(Frame& frame, const innertube::Item& item, bool current, ImV
             m_videoSurface->draw(c.list(), min, max, fill <= kShortFillLimit ? fill : 1);
         }
         holdForSpeed(frame, min, max, min.y + m_insets.top + c.dp(theme::kGutter));
-        if (state == media::PlayerState::Ended) {
-            if (m_shorts.loopSeekAt < 0 || frame.time - m_shorts.loopSeekAt > 0.5) {
+        const std::int64_t totalUs = m_player.durationUs();
+        const std::int64_t posUs = m_player.positionUs();
+        const bool nearEnd = state == media::PlayerState::Playing && !m_shorts.scrub &&
+                             totalUs > 500000 && posUs >= totalUs - 150000;
+        if (state == media::PlayerState::Ended || nearEnd) {
+            if (m_shorts.loopSeekAt < 0 || frame.time - m_shorts.loopSeekAt > 0.8) {
                 m_shorts.loopSeekAt = frame.time;
-                m_player.seek(0); // Shorts loop.
+                m_player.seek(0); // Shorts loop seamlessly before hitting Ended.
                 m_player.setPaused(false);
             }
-        } else {
+        } else if (posUs < totalUs / 2 || totalUs <= 0) {
             m_shorts.loopSeekAt = -1;
         }
         if ((state == media::PlayerState::Loading || m_player.buffering()) && !m_shorts.scrub) {
