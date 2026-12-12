@@ -1059,6 +1059,9 @@ Result<Page> Api::shorts(std::string_view youtubeCookies) {
             details.field("videoId", item.id);
             auto player = checked(Endpoint::Player, ClientKind::Mweb, std::move(details));
             if (player) {
+                if (json::boolean(*player, "/microformat/playerMicroformatRenderer/isUnlisted")) {
+                    return true;
+                }
                 parser::videoDetails(*player, item);
             }
             return item.title.empty();
@@ -1240,6 +1243,9 @@ Result<Page> Api::reelSequence(std::string_view token, std::string_view youtubeC
         details.field("videoId", item.id);
         auto player = checked(Endpoint::Player, ClientKind::Mweb, std::move(details));
         if (player) {
+            if (json::boolean(*player, "/microformat/playerMicroformatRenderer/isUnlisted")) {
+                return true;
+            }
             parser::videoDetails(*player, item);
         }
         return item.title.empty();
