@@ -136,8 +136,34 @@ struct FeedChip {
     bool selected = false;
 };
 
+struct PostImage {
+    std::string url;
+    int width = 0; // Pixels of `url`, for the aspect ratio; 0 when unknown.
+    int height = 0;
+};
+
+// A community post. Posts are read anonymously (MWEB), so the user's own vote is unknown.
+struct Post {
+    std::string id;
+    std::string channelId;
+    std::string author;
+    std::string avatar;
+    std::string published; // Localised relative date.
+    std::string text;
+    std::vector<PostImage> images;    // One image, or the pages of a carousel.
+    std::vector<std::string> choices; // Poll or quiz answers.
+    std::string votes;                // Localised poll total, e.g. "38 k votes".
+    std::optional<Item> video;        // Attached video.
+    std::string likes;                // Localised, empty when zero.
+    std::string commentCount;         // Localised, empty when comments are off.
+    std::string detailParams;         // Browse params of the post's own page.
+    std::string commentsToken;        // Only known from the post's own page.
+    std::optional<std::size_t> feedAfter; // Exact video index in Home feed, if known.
+};
+
 struct Page {
     std::vector<Item> items;
+    std::vector<Post> posts;
     std::vector<FeedChip> chips;
     std::string continuation; // Empty when there are no further pages.
     Endpoint source = Endpoint::Browse;
@@ -318,30 +344,6 @@ struct Account {
     std::string byline; // E-mail address.
     std::string handle;
     std::string photo;
-};
-
-struct PostImage {
-    std::string url;
-    int width = 0; // Pixels of `url`, for the aspect ratio; 0 when unknown.
-    int height = 0;
-};
-
-// A community post. Posts are read anonymously (MWEB), so the user's own vote is unknown.
-struct Post {
-    std::string id;
-    std::string channelId;
-    std::string author;
-    std::string avatar;
-    std::string published; // Localised relative date.
-    std::string text;
-    std::vector<PostImage> images;    // One image, or the pages of a carousel.
-    std::vector<std::string> choices; // Poll or quiz answers.
-    std::string votes;                // Localised poll total, e.g. "38 k votes".
-    std::optional<Item> video;        // Attached video.
-    std::string likes;                // Localised, empty when zero.
-    std::string commentCount;         // Localised, empty when comments are off.
-    std::string detailParams;         // Browse params of the post's own page.
-    std::string commentsToken;        // Only known from the post's own page.
 };
 
 struct PostPage {
