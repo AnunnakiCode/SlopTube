@@ -54,6 +54,11 @@ enum class Icon : std::uint8_t {
     ChevronDown,    // Opens a list ("Accounts").
     MoreVertical,   // ⋮ Actions of a video card.
     MoreHorizontal, // ••• Actions of a shelf tile or a list row.
+    Mix,            // ((▶)) Mix / radio badge and header icon.
+    ChevronUp,      // ^ Opens the Mix/playlist queue sheet.
+    Repeat,         // Loop toggle in queue sheet.
+    DragHandle,     // = Row handle in queue sheet.
+    Equalizer,      // Playing indicator bars on active queue thumbnail.
 };
 
 // Horizontal placement of wrapped text in its box. Natural follows the paragraph direction: left
