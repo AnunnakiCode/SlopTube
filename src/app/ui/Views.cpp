@@ -234,7 +234,10 @@ bool drawCard(Frame& frame, const Item& item, ImVec2 origin, float width, bool* 
                theme::kTextPrimary);
         const float subY = top + titleHeight + c.dp(4);
         if (innertube::isMix(item.id)) {
-            const std::string& sub = !item.channel.empty() ? item.channel : item.detail;
+            std::string_view sub = !item.channel.empty() ? item.channel : item.detail;
+            if (const auto sep = sub.find(kDetailSeparator); sep != std::string_view::npos) {
+                sub = sub.substr(0, sep);
+            }
             c.line({textX, subY}, textWidth, theme::kCaptionSize, theme::kTextSecondary, sub);
         } else {
             drawCompactMeta(frame, item, item.channel, {textX, subY}, textWidth);
