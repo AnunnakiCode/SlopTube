@@ -541,11 +541,18 @@ void App::openItem(Item item, VideoSource source) {
     case ItemKind::Video:
     case ItemKind::Short:
     case ItemKind::Live:
+        if (!source.isQueue && !m_stack.empty() && m_stack.back().route == Route::Playlist &&
+            source.feed == m_stack.back().feed) {
+            source.isQueue = true;
+            source.isMix = innertube::isMix(m_stack.back().argument);
+            source.title = m_stack.back().title;
+            source.playlistId = m_stack.back().argument;
+        }
         openVideo(item, std::move(source));
         break;
     case ItemKind::Playlist: {
         if (innertube::isMix(item.id)) {
-            openMix(item.id);
+            openMix(item.id, item.title);
             break;
         }
         Screen screen{.route = Route::Playlist, .argument = item.id, .title = item.title};
@@ -581,7 +588,15 @@ void App::openVideo(Item item, VideoSource source, bool recordHistory) {
         m_stack.pop_back();
     }
     const std::string id = item.id;
+    const bool sameQueue = m_watch.source.feed && m_watch.source.feed == source.feed;
+    const bool prevLoop = sameQueue ? m_watch.queueLoop : false;
+    Scroller prevQueueScroller = sameQueue ? m_watch.queueScroller : Scroller{};
+    if (m_sheet.kind == Sheet::Queue && !source.isQueue) {
+        m_sheet = SheetState{};
+    }
     m_watch = WatchState{.item = std::move(item), .source = std::move(source)};
+    m_watch.queueLoop = prevLoop;
+    m_watch.queueScroller = prevQueueScroller;
     if (auto local = m_downloads->localCaptions(id)) {
         m_subtitles->openLocal(id, std::move(*local));
     } else {
@@ -597,12 +612,12 @@ void App::openVideo(Item item, VideoSource source, bool recordHistory) {
     startPlayback(id);
 }
 
-void App::openMix(const std::string& playlistId) {
+void App::openMix(const std::string& playlistId, std::string title) {
     // Its first video plays with the mix as the list it came from, so "next" and autoplay go on
     // through the mix.
-    m_tasks.run([this, playlistId] {
+    m_tasks.run([this, playlistId, title = std::move(title)]() mutable {
         auto queue = m_api.mix(playlistId);
-        m_tasks.post([this, queue = std::move(queue)]() mutable {
+        m_tasks.post([this, playlistId, title = std::move(title), queue = std::move(queue)]() mutable {
             if (!queue) {
                 showToast(friendlyError(queue.error().message));
                 return;
@@ -610,7 +625,14 @@ void App::openMix(const std::string& playlistId) {
             auto feed = std::make_shared<Feed>();
             feed->loaded = true;
             feed->page = std::move(*queue);
-            openVideo(feed->page.items.front(), VideoSource{.feed = feed, .index = 0});
+            openVideo(feed->page.items.front(),
+                      VideoSource{.feed = feed,
+                                  .index = 0,
+                                  .isQueue = true,
+                                  .isMix = true,
+                                  .title = title.empty() ? std::string(tr(Text::MixDefaultTitle))
+                                                         : std::move(title),
+                                  .playlistId = playlistId});
         });
     });
 }
@@ -1075,7 +1097,14 @@ std::optional<std::pair<Item, VideoSource>> App::nextVideo() const {
             const Item& item = items[index];
             if ((item.kind == ItemKind::Video || item.kind == ItemKind::Live) &&
                 item.id != m_watch.item.id) {
-                return std::pair{item, VideoSource{.feed = feed, .index = index}};
+                VideoSource src{.feed = feed, .index = index};
+                if (feed == m_watch.source.feed && m_watch.source.isQueue) {
+                    src.isQueue = true;
+                    src.isMix = m_watch.source.isMix;
+                    src.title = m_watch.source.title;
+                    src.playlistId = m_watch.source.playlistId;
+                }
+                return std::pair{item, std::move(src)};
             }
         }
         return std::nullopt;
@@ -1091,6 +1120,11 @@ std::optional<std::pair<Item, VideoSource>> App::nextVideo() const {
         if (index < items.size()) {
             if (auto next = firstPlayable(feed, index + 1)) {
                 return next;
+            }
+            if (m_watch.source.isQueue && m_watch.queueLoop) {
+                if (auto wrapped = firstPlayable(feed, 0)) {
+                    return wrapped;
+                }
             }
         }
     }
@@ -2119,9 +2153,13 @@ void App::drawWatch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
 
     // Sheets cover everything below the player and take input first (top draw channel).
     ImDrawList* list = c.list();
-    const bool sheet = m_sheet.kind == Sheet::Comments || m_sheet.kind == Sheet::Description;
+    const bool sheet = m_sheet.kind == Sheet::Comments || m_sheet.kind == Sheet::Description ||
+                       m_sheet.kind == Sheet::Queue;
+    const bool sheetReady = m_sheet.kind == Sheet::Queue
+                                ? (m_watch.source.isQueue && m_watch.source.feed != nullptr)
+                                : m_watch.info.has_value();
     const bool blocked = m_touch.blocked();
-    if (sheet && m_watch.info) {
+    if (sheet && sheetReady) {
         list->ChannelsSplit(2);
         list->ChannelsSetCurrent(1);
         drawSheet(frame, belowVideo, max);
@@ -2130,6 +2168,10 @@ void App::drawWatch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
             m_touch.setBlocked(true);
         }
     }
+    const bool hasQueue = m_watch.source.isQueue && m_watch.source.feed != nullptr &&
+                          !m_watch.source.feed->page.items.empty();
+    const float barHeight = (hasQueue && !sheet) ? c.dp(58.0f) : 0.0f;
+    const ImVec2 feedMax{max.x, max.y - barHeight};
     const bool covered =
         sheet && m_sheet.closingAt < 0 && frame.time - m_sheet.openedAt > motion::kSheetDuration;
     if (!covered) {
@@ -2141,11 +2183,14 @@ void App::drawWatch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
         if (header.height == 0) {
             header.height = c.dp(theme::kTopBarHeight) * 4; // First frame estimate.
         }
-        drawFeed(frame, screen.feed, ItemStyle::Card, belowVideo, max, header);
+        drawFeed(frame, screen.feed, ItemStyle::Card, belowVideo, feedMax, header);
     }
     m_touch.setBlocked(blocked);
+    if (barHeight > 0.0f) {
+        drawQueueBar(frame, {min.x, feedMax.y}, max);
+    }
     drawPlayer(frame, min, {max.x, belowVideo.y});
-    if (sheet && m_watch.info) {
+    if (sheet && sheetReady) {
         list->ChannelsMerge();
     }
 }
