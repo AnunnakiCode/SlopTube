@@ -1117,9 +1117,19 @@ Page channelTab(Element root, std::optional<ChannelTab> tab) {
                              if (auto item = lockup(node)) {
                                  add(std::move(*item));
                              }
+                         } else if (!tab) {
+                             json::forEachKey(content, "backstagePostRenderer", [&](Element p) {
+                                 if (auto parsed = post(p); !parsed.id.empty()) {
+                                     parsed.feedAfter = page.items.size();
+                                     page.posts.push_back(std::move(parsed));
+                                 }
+                             });
                          }
                      },
                      {"header"});
+    if (!tab && page.posts.empty()) {
+        page.posts = posts(root).posts;
+    }
     json::forEachKey(root, "compactPlaylistRenderer",
                      [&](Element node) { add(compactPlaylist(node)); }, {"header"});
     if (page.items.empty()) {
