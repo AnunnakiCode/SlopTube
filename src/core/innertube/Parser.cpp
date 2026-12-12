@@ -393,11 +393,13 @@ Post post(Element node) {
 
 PostPage posts(Element root) {
     PostPage result;
-    json::forEachKey(root, "backstagePostRenderer", [&](Element node) {
+    const auto visitPost = [&](Element node) {
         if (auto parsed = post(node); !parsed.id.empty()) {
             result.posts.push_back(std::move(parsed));
         }
-    });
+    };
+    json::forEachKey(root, "backstagePostRenderer", visitPost);
+    json::forEachKey(root, "postRenderer", visitPost);
     // Outside the posts: the next page of a posts tab, or the comments of a post's own page.
     json::forEachKey(root, "continuationItemRenderer",
                      [&](Element node) {
@@ -1118,12 +1120,14 @@ Page channelTab(Element root, std::optional<ChannelTab> tab) {
                                  add(std::move(*item));
                              }
                          } else if (!tab) {
-                             json::forEachKey(content, "backstagePostRenderer", [&](Element p) {
+                             const auto visitHomePost = [&](Element p) {
                                  if (auto parsed = post(p); !parsed.id.empty()) {
                                      parsed.feedAfter = page.items.size();
                                      page.posts.push_back(std::move(parsed));
                                  }
-                             });
+                             };
+                             json::forEachKey(content, "backstagePostRenderer", visitHomePost);
+                             json::forEachKey(content, "postRenderer", visitHomePost);
                          }
                      },
                      {"header"});
