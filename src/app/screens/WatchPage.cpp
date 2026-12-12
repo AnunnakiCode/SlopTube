@@ -849,13 +849,13 @@ void App::drawDescriptionSheet(Frame& frame, ImVec2 min, ImVec2 max) {
 // --- Mix / Playlist queue bar & sheet -------------------------------------------------------------
 
 void App::drawQueueBar(Frame& frame, ImVec2 min, ImVec2 max) {
-    constexpr ImU32 kQueuePurple = IM_COL32(0x21, 0x19, 0x2b, 0xff);
+    constexpr ImU32 kBarBg = IM_COL32(0x16, 0x16, 0x1a, 0xe8);
+    constexpr float kBarRadius = 14.0f;
     const Canvas& c = frame.canvas;
     const Canvas medium = c.with(Weight::Medium);
-    c.list()->AddRectFilled(min, max, kQueuePurple, c.dp(theme::kSheetRadius),
-                            ImDrawFlags_RoundCornersTop);
-    c.list()->AddLine({min.x, min.y}, {max.x, min.y}, IM_COL32(0xff, 0xff, 0xff, 0x18), c.dp(1));
-    drawPressed(frame, min, max, theme::kSheetRadius);
+    c.list()->AddRectFilled(min, max, kBarBg, c.dp(kBarRadius));
+    c.list()->AddRect(min, max, IM_COL32(0xff, 0xff, 0xff, 0x1a), c.dp(kBarRadius), 0, c.dp(1));
+    drawPressed(frame, min, max, kBarRadius);
 
     const float centerY = (min.y + max.y) * 0.5f;
     c.icon(Icon::Mix, {min.x + c.dp(24), centerY}, 20, theme::kTextPrimary);
@@ -890,7 +890,7 @@ void App::drawQueueBar(Frame& frame, ImVec2 min, ImVec2 max) {
 }
 
 void App::drawQueueSheet(Frame& frame, ImVec2 min, ImVec2 max) {
-    constexpr ImU32 kQueuePurple = IM_COL32(0x21, 0x19, 0x2b, 0xff);
+    constexpr ImU32 kQueueHighlight = IM_COL32(0x11, 0x16, 0x2c, 0xff);
     if (!m_watch.source.feed) {
         return;
     }
@@ -901,7 +901,7 @@ void App::drawQueueSheet(Frame& frame, ImVec2 min, ImVec2 max) {
     const float width = max.x - min.x;
     const float row = c.dp(kRowHeight);
     const auto& feed = m_watch.source.feed;
-    const auto& items = feed->page.items;
+    auto& items = feed->page.items;
 
     std::size_t activeIndex = 0;
     for (std::size_t i = 0; i < items.size(); ++i) {
@@ -954,38 +954,84 @@ void App::drawQueueSheet(Frame& frame, ImVec2 min, ImVec2 max) {
     // Scrollable queue track list.
     const ImVec2 listMin{min.x, listTop};
     const bool canRate = m_watch.info && m_watch.info->likesAllowed;
-    const float normalRowH = c.dp(88);
-    const float activeRowH = canRate ? c.dp(114) : normalRowH;
+    const float normalRowH = c.dp(104);
+    const float activeRowH = canRate ? c.dp(118) : normalRowH;
+    const auto rowHeightFor = [&](std::size_t idx) {
+        return items[idx].id == m_watch.item.id ? activeRowH : normalRowH;
+    };
     float totalHeight = c.dp(8);
     for (std::size_t i = 0; i < items.size(); ++i) {
-        totalHeight += (items[i].id == m_watch.item.id) ? activeRowH : normalRowH;
+        totalHeight += rowHeightFor(i);
     }
 
-    m_watch.queueScroller.update(frame.touch, listMin, max, totalHeight, frame.seconds, c.dp(1));
-    frame.animating |= m_watch.queueScroller.moving();
+    // Drag on the left '=' handle to reorder tracks in the Mix/playlist.
+    if (frame.touch.dragging()) {
+        if (!m_watch.queueDragIndex &&
+            frame.touch.startedIn({min.x, listTop}, {min.x + c.dp(38), max.y})) {
+            float scanY = listTop + c.dp(4) - m_watch.queueScroller.offset();
+            const float startY = frame.touch.start().y;
+            for (std::size_t i = 0; i < items.size(); ++i) {
+                const float h = rowHeightFor(i);
+                if (startY >= scanY && startY < scanY + h) {
+                    m_watch.queueDragIndex = i;
+                    break;
+                }
+                scanY += h;
+            }
+        }
+        if (m_watch.queueDragIndex && *m_watch.queueDragIndex < items.size()) {
+            const std::size_t dragIdx = *m_watch.queueDragIndex;
+            float dragY = listTop + c.dp(4) - m_watch.queueScroller.offset();
+            for (std::size_t i = 0; i < dragIdx; ++i) {
+                dragY += rowHeightFor(i);
+            }
+            const float dragH = rowHeightFor(dragIdx);
+            const float posY = frame.touch.position().y;
+            if (dragIdx > 0 && posY < dragY) {
+                std::swap(items[dragIdx], items[dragIdx - 1]);
+                m_watch.queueDragIndex = dragIdx - 1;
+            } else if (dragIdx + 1 < items.size() && posY > dragY + dragH) {
+                std::swap(items[dragIdx], items[dragIdx + 1]);
+                m_watch.queueDragIndex = dragIdx + 1;
+            }
+        }
+    } else {
+        m_watch.queueDragIndex.reset();
+    }
+
+    if (!m_watch.queueDragIndex) {
+        m_watch.queueScroller.update(frame.touch, listMin, max, totalHeight, frame.seconds,
+                                     c.dp(1));
+    }
+    frame.animating |= m_watch.queueScroller.moving() || m_watch.queueDragIndex.has_value();
 
     c.list()->PushClipRect(listMin, max, true);
     float y = listTop + c.dp(4) - m_watch.queueScroller.offset();
-    const float thumbW = c.dp(116);
+    const float thumbW = c.dp(156);
     const float thumbH = thumbW * theme::kAspect16x9;
     for (std::size_t i = 0; i < items.size(); ++i) {
         const innertube::Item& item = items[i];
         const bool isCurrent = item.id == m_watch.item.id;
+        const bool isDragging = m_watch.queueDragIndex && *m_watch.queueDragIndex == i;
         const float rowH = isCurrent ? activeRowH : normalRowH;
         const ImVec2 rowMin{min.x, y};
         const ImVec2 rowMax{max.x, y + rowH};
         if (rowMax.y >= listTop && rowMin.y < max.y) {
-            if (isCurrent) {
-                c.rect(rowMin, rowMax, kQueuePurple);
+            if (isDragging) {
+                c.rect(rowMin, rowMax, IM_COL32(0x28, 0x2a, 0x3a, 0xff));
+            } else if (isCurrent) {
+                c.rect(rowMin, rowMax, kQueueHighlight);
             }
-            drawPressed(frame, rowMin, rowMax);
+            if (!m_watch.queueDragIndex) {
+                drawPressed(frame, rowMin, rowMax);
+            }
 
-            const float thumbTop = y + c.dp(10);
-            const ImVec2 thumbMin{min.x + c.dp(34), thumbTop};
+            const float thumbTop = y + c.dp(8);
+            const ImVec2 thumbMin{min.x + c.dp(30), thumbTop};
             const ImVec2 thumbMax{thumbMin.x + thumbW, thumbTop + thumbH};
-            c.icon(Icon::DragHandle, {min.x + c.dp(17), thumbTop + thumbH * 0.5f}, 14,
+            c.icon(Icon::DragHandle, {min.x + c.dp(15), thumbTop + thumbH * 0.5f}, 14,
                    theme::kTextSecondary);
-            drawThumbnail(frame, imageUrl(item), thumbMin, thumbMax, 6.0f);
+            drawThumbnail(frame, imageUrl(item), thumbMin, thumbMax, 8.0f);
 
             if (isCurrent) {
                 const float padX = c.dp(6);
@@ -1042,7 +1088,8 @@ void App::drawQueueSheet(Frame& frame, ImVec2 min, ImVec2 max) {
                 later([this, item] { openItemActions(item); });
                 actionHandled = true;
             }
-            if (!actionHandled && tappedWithin(frame, rowMin, rowMax, listMin, max) &&
+            if (!actionHandled && !m_watch.queueDragIndex &&
+                tappedWithin(frame, rowMin, rowMax, listMin, max) &&
                 !m_watch.queueScroller.moving()) {
                 later([this, item, feed, i] {
                     openVideo(item, VideoSource{.feed = feed,
