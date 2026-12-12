@@ -184,6 +184,65 @@ bool drawCard(Frame& frame, const Item& item, ImVec2 origin, float width, bool* 
     const CardMetrics metrics = cardMetrics(frame, width);
     drawPressed(frame, origin, {origin.x + width, origin.y + metrics.height});
 
+    if (item.kind == ItemKind::Playlist) {
+        const float gutter = c.dp(theme::kGutter);
+        const float stackTop = origin.y + c.dp(4);
+        c.list()->AddRectFilled({origin.x + gutter + c.dp(16), stackTop},
+                                {origin.x + width - gutter - c.dp(16), stackTop + c.dp(6)},
+                                IM_COL32(0x3a, 0x3a, 0x3a, 0xff), c.dp(6),
+                                ImDrawFlags_RoundCornersTop);
+        c.list()->AddRectFilled({origin.x + gutter + c.dp(8), stackTop + c.dp(5)},
+                                {origin.x + width - gutter - c.dp(8), stackTop + c.dp(12)},
+                                IM_COL32(0x5c, 0x5c, 0x5c, 0xff), c.dp(8),
+                                ImDrawFlags_RoundCornersTop);
+        const ImVec2 thumbMin{origin.x + gutter, stackTop + c.dp(10)};
+        const float thumbW = std::max(1.0f, width - gutter * 2.0f);
+        const ImVec2 thumbMax{origin.x + width - gutter, thumbMin.y + thumbW * theme::kAspect16x9};
+        drawThumbnail(frame, imageUrl(item), thumbMin, thumbMax, 10.0f);
+
+        if (innertube::isMix(item.id) || item.badge == "Mix") {
+            const Canvas label = c.with(theme::kLabelWeight);
+            const std::string_view mixText = tr(Text::MixBadge);
+            const ImVec2 extent = label.measure(theme::kCaptionSize, mixText);
+            const float padX = c.dp(6);
+            const float padY = c.dp(3);
+            const float iconSize = c.dp(14);
+            const float gap = c.dp(4);
+            const float pillW = padX * 2 + iconSize + gap + extent.x;
+            const float pillH = std::max(extent.y, iconSize) + padY * 2;
+            const ImVec2 bMax{thumbMax.x - c.dp(theme::kBadgeMargin),
+                              thumbMax.y - c.dp(theme::kBadgeMargin)};
+            const ImVec2 bMin{bMax.x - pillW, bMax.y - pillH};
+            c.rect(bMin, bMax, IM_COL32(0x0f, 0x0f, 0x0f, 0xd8), 4.0f);
+            c.icon(Icon::Mix, {bMin.x + padX + iconSize * 0.5f, (bMin.y + bMax.y) * 0.5f}, 14.0f,
+                   IM_COL32_WHITE);
+            label.text({bMin.x + padX + iconSize + gap, (bMin.y + bMax.y - extent.y) * 0.5f},
+                       theme::kCaptionSize, IM_COL32_WHITE, mixText);
+        } else {
+            drawBadge(frame, item.badge, thumbMax);
+        }
+
+        const float top = thumbMax.y + c.dp(10);
+        const float textX = origin.x + gutter;
+        const float menuX = origin.x + width - c.dp(22);
+        const float textWidth = std::max(1.0f, menuX - c.dp(kCardMenuGap) - textX);
+        const float titleHeight =
+            c.with(Weight::Bold)
+                .paragraph({textX, top}, textWidth, theme::kTitleSize, theme::kTextPrimary,
+                           item.title, static_cast<int>(kTitleLines));
+        c.icon(Icon::MoreVertical, {menuX, top + c.lineHeight(theme::kTitleSize) * 0.5f}, 20,
+               theme::kTextPrimary);
+        const float subY = top + titleHeight + c.dp(4);
+        if (innertube::isMix(item.id)) {
+            const std::string& sub = !item.channel.empty() ? item.channel : item.detail;
+            c.line({textX, subY}, textWidth, theme::kCaptionSize, theme::kTextSecondary, sub);
+        } else {
+            drawCompactMeta(frame, item, item.channel, {textX, subY}, textWidth);
+        }
+        const float target = c.dp(kIconTarget) * 0.5f;
+        return frame.touch.tapped({menuX - target, top - c.dp(8)}, {menuX + target, top + target * 2});
+    }
+
     const ImVec2 thumbnailMax{origin.x + width, origin.y + metrics.thumbnail};
     const std::string thumbUrl = imageUrl(item);
     drawThumbnail(frame, thumbUrl, origin, thumbnailMax, 0);
