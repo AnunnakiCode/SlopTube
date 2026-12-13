@@ -323,6 +323,24 @@ bool drawCard(Frame& frame, const Item& item, ImVec2 origin, float width, bool* 
                               1.6f * u);
         }
     }
+    if (!previewActive && item.kind == ItemKind::Video && !innertube::isMix(item.id)) {
+        float progress = item.watchProgress;
+        if (frame.watchProgress != nullptr && !item.id.empty()) {
+            if (const auto it = frame.watchProgress->find(item.id); it != frame.watchProgress->end()) {
+                progress = std::max(progress, it->second);
+            }
+        }
+        progress = std::clamp(progress, 0.0f, 1.0f);
+        if (progress > 0.0f) {
+            const float barH = c.dp(3.0f);
+            const float fillW = width * progress;
+            c.list()->AddRectFilled({origin.x, thumbnailMax.y - barH}, thumbnailMax,
+                                    IM_COL32(255, 255, 255, 70));
+            c.list()->AddRectFilled({origin.x, thumbnailMax.y - barH},
+                                    {origin.x + fillW, thumbnailMax.y},
+                                    IM_COL32(255, 0, 51, 255));
+        }
+    }
     drawBadge(frame, item.badge, thumbnailMax);
 
     // As measured on the official app: the avatar 12 dp from the edge and below the picture, the
@@ -404,6 +422,27 @@ void drawRow(Frame& frame, const Item& item, ImVec2 origin, float width) {
             theme::kLargeAvatarSize);
     } else {
         drawThumbnail(frame, imageUrl(item), thumbnailMin, thumbnailMax, theme::kCornerRadius);
+        if (item.kind == ItemKind::Video && !innertube::isMix(item.id)) {
+            float progress = item.watchProgress;
+            if (frame.watchProgress != nullptr && !item.id.empty()) {
+                if (const auto it = frame.watchProgress->find(item.id);
+                    it != frame.watchProgress->end()) {
+                    progress = std::max(progress, it->second);
+                }
+            }
+            progress = std::clamp(progress, 0.0f, 1.0f);
+            if (progress > 0.0f) {
+                const float barH = c.dp(3.0f);
+                const float fillW = (thumbnailMax.x - thumbnailMin.x) * progress;
+                c.list()->PushClipRect(thumbnailMin, thumbnailMax, true);
+                c.list()->AddRectFilled({thumbnailMin.x, thumbnailMax.y - barH}, thumbnailMax,
+                                        IM_COL32(255, 255, 255, 70));
+                c.list()->AddRectFilled({thumbnailMin.x, thumbnailMax.y - barH},
+                                        {thumbnailMin.x + fillW, thumbnailMax.y},
+                                        IM_COL32(255, 0, 51, 255));
+                c.list()->PopClipRect();
+            }
+        }
         drawBadge(frame, item.badge, thumbnailMax);
     }
 
@@ -844,6 +883,27 @@ std::optional<std::size_t> drawShelf(Frame& frame, Feed& feed, ImVec2 origin, fl
         const Item& item = feed.page.items[index];
         const ImVec2 thumbnailMax{x + tile, origin.y + tile * theme::kAspect16x9};
         drawThumbnail(frame, imageUrl(item), {x, origin.y}, thumbnailMax, theme::kCornerRadius);
+        if (item.kind == ItemKind::Video && !innertube::isMix(item.id)) {
+            float progress = item.watchProgress;
+            if (frame.watchProgress != nullptr && !item.id.empty()) {
+                if (const auto it = frame.watchProgress->find(item.id);
+                    it != frame.watchProgress->end()) {
+                    progress = std::max(progress, it->second);
+                }
+            }
+            progress = std::clamp(progress, 0.0f, 1.0f);
+            if (progress > 0.0f) {
+                const float barH = c.dp(3.0f);
+                const float fillW = tile * progress;
+                c.list()->PushClipRect({x, origin.y}, thumbnailMax, true);
+                c.list()->AddRectFilled({x, thumbnailMax.y - barH}, thumbnailMax,
+                                        IM_COL32(255, 255, 255, 70));
+                c.list()->AddRectFilled({x, thumbnailMax.y - barH},
+                                        {x + fillW, thumbnailMax.y},
+                                        IM_COL32(255, 0, 51, 255));
+                c.list()->PopClipRect();
+            }
+        }
         drawBadge(frame, item.badge, thumbnailMax);
         const float titleY = thumbnailMax.y + c.dp(kShelfTitleGap);
         float y = titleY;
