@@ -1284,6 +1284,37 @@ Result<Page> Api::mix(std::string_view playlistId) {
     return page;
 }
 
+Result<Api::VoteCounts> Api::voteCounts(std::string_view videoId) {
+    if (videoId.empty()) {
+        return fail("votes: empty videoId");
+    }
+    std::string url = "https://returnyoutubedislikeapi.com/votes?videoId=";
+    url += videoId;
+    http::Request request{
+        .method = http::Method::Get,
+        .url = std::move(url),
+        .retryOnStall = true,
+    };
+    auto response = m_http.send(request);
+    if (!response || !response->ok()) {
+        return fail("votes: request failed");
+    }
+    auto root = json::parse(response->body);
+    if (!root) {
+        return std::unexpected(root.error());
+    }
+    VoteCounts counts;
+    std::int64_t likes = -1;
+    std::int64_t dislikes = -1;
+    if (!(*root)["likes"].get_int64().get(likes)) {
+        counts.likes = likes;
+    }
+    if (!(*root)["dislikes"].get_int64().get(dislikes)) {
+        counts.dislikes = dislikes;
+    }
+    return counts;
+}
+
 Result<Watch> Api::watch(std::string_view videoId) {
     auto body = openBody();
     body.field("videoId", videoId);
