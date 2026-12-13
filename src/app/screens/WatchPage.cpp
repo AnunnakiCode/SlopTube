@@ -55,6 +55,28 @@ constexpr float kTeaserAvatarX = 14;     // dp from the card's left edge.
 constexpr float kTeaserTextX = 8.5f;     // dp from the avatar to the comment.
 constexpr float kCardTop = 16;           // dp from the action row to the comments card.
 
+std::string formatCompactCount(std::int64_t count) {
+    if (count < 0) {
+        return {};
+    }
+    if (count < 1000) {
+        return std::to_string(count);
+    }
+    const auto formatUnit = [](double value, char suffix) {
+        const std::int64_t tenths = static_cast<std::int64_t>(std::round(value * 10.0));
+        const std::int64_t whole = tenths / 10;
+        const std::int64_t frac = tenths % 10;
+        if (whole >= 100 || frac == 0) {
+            return std::to_string(whole) + suffix;
+        }
+        return std::to_string(whole) + '.' + std::to_string(frac) + suffix;
+    };
+    if (count < 1'000'000) {
+        return formatUnit(static_cast<double>(count) / 1000.0, 'K');
+    }
+    return formatUnit(static_cast<double>(count) / 1'000'000.0, 'M');
+}
+
 bool tappedWithin(Frame& frame, ImVec2 min, ImVec2 max, ImVec2 clipMin, ImVec2 clipMax) {
     return frame.touch.tapped({std::max(min.x, clipMin.x), std::max(min.y, clipMin.y)},
                               {std::min(max.x, clipMax.x), std::min(max.y, clipMax.y)});
@@ -169,7 +191,9 @@ float App::drawWatchHeader(Frame& frame, ImVec2 origin, float width) {
 
         // The icons, right to left from "more".
         float x = origin.x + width - c.dp(kActionsRight);
-        const auto action = [&](Icon icon, bool pop = false) {
+        constexpr float kCountTextSize = 11.0f;
+        const auto action = [&](Icon icon, bool pop = false, std::string_view subLabel = {},
+                                bool active = false) {
             const ImVec2 center{x, centerY};
             const float slot = c.dp(kActionsSpacing) * 0.5f;
             x -= c.dp(kActionsSpacing);
@@ -183,6 +207,12 @@ float App::drawWatchHeader(Frame& frame, ImVec2 origin, float width) {
                                              frame.time, m_watch.likePopAt, motion::kPopDuration))
                         : 1;
                 layer.end({}, 1, scale, center);
+            }
+            if (!subLabel.empty()) {
+                const float textWidth = c.measure(kCountTextSize, subLabel).x;
+                const ImU32 labelColor = active ? theme::kTextPrimary : theme::kTextSecondary;
+                c.text({center.x - textWidth * 0.5f, centerY + c.dp(theme::kIconSize * 0.5f + 1.0f)},
+                       kCountTextSize, labelColor, subLabel);
             }
             return frame.touch.tapped({center.x - slot, y}, {center.x + slot, y + height});
         };
@@ -200,12 +230,33 @@ float App::drawWatchHeader(Frame& frame, ImVec2 origin, float width) {
         }
         if (info && info->likesAllowed) {
             const bool disliked = info->rating == Rating::Dislike;
-            if (action(disliked ? Icon::ThumbDownFilled : Icon::ThumbDown, disliked)) {
-                rateVideo(toggled(info->rating, Rating::Dislike));
+            const std::string dislikeLabel =
+                m_watch.voteDislikes ? formatCompactCount(*m_watch.voteDislikes) : std::string();
+            if (action(disliked ? Icon::ThumbDownFilled : Icon::ThumbDown, disliked,
+                       dislikeLabel, disliked)) {
+                const Rating next = toggled(info->rating, Rating::Dislike);
+                if (m_session.signedIn() && m_watch.voteDislikes) {
+                    *m_watch.voteDislikes += (next == Rating::Dislike) ? 1 : -1;
+                    *m_watch.voteDislikes = std::max<std::int64_t>(0, *m_watch.voteDislikes);
+                }
+                if (m_session.signedIn() && info->rating == Rating::Like && m_watch.voteLikes) {
+                    *m_watch.voteLikes = std::max<std::int64_t>(0, *m_watch.voteLikes - 1);
+                }
+                rateVideo(next);
             }
             const bool liked = info->rating == Rating::Like;
-            if (action(liked ? Icon::ThumbUpFilled : Icon::ThumbUp, liked)) {
-                rateVideo(toggled(info->rating, Rating::Like));
+            const std::string likeLabel =
+                m_watch.voteLikes ? formatCompactCount(*m_watch.voteLikes) : std::string();
+            if (action(liked ? Icon::ThumbUpFilled : Icon::ThumbUp, liked, likeLabel, liked)) {
+                const Rating next = toggled(info->rating, Rating::Like);
+                if (m_session.signedIn() && m_watch.voteLikes) {
+                    *m_watch.voteLikes += (next == Rating::Like) ? 1 : -1;
+                    *m_watch.voteLikes = std::max<std::int64_t>(0, *m_watch.voteLikes);
+                }
+                if (m_session.signedIn() && info->rating == Rating::Dislike && m_watch.voteDislikes) {
+                    *m_watch.voteDislikes = std::max<std::int64_t>(0, *m_watch.voteDislikes - 1);
+                }
+                rateVideo(next);
             }
         }
         y += height + c.dp(kCardTop);
