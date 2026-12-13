@@ -737,6 +737,7 @@ void App::drawCommentsSheet(Frame& frame, ImVec2 min, ImVec2 max) {
                          tr(replies ? Text::AddReply : Text::AddComment))) {
         later([this] { submitComment(); });
     }
+    c.list()->AddLine({min.x, listTop - c.dp(1)}, {max.x, listTop - c.dp(1)}, theme::kDivider);
     // Rows clamp their hit boxes to the list's clip rectangle, so the header keeps its taps.
     drawCommentList(frame, list, {min.x, listTop}, max, !replies);
 
@@ -938,7 +939,7 @@ void App::drawQueueSheet(Frame& frame, ImVec2 min, ImVec2 max) {
     const bool repeatActive = m_watch.queueRepeat != WatchState::QueueRepeat::Off;
     const Icon repeatIcon =
         m_watch.queueRepeat == WatchState::QueueRepeat::One ? Icon::RepeatOne : Icon::Repeat;
-    c.icon(repeatIcon, loopCenter, 24, repeatActive ? theme::kTextPrimary : theme::kTextSecondary);
+    c.icon(repeatIcon, loopCenter, 26, repeatActive ? theme::kTextPrimary : theme::kTextSecondary);
     if (m_watch.queueRepeat == WatchState::QueueRepeat::All) {
         c.list()->AddCircleFilled({loopCenter.x, loopCenter.y + c.dp(12)}, c.dp(2.0f),
                                   theme::kTextPrimary);
@@ -961,7 +962,6 @@ void App::drawQueueSheet(Frame& frame, ImVec2 min, ImVec2 max) {
                    theme::kTextPrimary)) {
         later([this, item = m_watch.item] { openItemActions(item); });
     }
-    c.list()->AddLine({min.x, listTop - c.dp(1)}, {max.x, listTop - c.dp(1)}, theme::kDivider);
 
     // Scrollable queue track list.
     const ImVec2 listMin{min.x, listTop};
