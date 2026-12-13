@@ -26,6 +26,14 @@ bool App::watching() const {
 }
 
 void App::onStop() {
+    if (!m_watch.item.id.empty() && m_watch.item.kind == innertube::ItemKind::Video &&
+        m_trackingDurationSeconds > 0) {
+        const std::int64_t pos =
+            m_player.state() == media::PlayerState::Ended
+                ? m_trackingDurationSeconds
+                : std::max<std::int64_t>(0, m_player.positionUs() / 1'000'000);
+        recordWatchProgress(m_watch.item.id, pos, m_trackingDurationSeconds, true);
+    }
     if (!m_settings.backgroundPlay) {
         m_player.setPaused(true);
     }
