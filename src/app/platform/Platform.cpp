@@ -354,6 +354,43 @@ void Platform::share(std::string_view subject, std::string_view text) {
     }
 }
 
+void Platform::copyToClipboard(std::string_view text) {
+    const LocalFrame frame(m_env);
+    jobject activity = m_app->activity->clazz;
+    jobject clipboard = m_env->CallObjectMethod(
+        activity, method(m_env, activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;"),
+        m_env->NewStringUTF("clipboard"));
+    if (clipboard != nullptr) {
+        jclass clipDataClass = m_env->FindClass("android/content/ClipData");
+        jmethodID newPlainText = m_env->GetStaticMethodID(
+            clipDataClass, "newPlainText",
+            "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;");
+        jobject clip = m_env->CallStaticObjectMethod(
+            clipDataClass, newPlainText, m_env->NewStringUTF("SlopTube"), javaString(m_env, text));
+        if (clip != nullptr) {
+            jclass cmClass = m_env->FindClass("android/content/ClipboardManager");
+            jmethodID setPrimaryClip =
+                m_env->GetMethodID(cmClass, "setPrimaryClip", "(Landroid/content/ClipData;)V");
+            m_env->CallVoidMethod(clipboard, setPrimaryClip, clip);
+        }
+    }
+    if (m_env->ExceptionCheck()) {
+        m_env->ExceptionClear();
+    }
+}
+
+void Platform::showSelectableText(std::string_view title, std::string_view text) {
+    const LocalFrame frame(m_env);
+    jobject activity = m_app->activity->clazz;
+    m_env->CallVoidMethod(
+        activity,
+        method(m_env, activity, "showSelectableText", "(Ljava/lang/String;Ljava/lang/String;)V"),
+        javaString(m_env, title), javaString(m_env, text));
+    if (m_env->ExceptionCheck()) {
+        m_env->ExceptionClear();
+    }
+}
+
 void Platform::updatePlayback(const Playback& playback) {
     const LocalFrame frame(m_env);
     jobject activity = m_app->activity->clazz;
