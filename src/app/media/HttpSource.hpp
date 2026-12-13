@@ -63,6 +63,7 @@ public:
 
     void cancel() override;
     void setBriefReadAhead(bool brief) override;
+    [[nodiscard]] bool failed() const { return m_failed.load(); }
 
 private:
     using Block = std::string; // Response bodies are moved in without copying.
@@ -87,7 +88,7 @@ private:
     std::int64_t m_readBlock = 0;          // Block most recently requested by the extractor.
     std::int64_t m_lastBlock = -1;         // Index of the final block once known, else -1.
     std::atomic<bool> m_cancelled = false; // Also stops the prefetcher.
-    bool m_failed = false;
+    std::atomic<bool> m_failed = false;
     bool m_brief = false;
     std::thread m_prefetcher;
 };
