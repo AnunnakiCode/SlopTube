@@ -545,6 +545,7 @@ Result<Player> player(Element root) {
             .durationSeconds = json::integer(details, "/lengthSeconds"),
             .viewCount = json::integer(details, "/viewCount"),
             .description = std::string(json::string(details, "/shortDescription")),
+            .publishDate = std::string(json::string(root, "/microformat/playerMicroformatRenderer/publishDate").substr(0, 10)),
             .live = json::boolean(details, "/isLive"),
         };
     }
