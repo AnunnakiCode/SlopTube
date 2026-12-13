@@ -72,15 +72,19 @@ void App::drawSheet(Frame& frame, ImVec2 min, ImVec2 max) {
         }
     }
 
-    // Swipe down on the header to dismiss.
+    // Swipe or drag down on the header to dismiss.
     const ImVec2 header{max.x, min.y + c.dp(kSheetHeaderHeight)};
     float drag = 0;
-    if (frame.touch.dragging() && frame.touch.startedIn(min, header)) {
+    if (m_sheet.closingAt < 0 && frame.touch.dragging() && frame.touch.startedIn(min, header)) {
         drag = std::max(0.0f, frame.touch.position().y - frame.touch.start().y);
-    } else if (frame.touch.flingVelocity() && frame.touch.startedIn(min, header) &&
-               frame.touch.position().y - frame.touch.start().y > c.dp(kDismissDrag)) {
+    } else if (m_sheet.closingAt < 0 && frame.touch.startedIn(min, header) &&
+               ((frame.touch.flingVelocity() &&
+                 frame.touch.position().y - frame.touch.start().y > c.dp(kDismissDrag)) ||
+                m_sheet.dragOffset > (max.y - min.y) * 0.35f)) {
         closeSheet();
     }
+    m_sheet.dragOffset = drag;
+    m_sheet.shown = shown;
 
     motion::Layer layer(c.list());
     const float height = max.y + (modal ? m_insets.bottom : 0) - min.y;
