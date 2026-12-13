@@ -32,12 +32,14 @@ public:
     void setOffset(float offset) {
         m_offset = offset;
         m_velocity = 0;
+        m_carryVelocity = 0;
     }
 
 private:
     Axis m_axis = Axis::Vertical;
     float m_offset = 0;
-    float m_velocity = 0; // px/s along the axis, positive moves content forward.
+    float m_velocity = 0;      // px/s along the axis, positive moves content forward.
+    float m_carryVelocity = 0; // Momentum kept across consecutive flings in the same direction.
     bool m_tracking = false;
 };
 
