@@ -162,7 +162,10 @@ private:
     auth::Session& m_session;
     Locale m_locale;
     std::mutex m_visitorMutex;
+    [[nodiscard]] std::string fetchVisionOsVisitorData();
+
     std::string m_visitorData;
+    std::string m_visionOsVisitorData;
     std::mutex m_subsScanMutex;
     std::mutex m_subsCacheMutex;
     Page m_cachedSubsPage;
