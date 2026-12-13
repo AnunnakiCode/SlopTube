@@ -101,7 +101,7 @@ constexpr std::array kProfiles{
 // Without a PO token, TV refuses playback and the ANDROID, ANDROID_VR and IOS adaptive streams
 // (direct URLs and SABR alike) stop after the first minute of media. VISIONOS serves complete
 // adaptive streams but needs visitorData, so ANDROID's progressive 360p stream backs it up.
-constexpr std::array kPlayerOrder{ClientKind::VisionOs, ClientKind::Android};
+constexpr std::array kPlayerOrder{ClientKind::VisionOs, ClientKind::Android, ClientKind::AndroidVr};
 
 std::string expandUserAgent(const ClientProfile& profile) {
     const std::array<std::pair<std::string_view, std::string_view>, 3> tokens{{
