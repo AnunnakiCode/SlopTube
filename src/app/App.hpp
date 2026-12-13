@@ -276,6 +276,8 @@ private:
         Sheet kind = Sheet::None;
         double openedAt = 0;
         double closingAt = -1; // Set while sliding out.
+        float dragOffset = 0;  // Live vertical drag offset (px).
+        float shown = 0;       // Current 0..1 open fraction from drawSheet.
 
         // Account and save sheets cover the screen with a scrim and size to their content.
         [[nodiscard]] bool modal() const {
