@@ -263,6 +263,15 @@ private:
         std::optional<innertube::Comment> replyParent;
         Scroller descriptionScroller;
         float descriptionHeight = 0;    // Measured on the previous frame.
+        bool descSelecting = false;
+        std::size_t descSelStart = 0;
+        std::size_t descSelEnd = 0;
+        enum class DescDragHandle : std::uint8_t { None, Start, End };
+        DescDragHandle descDragHandle = DescDragHandle::None;
+        bool descLongPressHandled = false;
+        bool descMenuExpanded = false;
+        ImVec2 descStartHandleCenter{};
+        ImVec2 descEndHandleCenter{};
         double endedAt = -1;            // The video ended: the autoplay countdown runs from here.
         bool autoplayCancelled = false; // The countdown was cancelled for this video.
         std::shared_ptr<LiveChat> chat; // Live streams: shown in place of the comments teaser.
