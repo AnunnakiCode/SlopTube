@@ -34,7 +34,7 @@ constexpr float kShadowOffset = 1;   // dp, drop shadow keeping white glyphs leg
 constexpr ImU32 kShadow = IM_COL32(0, 0, 0, 0x70);
 constexpr float kChannelAvatar = 32; // dp
 constexpr float kScrimHeight = 0.4f; // Fraction of the page covered by the bottom scrim.
-constexpr float kSheetTop = 0.3f;    // Fraction of the page above the comments and description.
+constexpr float kSheetTop = 0.36f;   // Fraction of the page above the comments and description.
 constexpr float kProgressHeight = 2; // dp
 constexpr int kPosterWidth = 720;    // px
 constexpr int kShortTitleLines = 2;
@@ -328,37 +328,32 @@ void App::drawShorts(Frame& frame, ImVec2 min, ImVec2 max) {
         loadMore(feed);
     }
 
-    float sheetShown = 0.0f;
-    if (sheet) {
-        sheetShown = motion::easeOutCubic(
-            motion::progress(frame.time, m_sheet.openedAt, motion::kSheetDuration));
-        if (m_sheet.closingAt >= 0) {
-            const float closing =
-                motion::progress(frame.time, m_sheet.closingAt, motion::kSheetDuration);
-            sheetShown = std::min(sheetShown, 1.0f - motion::easeInOutCubic(closing));
-        }
-        if (sheetShown > 0.0f && sheetShown < 1.0f) {
-            frame.animating = true;
-        }
-    }
+    const float sheetShown = sheet ? m_sheet.shown : 0.0f;
 
-    if (sheet && sheetShown > 0.0f) {
-        const float previewTop = min.y + m_insets.top + c.dp(6.0f);
-        const float previewBottom = sheetMin.y - c.dp(10.0f);
+    const float sheetH = max.y - sheetMin.y;
+    const float dragFrac =
+        (sheet && sheetH > 0.0f && m_sheet.closingAt < 0)
+            ? std::clamp(m_sheet.dragOffset / sheetH, 0.0f, 1.0f)
+            : 0.0f;
+    const float effectiveShown = std::clamp(sheetShown * (1.0f - dragFrac), 0.0f, 1.0f);
+
+    if (sheet && effectiveShown > 0.0f) {
+        const float previewTop = min.y + m_insets.top;
+        const float previewBottom = sheetMin.y;
         const float previewH = std::max(c.dp(60.0f), previewBottom - previewTop);
         const float previewW = previewH * (9.0f / 16.0f);
         const ImVec2 previewMin{(min.x + max.x - previewW) * 0.5f, previewTop};
         const ImVec2 previewMax{previewMin.x + previewW, previewBottom};
         const ImVec2 drawMin{
-            min.x + (previewMin.x - min.x) * sheetShown,
-            min.y + (previewMin.y - min.y) * sheetShown,
+            min.x + (previewMin.x - min.x) * effectiveShown,
+            min.y + (previewMin.y - min.y) * effectiveShown,
         };
         const ImVec2 drawMax{
-            max.x + (previewMax.x - max.x) * sheetShown,
-            max.y + (previewMax.y - max.y) * sheetShown,
+            max.x + (previewMax.x - max.x) * effectiveShown,
+            max.y + (previewMax.y - max.y) * effectiveShown,
         };
         list->PushClipRect(drawMin, drawMax, true);
-        drawShort(frame, items[state.index], true, drawMin, drawMax, sheetShown > 0.05f);
+        drawShort(frame, items[state.index], true, drawMin, drawMax, effectiveShown > 0.05f);
         list->PopClipRect();
         if (m_sheet.closingAt < 0 && frame.touch.tapped({min.x, min.y}, {max.x, sheetMin.y})) {
             later([this] { closeSheet(); });
