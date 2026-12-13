@@ -206,6 +206,7 @@ struct VideoDetails {
     std::int64_t durationSeconds = 0;
     std::int64_t viewCount = 0;
     std::string description;
+    std::string publishDate;
     bool live = false; // Broadcasting now: no duration, streams are segments of the live edge.
 };
 
