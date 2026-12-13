@@ -1849,10 +1849,18 @@ Result<Player> Api::player(std::string_view videoId) {
     std::string failures;
 
     for (const auto client : playerFallbackOrder()) {
-        bool hadVisitor = false;
-        {
-            const std::scoped_lock lock(m_visitorMutex);
-            hadVisitor = !m_visitorData.empty();
+        if (client == ClientKind::VisionOs) {
+            bool hasVisionVisitor = false;
+            {
+                const std::scoped_lock lock(m_visitorMutex);
+                hasVisionVisitor = !m_visionOsVisitorData.empty();
+            }
+            if (!hasVisionVisitor) {
+                if (auto fresh = fetchVisionOsVisitorData(); !fresh.empty()) {
+                    const std::scoped_lock lock(m_visitorMutex);
+                    m_visionOsVisitorData = std::move(fresh);
+                }
+            }
         }
         auto tryClient = [&]() -> Result<Player> {
             auto body = openBody();
@@ -1874,13 +1882,13 @@ Result<Player> Api::player(std::string_view videoId) {
         };
 
         auto parsed = tryClient();
-        if (!parsed && client == ClientKind::VisionOs && !hadVisitor) {
-            bool nowHasVisitor = false;
-            {
-                const std::scoped_lock lock(m_visitorMutex);
-                nowHasVisitor = !m_visitorData.empty();
-            }
-            if (nowHasVisitor) {
+        if (!parsed && client == ClientKind::VisionOs) {
+            // Refresh VisionOS visitorData via visitor_id in case the cached one was rate-limited.
+            if (auto fresh = fetchVisionOsVisitorData(); !fresh.empty()) {
+                {
+                    const std::scoped_lock lock(m_visitorMutex);
+                    m_visionOsVisitorData = std::move(fresh);
+                }
                 parsed = tryClient();
             }
         }
@@ -2274,12 +2282,63 @@ Result<json::Element> Api::checked(Endpoint endpoint, ClientKind client, json::W
     return root;
 }
 
+std::string Api::fetchVisionOsVisitorData() {
+    const auto& profile = clientProfile(ClientKind::VisionOs);
+    auto body = openBody();
+    body.beginObject("context")
+        .beginObject("client")
+        .field("clientName", profile.name)
+        .field("clientVersion", profile.version)
+        .field("clientScreen", "WATCH")
+        .field("platform", "MOBILE")
+        .field("deviceMake", profile.deviceMake)
+        .field("deviceModel", profile.deviceModel)
+        .field("osName", profile.osName)
+        .field("osVersion", profile.osVersion)
+        .field("hl", m_locale.language)
+        .field("gl", m_locale.region)
+        .field("utcOffsetMinutes", std::int64_t{0})
+        .endObject()
+        .beginObject("request")
+        .beginArray("internalExperimentFlags")
+        .endArray()
+        .field("useSsl", true)
+        .endObject()
+        .beginObject("user")
+        .field("lockedSafetyMode", false)
+        .endObject()
+        .endObject()
+        .endObject();
+
+    http::Request request{
+        .method = http::Method::Post,
+        .url = std::string(kBaseUrl) + "visitor_id" + std::string(kQuery),
+        .headers =
+            {
+                std::string(http::kJsonContentType),
+                "User-Agent: " + userAgent(ClientKind::VisionOs),
+                "X-Goog-Api-Format-Version: 2",
+            },
+        .body = body.take(),
+        .retryOnStall = true,
+    };
+    auto response = m_http.send(request);
+    if (!response) {
+        return {};
+    }
+    auto root = json::parse(response->body);
+    if (!root) {
+        return {};
+    }
+    return std::string(parser::visitorData(*root));
+}
+
 Result<json::Element> Api::post(Endpoint endpoint, ClientKind client, json::Writer body) {
     const auto& profile = clientProfile(client);
     std::string visitorData;
     {
         const std::scoped_lock lock(m_visitorMutex);
-        visitorData = m_visitorData;
+        visitorData = (client == ClientKind::VisionOs) ? m_visionOsVisitorData : m_visitorData;
     }
 
     body.beginObject("context").beginObject("client");
@@ -2297,30 +2356,48 @@ Result<json::Element> Api::post(Endpoint endpoint, ClientKind client, json::Writ
         body.field("androidSdkVersion", std::int64_t{profile.androidSdkVersion});
     }
     if (client == ClientKind::VisionOs) {
-        body.field("clientScreen", "WATCH").field("platform", "MOBILE");
+        body.field("clientScreen", "WATCH")
+            .field("platform", "MOBILE")
+            .field("utcOffsetMinutes", std::int64_t{0});
     }
     if (!visitorData.empty()) {
         body.field("visitorData", visitorData);
     }
-    body.endObject().endObject().endObject();
+    body.endObject();
+    if (client == ClientKind::VisionOs) {
+        body.beginObject("request")
+            .beginArray("internalExperimentFlags")
+            .endArray()
+            .field("useSsl", true)
+            .endObject()
+            .beginObject("user")
+            .field("lockedSafetyMode", false)
+            .endObject();
+    }
+    body.endObject().endObject();
+
+    std::vector<std::string> headers{
+        std::string(http::kJsonContentType),
+        "User-Agent: " + userAgent(client),
+    };
+    if (client == ClientKind::VisionOs) {
+        headers.push_back("X-Goog-Api-Format-Version: 2");
+    } else {
+        headers.push_back("X-YouTube-Client-Name: " + std::to_string(profile.id));
+        headers.push_back("X-YouTube-Client-Version: " + std::string(profile.version));
+        if (!visitorData.empty()) {
+            headers.push_back("X-Goog-Visitor-Id: " + visitorData);
+        }
+    }
 
     http::Request request{
         .method = http::Method::Post,
         .url = std::string(kBaseUrl) + std::string(kEndpointPaths[std::to_underlying(endpoint)]) +
                std::string(kQuery),
-        .headers =
-            {
-                std::string(http::kJsonContentType),
-                "User-Agent: " + userAgent(client),
-                "X-YouTube-Client-Name: " + std::to_string(profile.id),
-                "X-YouTube-Client-Version: " + std::string(profile.version),
-            },
+        .headers = std::move(headers),
         .body = body.take(),
         .retryOnStall = isRead(endpoint),
     };
-    if (!visitorData.empty()) {
-        request.headers.push_back("X-Goog-Visitor-Id: " + visitorData);
-    }
     if (profile.acceptsOAuth && m_session.signedIn()) {
         auto authorization = m_session.authorization();
         if (!authorization) {
@@ -2343,7 +2420,11 @@ Result<json::Element> Api::post(Endpoint endpoint, ClientKind client, json::Writ
     if (visitorData.empty()) {
         if (const auto assigned = parser::visitorData(*root); !assigned.empty()) {
             const std::scoped_lock lock(m_visitorMutex);
-            m_visitorData = assigned;
+            if (client == ClientKind::VisionOs) {
+                m_visionOsVisitorData = assigned;
+            } else {
+                m_visitorData = assigned;
+            }
         }
     }
     return root;
