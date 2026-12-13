@@ -255,6 +255,8 @@ private:
         std::optional<innertube::Watch> info;
         float headerHeight = 0; // Measured on the previous frame.
         double likePopAt = -1;
+        std::optional<std::int64_t> voteLikes;
+        std::optional<std::int64_t> voteDislikes;
         bool newestFirst = false;
         std::shared_ptr<CommentList> comments;
         std::shared_ptr<CommentList> replies; // Replies view of the comments sheet, if open.
