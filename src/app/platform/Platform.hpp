@@ -54,6 +54,8 @@ public:
     void openYouTubeLogin(std::string_view startUrl = {}, std::string_view userCode = {});
     // Opens the system share sheet for a plain-text message (a video link).
     void share(std::string_view subject, std::string_view text);
+    void copyToClipboard(std::string_view text);
+    void showSelectableText(std::string_view title, std::string_view text);
     // System feedback (long press, context click) follows the user's touch feedback setting;
     // the others go to the vibrator, as in the official app.
     void haptic(Haptic haptic);
