@@ -670,6 +670,25 @@ void App::applyWatch(const std::string& videoId, innertube::Watch watch) {
     m_watch.comments = std::make_shared<CommentList>();
     loadComments(m_watch.comments, watch.commentsToken);
     m_watch.info = std::move(watch);
+    m_watch.voteLikes.reset();
+    m_watch.voteDislikes.reset();
+    m_tasks.run([this, videoId] {
+        auto counts = m_api.voteCounts(videoId);
+        if (!counts) {
+            return;
+        }
+        m_tasks.post([this, videoId, counts = *counts] {
+            if (m_watch.item.id != videoId) {
+                return;
+            }
+            if (counts.likes >= 0) {
+                m_watch.voteLikes = counts.likes;
+            }
+            if (counts.dislikes >= 0) {
+                m_watch.voteDislikes = counts.dislikes;
+            }
+        });
+    });
 }
 
 void App::loadStoryboard(const std::string& videoId) {
