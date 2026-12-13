@@ -940,26 +940,16 @@ void App::drawQueueSheet(Frame& frame, ImVec2 min, ImVec2 max) {
     const Icon repeatIcon =
         m_watch.queueRepeat == WatchState::QueueRepeat::One ? Icon::RepeatOne : Icon::Repeat;
     c.icon(repeatIcon, loopCenter, 26, repeatActive ? theme::kTextPrimary : theme::kTextSecondary);
-    if (m_watch.queueRepeat == WatchState::QueueRepeat::All) {
-        c.list()->AddCircleFilled({loopCenter.x, loopCenter.y + c.dp(12)}, c.dp(2.0f),
-                                  theme::kTextPrimary);
-    }
     if (frame.touch.tapped({min.x + c.dp(4), controlsTop},
                            {min.x + c.dp(50), controlsTop + c.dp(40)})) {
-        switch (m_watch.queueRepeat) {
-        case WatchState::QueueRepeat::Off:
-            m_watch.queueRepeat = WatchState::QueueRepeat::All;
-            break;
-        case WatchState::QueueRepeat::All:
-            m_watch.queueRepeat = WatchState::QueueRepeat::One;
-            break;
-        case WatchState::QueueRepeat::One:
-            m_watch.queueRepeat = WatchState::QueueRepeat::Off;
-            break;
-        }
+        m_watch.queueRepeat = m_watch.queueRepeat == WatchState::QueueRepeat::One
+                                  ? WatchState::QueueRepeat::Off
+                                  : WatchState::QueueRepeat::One;
     }
-    if (iconButton(frame, Icon::MoreVertical, {max.x - row * 0.5f, controlsCenterY},
-                   theme::kTextPrimary)) {
+    const float headerMenuX = max.x - c.dp(20);
+    c.icon(Icon::MoreVertical, {headerMenuX, controlsCenterY}, 18, theme::kTextPrimary);
+    if (frame.touch.tapped({headerMenuX - c.dp(20), controlsTop},
+                           {max.x, controlsTop + c.dp(40)})) {
         later([this, item = m_watch.item] { openItemActions(item); });
     }
 
