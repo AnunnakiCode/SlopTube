@@ -117,6 +117,8 @@ void drawThumbnail(Frame& frame, const std::string& url, ImVec2 min, ImVec2 max,
 // Duration (or "LIVE") overlay in the bottom-right corner of a thumbnail ending at
 // `thumbnailMax`; nothing for empty text.
 void drawDurationBadge(Frame& frame, std::string_view text, ImVec2 thumbnailMax);
+void drawWatchProgress(Frame& frame, const innertube::Item& item, ImVec2 thumbnailMin,
+                       ImVec2 thumbnailMax, float roundingDp = 0.0f);
 
 // Round channel avatar from `url`, or a coloured initial while it is unknown or loading.
 void drawAvatar(Frame& frame, const std::string& url, std::string_view name, ImVec2 center,
