@@ -418,4 +418,39 @@ protected void onActivityResult(int request, int result, Intent data) {
             }
         });
     }
+
+    public void showSelectableText(final String title, final String text) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            final float density = getResources().getDisplayMetrics().density;
+            final int padH = Math.round(20 * density);
+            final int padV = Math.round(14 * density);
+
+            final android.widget.TextView body = new android.widget.TextView(this);
+            body.setText(text);
+            body.setTextIsSelectable(true);
+            body.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15);
+            body.setTextColor(0xFFF1F1F1);
+            body.setLineSpacing(0f, 1.25f);
+            body.setPadding(padH, padV, padH, padV);
+
+            final android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+            scroll.addView(body);
+
+            new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle(title)
+                    .setView(scroll)
+                    .setPositiveButton("Copiar todo", (d, w) -> {
+                        final android.content.ClipboardManager cm =
+                                (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("SlopTube", text));
+                        }
+                    })
+                    .setNegativeButton("Cerrar", null)
+                    .show();
+        });
+    }
 }
