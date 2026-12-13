@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 namespace sloptube::app::media {
 class VideoSurface;
@@ -42,6 +43,7 @@ struct Frame {
     float seconds = 0;      // Duration of the previous frame.
     bool animating = false; // Set by views that need another frame soon.
     const CardPreview* preview = nullptr;
+    const std::unordered_map<std::string, float>* watchProgress = nullptr;
 
     [[nodiscard]] float dp(float value) const { return canvas.dp(value); }
 };
