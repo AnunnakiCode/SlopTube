@@ -873,7 +873,22 @@ void App::drawDescriptionSheet(Frame& frame, ImVec2 min, ImVec2 max) {
         stripSuffix(info.views, {" de visualizaciones", " visualizaciones", " views", " view"});
     std::string dateStat = info.date;
     std::string dateSub;
-    if (std::string_view(dateStat).starts_with("hace ")) {
+    std::string fullDate = info.date;
+    if (m_watch.details && m_watch.details->publishDate.size() >= 10) {
+        const std::string_view iso(m_watch.details->publishDate);
+        if (iso[4] == '-' && iso[7] == '-') {
+            static constexpr std::array<std::string_view, 12> kMonths{
+                "ene", "feb", "mar", "abr", "may", "jun",
+                "jul", "ago", "sep", "oct", "nov", "dic"};
+            const int month = std::stoi(std::string(iso.substr(5, 2)));
+            const int day = std::stoi(std::string(iso.substr(8, 2)));
+            if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+                dateStat = std::string(iso.substr(0, 4));
+                dateSub = std::to_string(day) + " " + std::string(kMonths[static_cast<std::size_t>(month - 1)]);
+                fullDate = dateSub + " " + dateStat;
+            }
+        }
+    } else if (std::string_view(dateStat).starts_with("hace ")) {
         dateStat.erase(0, 5);
         dateSub = "Atrás";
     }
@@ -914,7 +929,7 @@ void App::drawDescriptionSheet(Frame& frame, ImVec2 min, ImVec2 max) {
     // 3 single-line stat columns: Likes, Views, Time/Date.
     const std::array<std::pair<std::string_view, std::string_view>, 3> facts{{
         {likeStat, tr(Text::Likes)},
-        {viewStat, tr(Text::Views)},
+        {viewStat, "Vistas"},
         {dateStat, dateSub},
     }};
     const float column = (width - gutter * 2) / static_cast<float>(facts.size());
@@ -942,8 +957,21 @@ void App::drawDescriptionSheet(Frame& frame, ImVec2 min, ImVec2 max) {
     const ImVec2 cardMin{min.x + gutter, y};
     const ImVec2 cardMax{max.x - gutter, y + cardH};
     c.rect(cardMin, cardMax, theme::kSurface, theme::kCardRadius);
+    drawPressed(frame, cardMin, cardMax, theme::kCardRadius);
     c.paragraph({cardMin.x + cardPad, cardMin.y + cardPad}, textW, theme::kBodySize,
                 theme::kTextPrimary, description, kDescriptionLines);
+    static bool s_copiedDescription = false;
+    const bool pressingCard = frame.touch.pressed(cardMin, cardMax) &&
+                              cardMin.y < max.y && cardMax.y > bodyMin.y;
+    if (pressingCard) {
+        if (!s_copiedDescription && frame.touch.pressDuration() >= 0.40f) {
+            s_copiedDescription = true;
+            m_platform.haptic(Haptic::LongPress);
+            m_platform.showSelectableText(info.title, description);
+        }
+    } else if (!frame.touch.pressed({0, 0}, {100000, 100000})) {
+        s_copiedDescription = false;
+    }
     y = cardMax.y + c.dp(18);
 
     // Channel card + outlined Videos / Información pills.
@@ -951,10 +979,10 @@ void App::drawDescriptionSheet(Frame& frame, ImVec2 min, ImVec2 max) {
     y += c.dp(kChannelRowHeight) + c.dp(8);
 
     if (!info.channel.id.empty()) {
-        const float pillH = c.dp(34);
-        const float pillPad = c.dp(14);
-        const float iconGap = c.dp(6);
-        const float iconSize = 16.0f;
+        const float pillH = c.dp(40);
+        const float pillPad = c.dp(24);
+        const float iconGap = c.dp(8);
+        const float iconSize = 18.0f;
         float px = min.x + gutter;
         const auto outlinePill = [&](Icon icon, std::string_view label) {
             const float labelW = medium.measure(theme::kBodySize, label).x;
@@ -986,17 +1014,17 @@ void App::drawDescriptionSheet(Frame& frame, ImVec2 min, ImVec2 max) {
         y += c.dp(10);
     }
 
-    // Video details section.
-    c.rect({min.x + gutter, y}, {max.x - gutter, y + c.dp(1)}, theme::kDivider);
-    y += c.dp(16);
-    heading.text({min.x + gutter, y}, theme::kTitleSize, theme::kTextPrimary, "Detalles del video");
-    y += heading.lineHeight(theme::kTitleSize) + c.dp(10);
+    // Video details section (no divider above, larger heading like YouTube).
+    y += c.dp(10);
+    heading.text({min.x + gutter, y}, theme::kSheetTitleSize, theme::kTextPrimary,
+                 "Detalles del video");
+    y += heading.lineHeight(theme::kSheetTitleSize) + c.dp(12);
 
     const auto detailRow = [&](Icon icon, std::string_view label, std::string_view value) {
         if (value.empty()) {
             return;
         }
-        const float rowH = c.dp(36);
+        const float rowH = c.dp(40);
         const float cy = y + rowH * 0.5f;
         c.icon(icon, {min.x + gutter + c.dp(10), cy}, 18.0f, theme::kTextSecondary);
         const float labelX = min.x + gutter + c.dp(36);
@@ -1008,8 +1036,8 @@ void App::drawDescriptionSheet(Frame& frame, ImVec2 min, ImVec2 max) {
                     theme::kTextPrimary, value);
         y += rowH;
     };
-    detailRow(Icon::History, "Fecha", info.date);
-    detailRow(Icon::Play, tr(Text::Views), viewStat);
+    detailRow(Icon::History, "Fecha", fullDate);
+    detailRow(Icon::Play, "Vistas", viewStat);
     detailRow(Icon::ThumbUp, tr(Text::Likes), likeStat);
 
     y += gutter * 2;
