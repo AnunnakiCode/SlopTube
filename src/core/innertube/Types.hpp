@@ -67,6 +67,8 @@ struct Item {
     std::string thumbnail;
     std::string channelId; // Uploader, when the renderer links to it.
     std::string avatar;    // Uploader avatar, when the renderer carries one.
+    float watchProgress = 0.0f;     // 0..1 fraction watched.
+    std::int64_t resumeSeconds = 0; // Start timestamp in seconds, if provided.
 };
 
 // Search filters, as the server's own filter menu offers them.
