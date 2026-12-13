@@ -350,17 +350,17 @@ void Canvas::icon(Icon icon, ImVec2 c, float sizeDp, ImU32 color) const {
     }
     case Icon::Repeat:
     case Icon::RepeatOne: {
-        m_list->AddLine(p(-7, -5), p(6, -5), color, stroke);
-        m_list->AddLine(p(-7, -5), p(-7, -1), color, stroke);
-        m_list->AddLine(p(3.5f, -8), p(7, -5), color, stroke);
-        m_list->AddLine(p(3.5f, -2), p(7, -5), color, stroke);
-        m_list->AddLine(p(-6, 5), p(7, 5), color, stroke);
-        m_list->AddLine(p(7, 5), p(7, 1), color, stroke);
-        m_list->AddLine(p(-3.5f, 2), p(-7, 5), color, stroke);
-        m_list->AddLine(p(-3.5f, 8), p(-7, 5), color, stroke);
+        m_list->AddLine(p(-9.5f, -6), p(8.5f, -6), color, stroke);
+        m_list->AddLine(p(-9.5f, -6), p(-9.5f, -1), color, stroke);
+        m_list->AddLine(p(5.5f, -9.5f), p(9.5f, -6), color, stroke);
+        m_list->AddLine(p(5.5f, -2.5f), p(9.5f, -6), color, stroke);
+        m_list->AddLine(p(-8.5f, 6), p(9.5f, 6), color, stroke);
+        m_list->AddLine(p(9.5f, 6), p(9.5f, 1), color, stroke);
+        m_list->AddLine(p(-5.5f, 2.5f), p(-9.5f, 6), color, stroke);
+        m_list->AddLine(p(-5.5f, 9.5f), p(-9.5f, 6), color, stroke);
         if (icon == Icon::RepeatOne) {
-            m_list->AddLine(p(0, -2.5f), p(0, 2.5f), color, stroke);
-            m_list->AddLine(p(-1.5f, -1.3f), p(0, -2.5f), color, stroke);
+            m_list->AddLine(p(0, -3), p(0, 3), color, stroke);
+            m_list->AddLine(p(-1.8f, -1.6f), p(0, -3), color, stroke);
         }
         break;
     }
