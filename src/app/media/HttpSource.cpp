@@ -18,7 +18,7 @@ constexpr std::int64_t kReadAheadSeconds = 30;
 constexpr std::int64_t kMinReadAheadBlocks = 2;
 constexpr std::int64_t kMaxReadAheadBlocks = 16;
 constexpr std::int64_t kKeepBehindBlocks = 2;
-constexpr int kFetchAttempts = 3;
+constexpr int kFetchAttempts = 5;
 // Weight of the newest sample in the smoothed bandwidth.
 constexpr double kBandwidthSmoothing = 0.3;
 constexpr std::int64_t kBitsPerByte = 8;
@@ -187,6 +187,15 @@ bool HttpSource::fetch(std::int64_t index, Block& out) const {
     url += std::to_string(first + kBlockSize - 1);
 
     for (int attempt = 0; attempt < kFetchAttempts && !m_cancelled; ++attempt) {
+        if (attempt > 0) {
+            const int waitSteps = attempt * 3; // 150ms, 300ms, 450ms, 600ms
+            for (int step = 0; step < waitSteps && !m_cancelled; ++step) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            if (m_cancelled) {
+                return false;
+            }
+        }
         const auto start = std::chrono::steady_clock::now();
         http::Request req{.url = url, .cancelled = &m_cancelled};
         if (m_url.find("c=ANDROID_VR") != std::string::npos ||
