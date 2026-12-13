@@ -18,6 +18,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <charconv>
 #include <fstream>
 #include <filesystem>
 #include <format>
@@ -217,6 +218,7 @@ App::App(android_app* native)
 
     applySettings();
     loadSeenNotifications();
+    loadWatchProgress();
     // An update downloaded earlier is installed by now, or no longer wanted.
     std::error_code removeError;
     std::filesystem::remove(m_platform.dataDirectory() / kUpdateFile, removeError);
@@ -937,13 +939,115 @@ void App::beginPlayback(innertube::Player player) {
     m_wasPlayingForTracking = false;
 
 
+    std::int64_t resumeSeconds = 0;
+    const std::int64_t durationSec = m_trackingDurationSeconds;
+    if (durationSec > 0 && m_watch.item.kind == innertube::ItemKind::Video &&
+        !m_watch.item.id.empty()) {
+        if (const auto it = m_watchProgress.find(m_watch.item.id); it != m_watchProgress.end()) {
+            resumeSeconds = it->second.positionSeconds;
+        }
+        if (resumeSeconds <= 0 && m_watch.item.resumeSeconds > 0) {
+            resumeSeconds = m_watch.item.resumeSeconds;
+        }
+        if (resumeSeconds <= 0 && m_watch.item.watchProgress > 0.0f &&
+            m_watch.item.watchProgress < 0.98f) {
+            resumeSeconds = static_cast<std::int64_t>(
+                static_cast<double>(m_watch.item.watchProgress) * static_cast<double>(durationSec));
+        }
+    }
+
     m_player.open(std::move(player), screenLines());
     if (m_player.qualities().empty()) {
         m_watch.error = tr(Text::PlaybackFailed);
+    } else if (resumeSeconds >= 5 && durationSec > 10 && resumeSeconds < durationSec - 5) {
+        m_player.seek(resumeSeconds * 1'000'000LL);
     }
 }
 
 
+
+void App::loadWatchProgress() {
+    auto text = readText(m_platform.dataDirectory() / "watch_progress.txt");
+    if (!text) {
+        return;
+    }
+    for (const auto lineRange : std::views::split(*text, '\n')) {
+        std::string_view line(lineRange.begin(), lineRange.end());
+        if (line.empty()) {
+            continue;
+        }
+        const auto tab1 = line.find('\t');
+        if (tab1 == std::string_view::npos) {
+            continue;
+        }
+        const auto tab2 = line.find('\t', tab1 + 1);
+        if (tab2 == std::string_view::npos) {
+            continue;
+        }
+        const std::string_view id = line.substr(0, tab1);
+        const std::string_view posSv = line.substr(tab1 + 1, tab2 - tab1 - 1);
+        const std::string_view durSv = line.substr(tab2 + 1);
+        std::int64_t pos = 0;
+        std::int64_t dur = 0;
+        const auto [p1, ec1] = std::from_chars(posSv.data(), posSv.data() + posSv.size(), pos);
+        const auto [p2, ec2] = std::from_chars(durSv.data(), durSv.data() + durSv.size(), dur);
+        if (ec1 == std::errc{} && ec2 == std::errc{} && !id.empty() && dur > 0 && pos > 0) {
+            pos = std::clamp<std::int64_t>(pos, 0, dur);
+            std::string key(id);
+            m_watchProgress[key] = {.positionSeconds = pos, .durationSeconds = dur};
+            m_watchProgressFractions[key] =
+                std::clamp(static_cast<float>(pos) / static_cast<float>(dur), 0.0f, 1.0f);
+            m_watchProgressOrder.push_back(std::move(key));
+        }
+    }
+}
+
+void App::persistWatchProgress() {
+    std::ofstream out(m_platform.dataDirectory() / "watch_progress.txt", std::ios::trunc);
+    if (!out) {
+        return;
+    }
+    for (const std::string& id : m_watchProgressOrder) {
+        if (const auto it = m_watchProgress.find(id); it != m_watchProgress.end()) {
+            out << id << '\t' << it->second.positionSeconds << '\t' << it->second.durationSeconds
+                << '\n';
+        }
+    }
+}
+
+void App::recordWatchProgress(std::string_view videoId, std::int64_t positionSeconds,
+                              std::int64_t durationSeconds, bool saveDisk) {
+    if (videoId.empty() || durationSeconds <= 0) {
+        return;
+    }
+    positionSeconds = std::clamp<std::int64_t>(positionSeconds, 0, durationSeconds);
+    std::string key(videoId);
+    if (positionSeconds < 5 && !m_watchProgress.contains(key)) {
+        return;
+    }
+    if (positionSeconds >= durationSeconds - 5) {
+        positionSeconds = durationSeconds;
+    }
+    m_watchProgress[key] = {.positionSeconds = positionSeconds, .durationSeconds = durationSeconds};
+    m_watchProgressFractions[key] =
+        std::clamp(static_cast<float>(positionSeconds) / static_cast<float>(durationSeconds),
+                   0.0f, 1.0f);
+
+    if (const auto it = std::ranges::find(m_watchProgressOrder, key);
+        it != m_watchProgressOrder.end()) {
+        m_watchProgressOrder.erase(it);
+    }
+    m_watchProgressOrder.push_back(std::move(key));
+    constexpr std::size_t kMaxWatchProgressEntries = 500;
+    while (m_watchProgressOrder.size() > kMaxWatchProgressEntries) {
+        m_watchProgress.erase(m_watchProgressOrder.front());
+        m_watchProgressFractions.erase(m_watchProgressOrder.front());
+        m_watchProgressOrder.erase(m_watchProgressOrder.begin());
+    }
+    if (saveDisk) {
+        persistWatchProgress();
+    }
+}
 
 void App::trackPlayback() {
     const auto state = m_player.state();
@@ -953,6 +1057,22 @@ void App::trackPlayback() {
     const bool justPaused = paused && m_wasPlayingForTracking;
 
     m_wasPlayingForTracking = playing;
+
+    if (!m_watch.item.id.empty() && m_watch.item.kind == innertube::ItemKind::Video &&
+        m_trackingDurationSeconds > 0 && (playing || justPaused || ended)) {
+        const double t = now();
+        if (justPaused || ended || t - m_lastWatchProgressAt >= 2.0) {
+            m_lastWatchProgressAt = t;
+            const std::int64_t pos =
+                ended ? m_trackingDurationSeconds
+                      : std::max<std::int64_t>(0, m_player.positionUs() / 1'000'000);
+            const bool saveDisk = justPaused || ended || (t - m_lastWatchProgressSavedAt >= 10.0);
+            if (saveDisk) {
+                m_lastWatchProgressSavedAt = t;
+            }
+            recordWatchProgress(m_watch.item.id, pos, m_trackingDurationSeconds, saveDisk);
+        }
+    }
 
     if (m_trackingPending) {
         return;
@@ -1145,6 +1265,14 @@ std::optional<std::pair<Item, VideoSource>> App::nextVideo() const {
 }
 
 void App::closeVideo() {
+    if (!m_watch.item.id.empty() && m_watch.item.kind == innertube::ItemKind::Video &&
+        m_trackingDurationSeconds > 0) {
+        const std::int64_t pos =
+            m_player.state() == media::PlayerState::Ended
+                ? m_trackingDurationSeconds
+                : std::max<std::int64_t>(0, m_player.positionUs() / 1'000'000);
+        recordWatchProgress(m_watch.item.id, pos, m_trackingDurationSeconds, true);
+    }
     flushPlaybackTracking(true);
     ++m_trackingGeneration;
     m_trackingPending = false;
@@ -1400,6 +1528,7 @@ bool App::frame() {
         .now = now,
         .time = std::chrono::duration<double>(now - m_start).count(),
         .seconds = seconds,
+        .watchProgress = &m_watchProgressFractions,
     };
     const ImVec2 min{0, m_insets.top};
     const ImVec2 max{display.x, display.y - m_insets.bottom};
