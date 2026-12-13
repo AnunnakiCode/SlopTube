@@ -601,7 +601,8 @@ private:
     void drawShorts(Frame& frame, ImVec2 min, ImVec2 max);
     // The like animation of a double tap on a short: a white thumb popping in a burst.
     void drawLikeBurst(Frame& frame);
-    void drawShort(Frame& frame, const innertube::Item& item, bool current, ImVec2 min, ImVec2 max);
+    void drawShort(Frame& frame, const innertube::Item& item, bool current, ImVec2 min, ImVec2 max,
+                   bool compact = false);
     void playShort(const innertube::Item& item);
     // Fetches what the shorts next to `index` need so that swiping to them is instant.
     void prefetchShorts(std::span<const innertube::Item> items, std::size_t index);
