@@ -841,58 +841,183 @@ void App::drawCommentsSheet(Frame& frame, ImVec2 min, ImVec2 max) {
 void App::drawDescriptionSheet(Frame& frame, ImVec2 min, ImVec2 max) {
     const Canvas& c = frame.canvas;
     const Canvas medium = c.with(Weight::Medium);
+    const Canvas heading = c.with(theme::kHeadingWeight);
     const float gutter = c.dp(theme::kGutter);
     const float width = max.x - min.x;
     const float row = c.dp(kRowHeight);
     auto& info = *m_watch.info;
 
-    const float headerTop = min.y + c.dp(12);
-    const ImVec2 bodyMin{min.x, headerTop + row};
+    const float headerTop = min.y + c.dp(10);
+    const ImVec2 bodyMin{min.x, headerTop};
     auto& scroller = m_watch.descriptionScroller;
     scroller.update(frame.touch, bodyMin, max, m_watch.descriptionHeight, frame.seconds, c.dp(1));
     frame.animating |= scroller.moving();
 
-    c.list()->PushClipRect(bodyMin, max, true);
-    const float top = bodyMin.y + gutter - scroller.offset();
-    float y = top;
-    const Canvas heading = c.with(theme::kHeadingWeight);
-    y += heading.paragraph({min.x + gutter, y}, width - gutter * 2, theme::kWatchTitleSize,
-                           theme::kTextPrimary, info.title, 4);
-    y += gutter * 1.5f;
+    const auto stripSuffix = [](std::string_view text, std::initializer_list<std::string_view> suffixes) {
+        for (const std::string_view suffix : suffixes) {
+            if (text.ends_with(suffix)) {
+                text.remove_suffix(suffix.size());
+                break;
+            }
+        }
+        while (!text.empty() && text.back() == ' ') {
+            text.remove_suffix(1);
+        }
+        return std::string(text);
+    };
 
-    // Factoids: likes, views and date side by side, as large figures with small labels.
+    const std::string likeStat =
+        m_watch.voteLikes ? formatCompactCount(*m_watch.voteLikes)
+                          : stripSuffix(info.likes, {" "Me gusta"", " Me gusta", " likes", " like"});
+    const std::string viewStat =
+        stripSuffix(info.views, {" de visualizaciones", " visualizaciones", " views", " view"});
+    std::string dateStat = info.date;
+    std::string dateSub;
+    if (std::string_view(dateStat).starts_with("hace ")) {
+        dateStat.erase(0, 5);
+        dateSub = "Atrás";
+    }
+
+    c.list()->PushClipRect(bodyMin, max, true);
+    const float top = bodyMin.y + c.dp(8) - scroller.offset();
+    float y = top;
+
+    // Video title directly at the top (leaving room on the right for the close button).
+    const float titleWidth = std::max(1.0f, width - gutter * 2 - row);
+    y += heading.paragraph({min.x + gutter, y}, titleWidth, theme::kWatchTitleSize,
+                           theme::kTextPrimary, info.title, 4);
+    y += c.dp(10);
+
+    // Compact channel attribution line below the title.
+    if (!info.channel.name.empty()) {
+        constexpr float kMiniAvatar = 22.0f;
+        const float avPx = c.dp(kMiniAvatar);
+        const float lineH = std::max(avPx, c.lineHeight(theme::kBodySize));
+        const ImVec2 rowMin{min.x + gutter, y};
+        const ImVec2 rowMax{max.x - gutter, y + lineH};
+        drawAvatar(frame, info.channel.avatar, info.channel.name,
+                   {rowMin.x + avPx * 0.5f, y + lineH * 0.5f}, kMiniAvatar);
+        medium.line({rowMin.x + avPx + c.dp(8), y + (lineH - c.lineHeight(theme::kBodySize)) * 0.5f},
+                    rowMax.x - (rowMin.x + avPx + c.dp(8)), theme::kBodySize, theme::kTextPrimary,
+                    info.channel.name);
+        if (!info.channel.id.empty() &&
+            tappedWithin(frame, rowMin, rowMax, bodyMin, max)) {
+            later([this, id = info.channel.id, name = info.channel.name] {
+                openChannel(id, name);
+            });
+        }
+        y += lineH + c.dp(14);
+    } else {
+        y += c.dp(4);
+    }
+
+    // 3 single-line stat columns: Likes, Views, Time/Date.
     const std::array<std::pair<std::string_view, std::string_view>, 3> facts{{
-        {info.likes, tr(Text::Likes)},
-        {info.views, tr(Text::Views)},
-        {info.date, ""},
+        {likeStat, tr(Text::Likes)},
+        {viewStat, tr(Text::Views)},
+        {dateStat, dateSub},
     }};
     const float column = (width - gutter * 2) / static_cast<float>(facts.size());
+    const float statH = medium.lineHeight(theme::kTitleSize);
+    const float subH = c.lineHeight(theme::kCaptionSize);
     for (std::size_t i = 0; i < facts.size(); ++i) {
         const float x = min.x + gutter + column * static_cast<float>(i);
-        medium.paragraph({x, y}, column - gutter, theme::kTitleSize, theme::kTextPrimary,
-                         facts[i].first, 2, TextAlign::Center);
-        c.line({x, y + c.lineHeight(theme::kTitleSize) * 2}, column - gutter, theme::kCaptionSize,
-               theme::kTextSecondary, facts[i].second, TextAlign::Center);
+        medium.line({x, y}, column - c.dp(6), theme::kTitleSize, theme::kTextPrimary,
+                    facts[i].first, TextAlign::Center);
+        if (!facts[i].second.empty()) {
+            c.line({x, y + statH + c.dp(2)}, column - c.dp(6), theme::kCaptionSize,
+                   theme::kTextSecondary, facts[i].second, TextAlign::Center);
+        }
     }
-    y += c.lineHeight(theme::kTitleSize) * 2 + c.lineHeight(theme::kCaptionSize) + gutter;
-    c.rect({min.x + gutter, y}, {max.x - gutter, y + c.dp(1)}, theme::kDivider);
-    y += gutter;
+    y += statH + subH + c.dp(16);
 
+    // Description inside a rounded surface card.
     const std::string& description =
         !info.description.empty() ? info.description
                                   : (m_watch.details ? m_watch.details->description : info.title);
-    y += c.paragraph({min.x + gutter, y}, width - gutter * 2, theme::kBodySize, theme::kTextPrimary,
-                     description, kDescriptionLines);
-    y += gutter;
+    const float cardPad = c.dp(14);
+    const float textW = std::max(1.0f, width - gutter * 2 - cardPad * 2);
+    const int lines = std::max(1, c.lineCount(textW, theme::kBodySize, description, kDescriptionLines));
+    const float cardH = static_cast<float>(lines) * c.lineHeight(theme::kBodySize) + cardPad * 2;
+    const ImVec2 cardMin{min.x + gutter, y};
+    const ImVec2 cardMax{max.x - gutter, y + cardH};
+    c.rect(cardMin, cardMax, theme::kSurface, theme::kCardRadius);
+    c.paragraph({cardMin.x + cardPad, cardMin.y + cardPad}, textW, theme::kBodySize,
+                theme::kTextPrimary, description, kDescriptionLines);
+    y = cardMax.y + c.dp(18);
+
+    // Channel card + outlined Videos / Información pills.
     drawChannelRow(frame, info.channel, {min.x, y}, width);
-    y += c.dp(kChannelRowHeight) + gutter * 2;
+    y += c.dp(kChannelRowHeight) + c.dp(8);
+
+    if (!info.channel.id.empty()) {
+        const float pillH = c.dp(34);
+        const float pillPad = c.dp(14);
+        const float iconGap = c.dp(6);
+        const float iconSize = 16.0f;
+        float px = min.x + gutter;
+        const auto outlinePill = [&](Icon icon, std::string_view label) {
+            const float labelW = medium.measure(theme::kBodySize, label).x;
+            const float pillW = pillPad * 2 + c.dp(iconSize) + iconGap + labelW;
+            const ImVec2 pMin{px, y};
+            const ImVec2 pMax{px + pillW, y + pillH};
+            c.list()->AddRect(pMin, pMax, theme::kDivider, pillH * 0.5f, 0, c.dp(1.2f));
+            drawPressed(frame, pMin, pMax, pillH * 0.5f);
+            c.icon(icon, {pMin.x + pillPad + c.dp(iconSize) * 0.5f, y + pillH * 0.5f},
+                   iconSize, theme::kTextPrimary);
+            medium.text({pMin.x + pillPad + c.dp(iconSize) + iconGap,
+                         y + (pillH - medium.lineHeight(theme::kBodySize)) * 0.5f},
+                        theme::kBodySize, theme::kTextPrimary, label);
+            px += pillW + c.dp(10);
+            return tappedWithin(frame, pMin, pMax, bodyMin, max);
+        };
+        if (outlinePill(Icon::Play, tr(Text::Videos))) {
+            later([this, id = info.channel.id, name = info.channel.name] {
+                openChannel(id, name);
+            });
+        }
+        if (outlinePill(Icon::Link, "Información")) {
+            later([this, id = info.channel.id, name = info.channel.name] {
+                openChannel(id, name);
+            });
+        }
+        y += pillH + c.dp(20);
+    } else {
+        y += c.dp(10);
+    }
+
+    // Video details section.
+    c.rect({min.x + gutter, y}, {max.x - gutter, y + c.dp(1)}, theme::kDivider);
+    y += c.dp(16);
+    heading.text({min.x + gutter, y}, theme::kTitleSize, theme::kTextPrimary, "Detalles del video");
+    y += heading.lineHeight(theme::kTitleSize) + c.dp(10);
+
+    const auto detailRow = [&](Icon icon, std::string_view label, std::string_view value) {
+        if (value.empty()) {
+            return;
+        }
+        const float rowH = c.dp(36);
+        const float cy = y + rowH * 0.5f;
+        c.icon(icon, {min.x + gutter + c.dp(10), cy}, 18.0f, theme::kTextSecondary);
+        const float labelX = min.x + gutter + c.dp(36);
+        c.text({labelX, cy - c.lineHeight(theme::kBodySize) * 0.5f}, theme::kBodySize,
+               theme::kTextSecondary, label);
+        const float valueW = medium.measure(theme::kBodySize, value).x;
+        medium.line({max.x - gutter - valueW, cy - medium.lineHeight(theme::kBodySize) * 0.5f},
+                    std::max(1.0f, max.x - gutter - labelX), theme::kBodySize,
+                    theme::kTextPrimary, value);
+        y += rowH;
+    };
+    detailRow(Icon::History, tr(Text::Date), info.date);
+    detailRow(Icon::Play, tr(Text::Views), viewStat);
+    detailRow(Icon::ThumbUp, tr(Text::Likes), likeStat);
+
+    y += gutter * 2;
     c.list()->PopClipRect();
     m_watch.descriptionHeight = y - top + gutter;
 
-    const float centerY = headerTop + row * 0.5f;
-    heading.text({min.x + gutter * 1.5f, centerY - c.lineHeight(theme::kSheetTitleSize) * 0.5f},
-                 theme::kSheetTitleSize, theme::kTextPrimary, tr(Text::Description));
-    if (iconButton(frame, Icon::Close, {max.x - row * 0.5f, centerY}, theme::kTextPrimary)) {
+    const float closeCenterY = headerTop + row * 0.45f;
+    if (iconButton(frame, Icon::Close, {max.x - row * 0.5f, closeCenterY}, theme::kTextPrimary)) {
         later([this] { closeSheet(); });
     }
 }
