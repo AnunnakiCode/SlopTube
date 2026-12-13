@@ -122,14 +122,32 @@ void App::playNext() {
 }
 
 void App::updateAutoplay() {
-    if (m_player.state() != media::PlayerState::Ended || !watching()) {
+    const auto state = m_player.state();
+    if (!watching()) {
         m_watch.endedAt = -1;
         return;
     }
     if (m_watch.source.isQueue && m_watch.queueRepeat == WatchState::QueueRepeat::One) {
+        const std::int64_t totalUs = m_player.durationUs();
+        const std::int64_t posUs = m_player.positionUs();
+        const bool nearEnd = state == media::PlayerState::Playing && !m_watch.seek &&
+                             !m_player.live() && totalUs > 500000 && posUs >= totalUs - 150000;
+        if (state == media::PlayerState::Ended || nearEnd) {
+            const double t = now();
+            if (m_watch.repeatSeekAt < 0 || t - m_watch.repeatSeekAt > 0.8) {
+                m_watch.repeatSeekAt = t;
+                m_watch.endedAt = -1;
+                m_player.seek(0);
+                m_player.setPaused(false);
+            }
+            return;
+        }
+        if (totalUs <= 0 || posUs < totalUs / 2) {
+            m_watch.repeatSeekAt = -1;
+        }
+    }
+    if (state != media::PlayerState::Ended) {
         m_watch.endedAt = -1;
-        m_player.seek(0);
-        m_player.setPaused(false);
         return;
     }
     if (m_watch.endedAt < 0) {
