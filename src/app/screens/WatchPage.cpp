@@ -868,7 +868,7 @@ void App::drawDescriptionSheet(Frame& frame, ImVec2 min, ImVec2 max) {
 
     const std::string likeStat =
         m_watch.voteLikes ? formatCompactCount(*m_watch.voteLikes)
-                          : stripSuffix(info.likes, {" "Me gusta"", " Me gusta", " likes", " like"});
+                          : stripSuffix(info.likes, {" \"Me gusta\"", " Me gusta", " likes", " like"});
     const std::string viewStat =
         stripSuffix(info.views, {" de visualizaciones", " visualizaciones", " views", " view"});
     std::string dateStat = info.date;
@@ -961,7 +961,7 @@ void App::drawDescriptionSheet(Frame& frame, ImVec2 min, ImVec2 max) {
             const float pillW = pillPad * 2 + c.dp(iconSize) + iconGap + labelW;
             const ImVec2 pMin{px, y};
             const ImVec2 pMax{px + pillW, y + pillH};
-            c.list()->AddRect(pMin, pMax, theme::kDivider, pillH * 0.5f, 0, c.dp(1.2f));
+            c.list()->AddRect(pMin, pMax, theme::kDivider, pillH * 0.5f, c.dp(1.2f));
             drawPressed(frame, pMin, pMax, pillH * 0.5f);
             c.icon(icon, {pMin.x + pillPad + c.dp(iconSize) * 0.5f, y + pillH * 0.5f},
                    iconSize, theme::kTextPrimary);
@@ -971,7 +971,7 @@ void App::drawDescriptionSheet(Frame& frame, ImVec2 min, ImVec2 max) {
             px += pillW + c.dp(10);
             return tappedWithin(frame, pMin, pMax, bodyMin, max);
         };
-        if (outlinePill(Icon::Play, tr(Text::Videos))) {
+        if (outlinePill(Icon::Play, "Videos")) {
             later([this, id = info.channel.id, name = info.channel.name] {
                 openChannel(id, name);
             });
@@ -1008,7 +1008,7 @@ void App::drawDescriptionSheet(Frame& frame, ImVec2 min, ImVec2 max) {
                     theme::kTextPrimary, value);
         y += rowH;
     };
-    detailRow(Icon::History, tr(Text::Date), info.date);
+    detailRow(Icon::History, "Fecha", info.date);
     detailRow(Icon::Play, tr(Text::Views), viewStat);
     detailRow(Icon::ThumbUp, tr(Text::Likes), likeStat);
 
