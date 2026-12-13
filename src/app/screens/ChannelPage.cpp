@@ -114,8 +114,8 @@ void App::selectChannelTab(ChannelPage& page, std::optional<innertube::ChannelTa
     auto& feed = page.tabs[std::to_underlying(*tab)];
     if (!feed) {
         feed = std::make_shared<Feed>();
-        load(feed, [this, id = page.channel.summary.id, tab = *tab] {
-            return m_api.channelTab(id, tab);
+        load(feed, [this, id = page.channel.summary.id, tab = *tab, cookies = m_youtubeCookies] {
+            return m_api.channelTab(id, tab, cookies);
         });
     }
 }
@@ -534,6 +534,7 @@ void App::drawChannelHome(Frame& frame, const std::shared_ptr<ChannelPage>& page
                 const auto& item = items[index];
                 const ImVec2 thumbMax{x + bigWidth, y + bigWidth * theme::kAspect16x9};
                 drawThumbnail(frame, imageUrl(item), {x, y}, thumbMax, theme::kCardRadius);
+                drawWatchProgress(frame, item, {x, y}, thumbMax, theme::kCardRadius);
                 drawDurationBadge(frame, item.badge, thumbMax);
                 const float textY = thumbMax.y + c.dp(kBigTitleTop);
                 const float menu = c.dp(theme::kIconSize);
@@ -572,6 +573,8 @@ void App::drawChannelHome(Frame& frame, const std::shared_ptr<ChannelPage>& page
                                       top + thumbWidth * theme::kAspect16x9};
                 drawThumbnail(frame, imageUrl(item), {min.x + margin, top}, thumbMax,
                               theme::kCornerRadius);
+                drawWatchProgress(frame, item, {min.x + margin, top}, thumbMax,
+                                  theme::kCornerRadius);
                 drawDurationBadge(frame, item.badge, thumbMax);
                 const float textWidth = menuX - c.dp(14) - textX;
                 const float titleHeight = c.paragraph({textX, top}, textWidth, kRowTitleSize,
