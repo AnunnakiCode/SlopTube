@@ -328,16 +328,53 @@ void App::drawShorts(Frame& frame, ImVec2 min, ImVec2 max) {
         loadMore(feed);
     }
 
-    const auto first = static_cast<std::size_t>(std::max(0.0f, std::floor(state.position)));
-    for (std::size_t i = first; i < items.size() && i <= first + 1; ++i) {
-        const float top = min.y + (static_cast<float>(i) - state.position) * page;
-        if (top >= max.y || top + page <= min.y) {
-            continue;
+    float sheetShown = 0.0f;
+    if (sheet) {
+        sheetShown = motion::easeOutCubic(
+            motion::progress(frame.time, m_sheet.openedAt, motion::kSheetDuration));
+        if (m_sheet.closingAt >= 0) {
+            const float closing =
+                motion::progress(frame.time, m_sheet.closingAt, motion::kSheetDuration);
+            sheetShown = std::min(sheetShown, 1.0f - motion::easeInOutCubic(closing));
         }
-        list->PushClipRect({min.x, std::max(top, min.y)}, {max.x, std::min(top + page, max.y)},
-                           true);
-        drawShort(frame, items[i], i == state.index, {min.x, top}, {max.x, top + page});
+        if (sheetShown > 0.0f && sheetShown < 1.0f) {
+            frame.animating = true;
+        }
+    }
+
+    if (sheet && sheetShown > 0.0f) {
+        const float previewTop = min.y + m_insets.top + c.dp(6.0f);
+        const float previewBottom = sheetMin.y - c.dp(10.0f);
+        const float previewH = std::max(c.dp(60.0f), previewBottom - previewTop);
+        const float previewW = previewH * (9.0f / 16.0f);
+        const ImVec2 previewMin{(min.x + max.x - previewW) * 0.5f, previewTop};
+        const ImVec2 previewMax{previewMin.x + previewW, previewBottom};
+        const ImVec2 drawMin{
+            min.x + (previewMin.x - min.x) * sheetShown,
+            min.y + (previewMin.y - min.y) * sheetShown,
+        };
+        const ImVec2 drawMax{
+            max.x + (previewMax.x - max.x) * sheetShown,
+            max.y + (previewMax.y - max.y) * sheetShown,
+        };
+        list->PushClipRect(drawMin, drawMax, true);
+        drawShort(frame, items[state.index], true, drawMin, drawMax, sheetShown > 0.05f);
         list->PopClipRect();
+        if (m_sheet.closingAt < 0 && frame.touch.tapped({min.x, min.y}, {max.x, sheetMin.y})) {
+            later([this] { closeSheet(); });
+        }
+    } else {
+        const auto first = static_cast<std::size_t>(std::max(0.0f, std::floor(state.position)));
+        for (std::size_t i = first; i < items.size() && i <= first + 1; ++i) {
+            const float top = min.y + (static_cast<float>(i) - state.position) * page;
+            if (top >= max.y || top + page <= min.y) {
+                continue;
+            }
+            list->PushClipRect({min.x, std::max(top, min.y)}, {max.x, std::min(top + page, max.y)},
+                               true);
+            drawShort(frame, items[i], i == state.index, {min.x, top}, {max.x, top + page});
+            list->PopClipRect();
+        }
     }
 
     m_touch.setBlocked(blocked);
@@ -384,7 +421,7 @@ void App::drawLikeBurst(Frame& frame) {
 }
 
 void App::drawShort(Frame& frame, const innertube::Item& item, bool current, ImVec2 min,
-                    ImVec2 max) {
+                    ImVec2 max, bool compact) {
     const theme::DarkScope darkColours;
     const Canvas& c = frame.canvas;
     const Canvas medium = c.with(Weight::Medium);
@@ -395,19 +432,21 @@ void App::drawShort(Frame& frame, const innertube::Item& item, bool current, ImV
         current && m_watch.info && m_watch.info->videoId == item.id ? &*m_watch.info : nullptr;
 
     // Poster until the first frame is decoded, then the video itself.
-    drawThumbnail(frame, posterUrl(item), min, max, 0, kPosterWidth);
+    drawThumbnail(frame, posterUrl(item), min, max, compact ? 10.0f : 0.0f, kPosterWidth);
     const auto state = m_player.state();
     if (current) {
         const bool started = state == media::PlayerState::Playing ||
                              state == media::PlayerState::Paused ||
                              state == media::PlayerState::Ended;
         if (started) {
-            c.rect(min, max, IM_COL32_BLACK);
+            c.rect(min, max, IM_COL32_BLACK, compact ? 10.0f : 0.0f);
             // Vertical videos fill the page, cropping the sides; others are letterboxed.
             const float fill = m_videoSurface->fillZoom(min, max);
             m_videoSurface->draw(c.list(), min, max, fill <= kShortFillLimit ? fill : 1);
         }
-        holdForSpeed(frame, min, max, min.y + m_insets.top + c.dp(theme::kGutter));
+        if (!compact) {
+            holdForSpeed(frame, min, max, min.y + m_insets.top + c.dp(theme::kGutter));
+        }
         const std::int64_t totalUs = m_player.durationUs();
         const std::int64_t posUs = m_player.positionUs();
         const bool nearEnd = state == media::PlayerState::Playing && !m_shorts.scrub &&
@@ -428,6 +467,9 @@ void App::drawShort(Frame& frame, const innertube::Item& item, bool current, ImV
         }
         // While playing, each new video frame wakes the loop and moves the bar; redrawing at the
         // display's rate on top would double the work.
+    }
+    if (compact) {
+        return;
     }
     if (current && m_shorts.scrub) {
         // While seeking only the video and the bar show, the bar red with a handle.
