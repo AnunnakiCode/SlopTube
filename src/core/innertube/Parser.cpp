@@ -1,5 +1,6 @@
 #include "core/innertube/Parser.hpp"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <ranges>
@@ -143,6 +144,29 @@ void subscribeButton(Element parent, ChannelSummary& channel) {
     });
 }
 
+void extractWatchProgress(Element node, Item& item) {
+    json::forEachKey(node, "thumbnailOverlayResumePlaybackRenderer", [&](Element overlay) {
+        const auto pct = json::integer(overlay, "/percentDurationWatched");
+        if (pct > 0) {
+            item.watchProgress =
+                std::max(item.watchProgress, std::clamp(static_cast<float>(pct) / 100.0f, 0.0f, 1.0f));
+        }
+    });
+    json::forEachKey(node, "thumbnailOverlayProgressBarViewModel", [&](Element bar) {
+        double pct = 0.0;
+        if (!bar["startPercent"].get_double().get(pct) && pct > 0.0) {
+            item.watchProgress =
+                std::max(item.watchProgress, std::clamp(static_cast<float>(pct) / 100.0f, 0.0f, 1.0f));
+        }
+    });
+    json::forEachKey(node, "watchEndpoint", [&](Element ep) {
+        const auto sec = json::integer(ep, "/startTimeSeconds");
+        if (sec > item.resumeSeconds) {
+            item.resumeSeconds = sec;
+        }
+    });
+}
+
 std::optional<Item> tile(Element node) {
     const auto kind = lookupKind(kTileKinds, json::string(node, "/contentType"));
     if (!kind) {
@@ -194,6 +218,7 @@ std::optional<Item> tile(Element node) {
         item.avatar = item.thumbnail;
     } else {
         item.channelId = linkedChannel(node);
+        extractWatchProgress(node, item);
     }
     return item;
 }
@@ -250,6 +275,7 @@ std::optional<Item> lockup(Element node) {
         json::forEachKey(node, "decoratedAvatarViewModel", [&](Element avatar) {
             item.avatar = firstThumbnail(avatar, "/avatar/avatarViewModel/image/sources");
         });
+        extractWatchProgress(node, item);
     }
     return item;
 }
@@ -334,6 +360,7 @@ Item attachedVideo(Element node) {
         item.detail += kMetaSeparator;
     }
     item.detail += date;
+    extractWatchProgress(node, item);
     return item;
 }
 
@@ -945,6 +972,7 @@ Item webVideo(Element node) {
         }
         item.detail += published;
     }
+    extractWatchProgress(node, item);
     return item;
 }
 
@@ -971,6 +999,7 @@ Item contextVideo(Element node) {
         item.detail += item.detail.empty() ? "" : kMetaSeparator;
         item.detail += published;
     }
+    extractWatchProgress(node, item);
     return item;
 }
 
