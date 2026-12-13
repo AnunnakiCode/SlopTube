@@ -267,6 +267,7 @@ private:
         Scroller queueScroller;
         enum class QueueRepeat : std::uint8_t { Off, All, One };
         QueueRepeat queueRepeat = QueueRepeat::Off;
+        double repeatSeekAt = -1;
         std::optional<std::size_t> queueDragIndex;
         float queueDragGrabOffset = 0;
     };
