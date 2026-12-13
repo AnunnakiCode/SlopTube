@@ -625,6 +625,15 @@ private:
     void onPostAction(PostAction action, const innertube::Post& post);
     void drawPost(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max);
 
+    struct WatchProgressEntry {
+        std::int64_t positionSeconds = 0;
+        std::int64_t durationSeconds = 0;
+    };
+
+    void loadWatchProgress();
+    void persistWatchProgress();
+    void recordWatchProgress(std::string_view videoId, std::int64_t positionSeconds,
+                             std::int64_t durationSeconds, bool saveDisk = false);
     void trackPlayback();
     void flushPlaybackTracking(bool isPaused);
     Platform m_platform;
@@ -645,6 +654,11 @@ private:
     bool m_trackingFinalSent = false;
     bool m_wasPlayingForTracking = false;
     std::uint64_t m_trackingGeneration = 0;
+    std::unordered_map<std::string, WatchProgressEntry> m_watchProgress;
+    std::unordered_map<std::string, float> m_watchProgressFractions;
+    std::vector<std::string> m_watchProgressOrder;
+    double m_lastWatchProgressAt = 0;
+    double m_lastWatchProgressSavedAt = 0;
     float m_density;
     Touch m_touch;
     Insets m_insets;
