@@ -5,11 +5,15 @@
 #include "app/ui/Strings.hpp"
 #include "app/ui/Theme.hpp"
 #include "app/ui/Touch.hpp"
+#include "app/ui/text/TextLayout.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
+#include <cmath>
 #include <format>
+#include <vector>
 
 namespace sloptube::app {
 namespace {
@@ -849,8 +853,42 @@ void App::drawDescriptionSheet(Frame& frame, ImVec2 min, ImVec2 max) {
 
     const float headerTop = min.y + c.dp(10);
     const ImVec2 bodyMin{min.x, headerTop};
+    if (m_sheet.closingAt >= 0) {
+        m_watch.descSelecting = false;
+        m_watch.descDragHandle = WatchState::DescDragHandle::None;
+        m_watch.descLongPressHandled = false;
+        m_watch.descMenuExpanded = false;
+    }
+    if (!frame.touch.down()) {
+        m_watch.descDragHandle = WatchState::DescDragHandle::None;
+        if (!m_watch.descSelecting) {
+            m_watch.descLongPressHandled = false;
+        }
+    } else if (m_watch.descSelecting && m_watch.descDragHandle == WatchState::DescDragHandle::None) {
+        const float hitR = c.dp(24);
+        const ImVec2 sMin{m_watch.descStartHandleCenter.x - hitR,
+                          m_watch.descStartHandleCenter.y - hitR};
+        const ImVec2 sMax{m_watch.descStartHandleCenter.x + hitR,
+                          m_watch.descStartHandleCenter.y + hitR};
+        const ImVec2 eMin{m_watch.descEndHandleCenter.x - hitR,
+                          m_watch.descEndHandleCenter.y - hitR};
+        const ImVec2 eMax{m_watch.descEndHandleCenter.x + hitR,
+                          m_watch.descEndHandleCenter.y + hitR};
+        if (frame.touch.startedIn(sMin, sMax)) {
+            m_watch.descDragHandle = WatchState::DescDragHandle::Start;
+            m_watch.descMenuExpanded = false;
+            m_platform.haptic(Haptic::Tick);
+        } else if (frame.touch.startedIn(eMin, eMax)) {
+            m_watch.descDragHandle = WatchState::DescDragHandle::End;
+            m_watch.descMenuExpanded = false;
+            m_platform.haptic(Haptic::Tick);
+        }
+    }
     auto& scroller = m_watch.descriptionScroller;
-    scroller.update(frame.touch, bodyMin, max, m_watch.descriptionHeight, frame.seconds, c.dp(1));
+    if (m_watch.descDragHandle == WatchState::DescDragHandle::None) {
+        scroller.update(frame.touch, bodyMin, max, m_watch.descriptionHeight, frame.seconds,
+                        c.dp(1));
+    }
     frame.animating |= scroller.moving();
 
     const auto stripSuffix = [](std::string_view text, std::initializer_list<std::string_view> suffixes) {
@@ -946,32 +984,234 @@ void App::drawDescriptionSheet(Frame& frame, ImVec2 min, ImVec2 max) {
     }
     y += statH + subH + c.dp(16);
 
-    // Description inside a rounded surface card.
+    // Description inside a rounded surface card with inline text selection.
     const std::string& description =
         !info.description.empty() ? info.description
                                   : (m_watch.details ? m_watch.details->description : info.title);
     const float cardPad = c.dp(14);
     const float textW = std::max(1.0f, width - gutter * 2 - cardPad * 2);
-    const int lines = std::max(1, c.lineCount(textW, theme::kBodySize, description, kDescriptionLines));
-    const float cardH = static_cast<float>(lines) * c.lineHeight(theme::kBodySize) + cardPad * 2;
+    const int lines =
+        std::max(1, c.lineCount(textW, theme::kBodySize, description, kDescriptionLines));
+    const float lineAdv = c.lineHeight(theme::kBodySize);
+    const float cardH = static_cast<float>(lines) * lineAdv + cardPad * 2;
     const ImVec2 cardMin{min.x + gutter, y};
     const ImVec2 cardMax{max.x - gutter, y + cardH};
     c.rect(cardMin, cardMax, theme::kSurface, theme::kCardRadius);
-    drawPressed(frame, cardMin, cardMax, theme::kCardRadius);
-    c.paragraph({cardMin.x + cardPad, cardMin.y + cardPad}, textW, theme::kBodySize,
-                theme::kTextPrimary, description, kDescriptionLines);
-    static bool s_copiedDescription = false;
-    const bool pressingCard = frame.touch.pressed(cardMin, cardMax) &&
-                              cardMin.y < max.y && cardMax.y > bodyMin.y;
-    if (pressingCard) {
-        if (!s_copiedDescription && frame.touch.pressDuration() >= 0.40f) {
-            s_copiedDescription = true;
-            m_platform.haptic(Haptic::LongPress);
-            m_platform.showSelectableText(info.title, description);
-        }
-    } else if (!frame.touch.pressed({0, 0}, {100000, 100000})) {
-        s_copiedDescription = false;
+    if (!m_watch.descSelecting) {
+        drawPressed(frame, cardMin, cardMax, theme::kCardRadius);
     }
+
+    struct DescLine {
+        std::size_t start = 0;
+        std::size_t end = 0;
+        float lineY = 0;
+    };
+    const ImVec2 textOrigin{cardMin.x + cardPad, cardMin.y + cardPad};
+    ImFont* bodyFont = m_fonts.get(Weight::Regular);
+    const float bodyPx = c.dp(theme::kBodySize);
+    std::vector<DescLine> wrappedLines;
+    if (!description.empty() && bodyFont != nullptr) {
+        text::wrapLines(bodyFont, bodyPx, description, textW, kDescriptionLines,
+                        [&](std::string_view wrapped, bool) {
+                            const std::size_t off =
+                                static_cast<std::size_t>(wrapped.data() - description.data());
+                            const float ly =
+                                textOrigin.y + static_cast<float>(wrappedLines.size()) * lineAdv;
+                            wrappedLines.push_back({off, off + wrapped.size(), ly});
+                        });
+    }
+
+    const auto nextUtf8 = [&](std::size_t pos) {
+        if (pos >= description.size()) {
+            return description.size();
+        }
+        ++pos;
+        while (pos < description.size() &&
+               (static_cast<unsigned char>(description[pos]) & 0xC0) == 0x80) {
+            ++pos;
+        }
+        return pos;
+    };
+
+    const auto prevUtf8 = [&](std::size_t pos) {
+        if (pos == 0) {
+            return std::size_t{0};
+        }
+        --pos;
+        while (pos > 0 && (static_cast<unsigned char>(description[pos]) & 0xC0) == 0x80) {
+            --pos;
+        }
+        return pos;
+    };
+
+    const auto pointToOffset = [&](ImVec2 pt) -> std::size_t {
+        if (wrappedLines.empty() || bodyFont == nullptr) {
+            return 0;
+        }
+        std::size_t lineIdx = 0;
+        if (pt.y >= wrappedLines.back().lineY + lineAdv) {
+            lineIdx = wrappedLines.size() - 1;
+        } else {
+            for (std::size_t li = 0; li < wrappedLines.size(); ++li) {
+                if (pt.y < wrappedLines[li].lineY + lineAdv) {
+                    lineIdx = li;
+                    break;
+                }
+            }
+        }
+        const DescLine& dl = wrappedLines[lineIdx];
+        std::size_t bestOff = dl.start;
+        float bestDist = std::abs(pt.x - textOrigin.x);
+        std::size_t cur = dl.start;
+        while (cur < dl.end) {
+            const std::size_t nxt = std::min(dl.end, nextUtf8(cur));
+            const float w = bodyFont->CalcTextSizeA(bodyPx, FLT_MAX, 0,
+                                                    description.data() + dl.start,
+                                                    description.data() + nxt)
+                                .x;
+            const float dist = std::abs(pt.x - (textOrigin.x + w));
+            if (dist < bestDist) {
+                bestDist = dist;
+                bestOff = nxt;
+            }
+            cur = nxt;
+        }
+        return bestOff;
+    };
+
+    const auto isWordBreak = [](char ch) {
+        const unsigned char u = static_cast<unsigned char>(ch);
+        if (u <= ' ') {
+            return true;
+        }
+        return ch == '.' || ch == ',' || ch == ';' || ch == ':' || ch == '!' || ch == '?' ||
+               ch == '(' || ch == ')' || ch == '[' || ch == ']' || ch == '"' || ch == ''';
+    };
+
+    const auto selectWordAt = [&](std::size_t hit) {
+        if (description.empty()) {
+            return;
+        }
+        std::size_t anchor = std::min(hit, description.size() - 1);
+        if (isWordBreak(description[anchor]) && anchor > 0 &&
+            !isWordBreak(description[prevUtf8(anchor)])) {
+            anchor = prevUtf8(anchor);
+        }
+        if (isWordBreak(description[anchor])) {
+            m_watch.descSelStart = anchor;
+            m_watch.descSelEnd = nextUtf8(anchor);
+            return;
+        }
+        std::size_t ws = anchor;
+        while (ws > 0) {
+            const std::size_t pv = prevUtf8(ws);
+            if (isWordBreak(description[pv])) {
+                break;
+            }
+            ws = pv;
+        }
+        std::size_t we = nextUtf8(anchor);
+        while (we < description.size() && !isWordBreak(description[we])) {
+            we = nextUtf8(we);
+        }
+        m_watch.descSelStart = ws;
+        m_watch.descSelEnd = we;
+    };
+
+    const auto offsetToVisual = [&](std::size_t offset, bool isEnd) -> ImVec2 {
+        if (wrappedLines.empty() || bodyFont == nullptr) {
+            return textOrigin;
+        }
+        const DescLine* chosen = &wrappedLines.back();
+        for (std::size_t li = 0; li < wrappedLines.size(); ++li) {
+            const DescLine& dl = wrappedLines[li];
+            if (isEnd ? (offset <= dl.end) : (offset < dl.end || li + 1 == wrappedLines.size())) {
+                chosen = &dl;
+                break;
+            }
+        }
+        const std::size_t clamped = std::clamp(offset, chosen->start, chosen->end);
+        const float w = clamped > chosen->start
+                            ? bodyFont->CalcTextSizeA(bodyPx, FLT_MAX, 0,
+                                                      description.data() + chosen->start,
+                                                      description.data() + clamped)
+                                  .x
+                            : 0.0f;
+        return {textOrigin.x + w, chosen->lineY};
+    };
+
+    const bool pressingCard = frame.touch.pressed(cardMin, cardMax) && cardMin.y < max.y &&
+                              cardMax.y > bodyMin.y &&
+                              m_watch.descDragHandle == WatchState::DescDragHandle::None;
+    if (pressingCard && !m_watch.descLongPressHandled && frame.touch.pressDuration() >= 0.38f &&
+        !wrappedLines.empty()) {
+        m_watch.descLongPressHandled = true;
+        m_watch.descSelecting = true;
+        m_watch.descMenuExpanded = false;
+        selectWordAt(pointToOffset(frame.touch.position()));
+        m_platform.haptic(Haptic::LongPress);
+    }
+
+    if (m_watch.descSelecting && m_watch.descDragHandle != WatchState::DescDragHandle::None &&
+        frame.touch.down() && !wrappedLines.empty()) {
+        ImVec2 dragPt = frame.touch.position();
+        dragPt.y -= c.dp(18);
+        const std::size_t hit = pointToOffset(dragPt);
+        if (m_watch.descDragHandle == WatchState::DescDragHandle::Start) {
+            if (hit < m_watch.descSelEnd) {
+                m_watch.descSelStart = hit;
+            } else if (hit > m_watch.descSelEnd) {
+                m_watch.descSelStart = m_watch.descSelEnd;
+                m_watch.descSelEnd = hit;
+                m_watch.descDragHandle = WatchState::DescDragHandle::End;
+            }
+        } else {
+            if (hit > m_watch.descSelStart) {
+                m_watch.descSelEnd = hit;
+            } else if (hit < m_watch.descSelStart) {
+                m_watch.descSelEnd = m_watch.descSelStart;
+                m_watch.descSelStart = hit;
+                m_watch.descDragHandle = WatchState::DescDragHandle::Start;
+            }
+        }
+        frame.animating = true;
+    }
+
+    if (m_watch.descSelecting) {
+        m_watch.descSelStart = std::min(m_watch.descSelStart, description.size());
+        m_watch.descSelEnd = std::min(m_watch.descSelEnd, description.size());
+        if (m_watch.descSelEnd <= m_watch.descSelStart) {
+            m_watch.descSelecting = false;
+        }
+    }
+
+    if (m_watch.descSelecting && bodyFont != nullptr) {
+        constexpr ImU32 kSelHighlight = IM_COL32(0x8A, 0xB4, 0xF8, 0x60);
+        for (const DescLine& dl : wrappedLines) {
+            if (dl.end <= m_watch.descSelStart || dl.start >= m_watch.descSelEnd) {
+                continue;
+            }
+            const std::size_t hlStart = std::max(dl.start, m_watch.descSelStart);
+            const std::size_t hlEnd = std::min(dl.end, m_watch.descSelEnd);
+            const float x0 = textOrigin.x +
+                             (hlStart > dl.start
+                                  ? bodyFont->CalcTextSizeA(bodyPx, FLT_MAX, 0,
+                                                            description.data() + dl.start,
+                                                            description.data() + hlStart)
+                                        .x
+                                  : 0.0f);
+            const float x1 = textOrigin.x +
+                             bodyFont->CalcTextSizeA(bodyPx, FLT_MAX, 0,
+                                                     description.data() + dl.start,
+                                                     description.data() + hlEnd)
+                                 .x;
+            c.list()->AddRectFilled({x0, dl.lineY}, {std::max(x0 + c.dp(4), x1), dl.lineY + lineAdv},
+                                    kSelHighlight, c.dp(2));
+        }
+    }
+
+    c.paragraph(textOrigin, textW, theme::kBodySize, theme::kTextPrimary, description,
+                kDescriptionLines);
     y = cardMax.y + c.dp(18);
 
     // Channel card + outlined Videos / Información pills.
@@ -1043,6 +1283,237 @@ void App::drawDescriptionSheet(Frame& frame, ImVec2 min, ImVec2 max) {
     y += gutter * 2;
     c.list()->PopClipRect();
     m_watch.descriptionHeight = y - top + gutter;
+
+    if (m_watch.descSelecting && !wrappedLines.empty() && bodyFont != nullptr) {
+        constexpr ImU32 kHandleBlue = IM_COL32(0x8A, 0xB4, 0xF8, 0xFF);
+        constexpr ImU32 kMenuBg = IM_COL32(0x28, 0x29, 0x2E, 0xFA);
+        constexpr ImU32 kMenuBorder = IM_COL32(0x48, 0x49, 0x4F, 0xFF);
+        const ImVec2 startTop = offsetToVisual(m_watch.descSelStart, false);
+        const ImVec2 endTop = offsetToVisual(m_watch.descSelEnd, true);
+        const float r = c.dp(10.5f);
+
+        const auto drawTeardrop = [&](ImVec2 anchor, bool isLeft) {
+            const float dir = isLeft ? -1.0f : 1.0f;
+            const ImVec2 center{anchor.x + dir * r, anchor.y + r};
+            if (anchor.y >= bodyMin.y && anchor.y <= max.y + r * 2) {
+                c.list()->AddCircleFilled(center, r, kHandleBlue);
+                c.list()->AddTriangleFilled(anchor, {anchor.x + dir * r, anchor.y},
+                                            {anchor.x, anchor.y + r}, kHandleBlue);
+            }
+            return center;
+        };
+        m_watch.descStartHandleCenter =
+            drawTeardrop({startTop.x, startTop.y + lineAdv}, true);
+        m_watch.descEndHandleCenter =
+            drawTeardrop({endTop.x, endTop.y + lineAdv}, false);
+
+        const std::string_view selected =
+            std::string_view(description)
+                .substr(m_watch.descSelStart, m_watch.descSelEnd - m_watch.descSelStart);
+
+        const auto urlEncode = [](std::string_view raw) {
+            static constexpr char kHex[] = "0123456789ABCDEF";
+            std::string out;
+            out.reserve(raw.size() * 2);
+            for (const unsigned char ch : raw) {
+                if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+                    (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.' || ch == '~') {
+                    out.push_back(static_cast<char>(ch));
+                } else if (ch == ' ') {
+                    out.push_back('+');
+                } else {
+                    out.push_back('%');
+                    out.push_back(kHex[ch >> 4]);
+                    out.push_back(kHex[ch & 0x0F]);
+                }
+            }
+            return out;
+        };
+
+        if (m_watch.descDragHandle != WatchState::DescDragHandle::None && frame.touch.down()) {
+            // Magnifying loupe above the dragged handle.
+            const std::size_t focusOff =
+                m_watch.descDragHandle == WatchState::DescDragHandle::Start ? m_watch.descSelStart
+                                                                            : m_watch.descSelEnd;
+            const DescLine* focusLine = &wrappedLines.back();
+            const bool isEndFocus = m_watch.descDragHandle == WatchState::DescDragHandle::End;
+            for (std::size_t li = 0; li < wrappedLines.size(); ++li) {
+                const DescLine& dl = wrappedLines[li];
+                if (isEndFocus ? (focusOff <= dl.end)
+                               : (focusOff < dl.end || li + 1 == wrappedLines.size())) {
+                    focusLine = &dl;
+                    break;
+                }
+            }
+            const float loupeW = c.dp(170);
+            const float loupeH = c.dp(46);
+            const float loupeX = std::clamp(
+                frame.touch.position().x - loupeW * 0.5f, min.x + gutter,
+                std::max(min.x + gutter, max.x - gutter - loupeW));
+            const float loupeY = std::max(min.y + c.dp(4), frame.touch.position().y - c.dp(68));
+            const ImVec2 lMin{loupeX, loupeY};
+            const ImVec2 lMax{loupeX + loupeW, loupeY + loupeH};
+            c.list()->AddRectFilled(lMin, lMax, IM_COL32(0x22, 0x23, 0x28, 0xFC), loupeH * 0.5f);
+            c.list()->AddRect(lMin, lMax, IM_COL32(0x52, 0x54, 0x5E, 0xFF), loupeH * 0.5f,
+                              c.dp(1.2f));
+            c.list()->PushClipRect({lMin.x + c.dp(10), lMin.y}, {lMax.x - c.dp(10), lMax.y}, true);
+            const float zoomSp = theme::kBodySize * 1.25f;
+            const float zoomPx = c.dp(zoomSp);
+            const std::size_t clampedFocus =
+                std::clamp(focusOff, focusLine->start, focusLine->end);
+            const float focusW =
+                clampedFocus > focusLine->start
+                    ? bodyFont->CalcTextSizeA(zoomPx, FLT_MAX, 0,
+                                              description.data() + focusLine->start,
+                                              description.data() + clampedFocus)
+                          .x
+                    : 0.0f;
+            const float drawX = (lMin.x + lMax.x) * 0.5f - focusW;
+            const float drawY = lMin.y + (loupeH - c.lineHeight(zoomSp)) * 0.5f;
+            if (focusLine->end > m_watch.descSelStart && focusLine->start < m_watch.descSelEnd) {
+                const std::size_t hs = std::max(focusLine->start, m_watch.descSelStart);
+                const std::size_t he = std::min(focusLine->end, m_watch.descSelEnd);
+                const float hx0 =
+                    drawX + (hs > focusLine->start
+                                 ? bodyFont->CalcTextSizeA(zoomPx, FLT_MAX, 0,
+                                                           description.data() + focusLine->start,
+                                                           description.data() + hs)
+                                       .x
+                                 : 0.0f);
+                const float hx1 =
+                    drawX + bodyFont->CalcTextSizeA(zoomPx, FLT_MAX, 0,
+                                                    description.data() + focusLine->start,
+                                                    description.data() + he)
+                                .x;
+                c.list()->AddRectFilled({hx0, drawY}, {hx1, drawY + c.lineHeight(zoomSp)},
+                                        IM_COL32(0x8A, 0xB4, 0xF8, 0x60), c.dp(2));
+            }
+            c.text({drawX, drawY}, zoomSp, theme::kTextPrimary,
+                   std::string_view(description)
+                       .substr(focusLine->start, focusLine->end - focusLine->start));
+            const float caretX = (lMin.x + lMax.x) * 0.5f;
+            c.list()->AddRectFilled({caretX - c.dp(1), drawY},
+                                    {caretX + c.dp(1), drawY + c.lineHeight(zoomSp)}, kHandleBlue);
+            c.list()->PopClipRect();
+        } else if (!m_watch.descMenuExpanded) {
+            const float pillH = c.dp(42);
+            const float btnPad = c.dp(16);
+            const std::string_view copyLabel = "Copiar";
+            const std::string_view allLabel = "Seleccionar todo";
+            const float copyW = medium.measure(theme::kBodySize, copyLabel).x + btnPad * 2;
+            const float allW = medium.measure(theme::kBodySize, allLabel).x + btnPad * 2;
+            const float moreW = c.dp(42);
+            const float pillW = copyW + allW + moreW + c.dp(2);
+            float pillX = (startTop.x + endTop.x) * 0.5f - pillW * 0.5f;
+            pillX =
+                std::clamp(pillX, min.x + gutter, std::max(min.x + gutter, max.x - gutter - pillW));
+            float pillY = startTop.y - pillH - c.dp(10);
+            if (pillY < bodyMin.y + c.dp(4)) {
+                pillY = std::min(max.y - pillH - c.dp(8), endTop.y + lineAdv + r * 2 + c.dp(10));
+            }
+            const ImVec2 pillMin{pillX, pillY};
+            const ImVec2 pillMax{pillX + pillW, pillY + pillH};
+            c.list()->AddRectFilled(pillMin, pillMax, kMenuBg, pillH * 0.5f);
+            c.list()->AddRect(pillMin, pillMax, kMenuBorder, pillH * 0.5f, c.dp(1));
+
+            const ImVec2 copyMin = pillMin;
+            const ImVec2 copyMax{pillMin.x + copyW, pillMax.y};
+            drawPressed(frame, copyMin, copyMax, pillH * 0.5f);
+            medium.text({copyMin.x + btnPad,
+                         pillMin.y + (pillH - medium.lineHeight(theme::kBodySize)) * 0.5f},
+                        theme::kBodySize, theme::kTextPrimary, copyLabel);
+
+            c.list()->AddRectFilled({copyMax.x, pillMin.y + c.dp(9)},
+                                    {copyMax.x + c.dp(1), pillMax.y - c.dp(9)}, kMenuBorder);
+
+            const ImVec2 allMin{copyMax.x + c.dp(1), pillMin.y};
+            const ImVec2 allMax{allMin.x + allW, pillMax.y};
+            drawPressed(frame, allMin, allMax, pillH * 0.5f);
+            medium.text({allMin.x + btnPad,
+                         pillMin.y + (pillH - medium.lineHeight(theme::kBodySize)) * 0.5f},
+                        theme::kBodySize, theme::kTextPrimary, allLabel);
+
+            c.list()->AddRectFilled({allMax.x, pillMin.y + c.dp(9)},
+                                    {allMax.x + c.dp(1), pillMax.y - c.dp(9)}, kMenuBorder);
+
+            const ImVec2 moreMin{allMax.x + c.dp(1), pillMin.y};
+            const ImVec2 moreMax = pillMax;
+            drawPressed(frame, moreMin, moreMax, pillH * 0.5f);
+            c.icon(Icon::MoreVertical, {(moreMin.x + moreMax.x) * 0.5f, pillMin.y + pillH * 0.5f},
+                   18.0f, theme::kTextPrimary);
+
+            if (frame.touch.tapped(copyMin, copyMax)) {
+                m_platform.copyToClipboard(selected);
+                m_platform.haptic(Haptic::Click);
+                showToast("Copiado");
+                m_watch.descSelecting = false;
+            } else if (frame.touch.tapped(allMin, allMax)) {
+                m_watch.descSelStart = 0;
+                m_watch.descSelEnd = description.size();
+                m_platform.haptic(Haptic::Tick);
+            } else if (frame.touch.tapped(moreMin, moreMax)) {
+                m_watch.descMenuExpanded = true;
+                m_platform.haptic(Haptic::Click);
+            } else if (m_watch.descLongPressHandled && !frame.touch.down()) {
+                (void)frame.touch.tapped(bodyMin, max);
+                m_watch.descLongPressHandled = false;
+            } else if (!m_watch.descLongPressHandled && frame.touch.tapped(bodyMin, max)) {
+                m_watch.descSelecting = false;
+            }
+        } else {
+            const float itemH = c.dp(44);
+            const float menuW = c.dp(186);
+            const float menuH = itemH * 4;
+            float menuX = std::clamp(endTop.x - menuW * 0.5f, min.x + gutter,
+                                     std::max(min.x + gutter, max.x - gutter - menuW));
+            float menuY = startTop.y - menuH - c.dp(8);
+            if (menuY < bodyMin.y + c.dp(4)) {
+                menuY = std::min(max.y - menuH - c.dp(8), endTop.y + lineAdv + r * 2 + c.dp(8));
+            }
+            const ImVec2 mMin{menuX, menuY};
+            const ImVec2 mMax{menuX + menuW, menuY + menuH};
+            c.list()->AddRectFilled(mMin, mMax, kMenuBg, c.dp(16));
+            c.list()->AddRect(mMin, mMax, kMenuBorder, c.dp(16), c.dp(1));
+
+            const auto menuRow = [&](int idx, std::string_view label) {
+                const ImVec2 rMin{mMin.x, mMin.y + static_cast<float>(idx) * itemH};
+                const ImVec2 rMax{mMax.x, rMin.y + itemH};
+                drawPressed(frame, rMin, rMax, c.dp(12));
+                if (!label.empty()) {
+                    medium.text({rMin.x + c.dp(18),
+                                 rMin.y + (itemH - medium.lineHeight(theme::kBodySize)) * 0.5f},
+                                theme::kBodySize, theme::kTextPrimary, label);
+                } else {
+                    c.icon(Icon::Back, {rMin.x + c.dp(28), rMin.y + itemH * 0.5f}, 18.0f,
+                           theme::kTextPrimary);
+                }
+                return frame.touch.tapped(rMin, rMax);
+            };
+            if (menuRow(0, "Copiar")) {
+                m_platform.copyToClipboard(selected);
+                m_platform.haptic(Haptic::Click);
+                showToast("Copiado");
+                m_watch.descSelecting = false;
+                m_watch.descMenuExpanded = false;
+            } else if (menuRow(1, "Compartir")) {
+                m_platform.share(info.title, selected);
+                m_platform.haptic(Haptic::Click);
+                m_watch.descSelecting = false;
+                m_watch.descMenuExpanded = false;
+            } else if (menuRow(2, "Búsqueda web")) {
+                m_platform.openUrl("https://www.google.com/search?q=" + urlEncode(selected));
+                m_platform.haptic(Haptic::Click);
+                m_watch.descSelecting = false;
+                m_watch.descMenuExpanded = false;
+            } else if (menuRow(3, "")) {
+                m_watch.descMenuExpanded = false;
+                m_platform.haptic(Haptic::Click);
+            } else if (frame.touch.tapped(bodyMin, max)) {
+                m_watch.descSelecting = false;
+                m_watch.descMenuExpanded = false;
+            }
+        }
+    }
 
     const float closeCenterY = headerTop + row * 0.45f;
     if (iconButton(frame, Icon::Close, {max.x - row * 0.5f, closeCenterY}, theme::kTextPrimary)) {
