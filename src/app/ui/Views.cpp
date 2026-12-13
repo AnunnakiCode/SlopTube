@@ -463,6 +463,41 @@ void drawDurationBadge(Frame& frame, std::string_view text, ImVec2 thumbnailMax)
     drawBadge(frame, text, thumbnailMax);
 }
 
+void drawWatchProgress(Frame& frame, const Item& item, ImVec2 thumbnailMin, ImVec2 thumbnailMax,
+                       float roundingDp) {
+    if (item.kind != ItemKind::Video || innertube::isMix(item.id)) {
+        return;
+    }
+    float progress = item.watchProgress;
+    if (frame.watchProgress != nullptr && !item.id.empty()) {
+        if (const auto it = frame.watchProgress->find(item.id); it != frame.watchProgress->end()) {
+            progress = std::max(progress, it->second);
+        }
+    }
+    progress = std::clamp(progress, 0.0f, 1.0f);
+    if (progress <= 0.0f) {
+        return;
+    }
+    const Canvas& c = frame.canvas;
+    const float barH = c.dp(3.0f);
+    const float width = thumbnailMax.x - thumbnailMin.x;
+    if (width <= 0.0f) {
+        return;
+    }
+    const float fillW = width * progress;
+    if (roundingDp > 0.0f) {
+        c.list()->PushClipRect(thumbnailMin, thumbnailMax, true);
+    }
+    c.list()->AddRectFilled({thumbnailMin.x, thumbnailMax.y - barH}, thumbnailMax,
+                            IM_COL32(255, 255, 255, 70));
+    c.list()->AddRectFilled({thumbnailMin.x, thumbnailMax.y - barH},
+                            {thumbnailMin.x + fillW, thumbnailMax.y},
+                            IM_COL32(255, 0, 51, 255));
+    if (roundingDp > 0.0f) {
+        c.list()->PopClipRect();
+    }
+}
+
 std::string imageUrl(const Item& item) {
     if (!item.thumbnail.empty()) {
         return item.thumbnail;
