@@ -1322,7 +1322,70 @@ Result<Channel> Api::channel(std::string_view channelId) {
     return result;
 }
 
-Result<Page> Api::channelTab(std::string_view channelId, ChannelTab tab) {
+Result<Page> Api::channelTab(std::string_view channelId, ChannelTab tab,
+                               std::string_view youtubeCookies) {
+    if (!youtubeCookies.empty()) {
+        constexpr std::string_view kWebVersion = "2.20250122.04.00";
+        constexpr std::array<std::string_view, 4> kWebTabParams{
+            "EgZ2aWRlb3PyBgQKAjoA",
+            "EgZzaG9ydHPyBgUKA5oBAA==",
+            "EgdzdHJlYW1z8gYECgJ6AA==",
+            "EglwbGF5bGlzdHPyBgoKCEIGCgIQaCIA",
+        };
+        auto body = openBody();
+        body.beginObject("context")
+            .beginObject("client")
+            .field("hl", m_locale.language)
+            .field("gl", m_locale.region)
+            .field("clientName", "WEB")
+            .field("clientVersion", kWebVersion)
+            .field("originalUrl", "https://www.youtube.com")
+            .field("platform", "DESKTOP")
+            .field("utcOffsetMinutes", std::int64_t{0})
+            .endObject()
+            .beginObject("request")
+            .beginArray("internalExperimentFlags")
+            .endArray()
+            .field("useSsl", true)
+            .endObject()
+            .beginObject("user")
+            .field("lockedSafetyMode", false)
+            .endObject()
+            .endObject()
+            .field("browseId", channelId)
+            .field("params", kWebTabParams[std::to_underlying(tab)])
+            .endObject();
+
+        http::Request request{
+            .method = http::Method::Post,
+            .url = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+            .headers =
+                {
+                    std::string(http::kJsonContentType),
+                    "Origin: https://www.youtube.com",
+                    "Referer: https://www.youtube.com",
+                    "X-Origin: https://www.youtube.com",
+                    "X-YouTube-Client-Name: 1",
+                    "X-YouTube-Client-Version: " + std::string(kWebVersion),
+                    "DNT: 1",
+                    "Cookie: " + std::string(youtubeCookies),
+                },
+            .body = body.take(),
+            .retryOnStall = true,
+        };
+        if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
+            request.headers.push_back("Authorization: " + auth);
+        }
+        if (auto response = m_http.send(request); response && response->ok()) {
+            if (auto root = json::parse(response->body)) {
+                Page webPage = parser::channelTab(*root, std::nullopt);
+                if (!webPage.items.empty()) {
+                    webPage.source = Endpoint::ChannelTab;
+                    return webPage;
+                }
+            }
+        }
+    }
     auto body = openBody();
     body.field("browseId", channelId).field("params", kChannelTabParams[std::to_underlying(tab)]);
     auto root = checked(Endpoint::ChannelTab, ClientKind::Mweb, std::move(body));
