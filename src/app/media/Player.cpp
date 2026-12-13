@@ -1459,7 +1459,10 @@ void Player::decodeLoop(Session& session) {
             audio.outputEnded && audio.pending.index < 0 && session.audio.drained() && videoDone;
         session.buffering = !paused && !ended && !audio.inputEnded && session.audio.drained();
         if (ended) {
-            session.state = PlayerState::Ended;
+            const bool sourceFailed =
+                (main && main->source && main->source->failed()) ||
+                (audioInput && audioInput->source && audioInput->source->failed());
+            session.state = sourceFailed ? PlayerState::Failed : PlayerState::Ended;
         } else if (session.clockBaseUs >= 0) {
             session.state = paused ? PlayerState::Paused : PlayerState::Playing;
         }
