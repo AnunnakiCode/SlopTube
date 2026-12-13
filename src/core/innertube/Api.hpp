@@ -72,7 +72,8 @@ public:
     [[nodiscard]] Result<Channel> channel(std::string_view channelId);
     // One tab of a channel, read anonymously through MWEB. Empty when the channel has no such
     // tab (the server answers with the home tab instead).
-    [[nodiscard]] Result<Page> channelTab(std::string_view channelId, ChannelTab tab);
+    [[nodiscard]] Result<Page> channelTab(std::string_view channelId, ChannelTab tab,
+                                          std::string_view youtubeCookies = {});
     // Channel id of a handle ("@name").
     [[nodiscard]] Result<std::string> channelIdOf(std::string_view handle);
     // Avatar of any channel without signing in; cheap enough to resolve feed avatars lazily.
