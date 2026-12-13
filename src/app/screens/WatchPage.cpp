@@ -1085,7 +1085,7 @@ void App::drawDescriptionSheet(Frame& frame, ImVec2 min, ImVec2 max) {
             return true;
         }
         return ch == '.' || ch == ',' || ch == ';' || ch == ':' || ch == '!' || ch == '?' ||
-               ch == '(' || ch == ')' || ch == '[' || ch == ']' || ch == '"' || ch == ''';
+               ch == '(' || ch == ')' || ch == '[' || ch == ']' || ch == '"' || ch == 0x27;
     };
 
     const auto selectWordAt = [&](std::size_t hit) {
