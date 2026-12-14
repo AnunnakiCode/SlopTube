@@ -1825,11 +1825,8 @@ Result<Page> Api::continuation(const Page& page, std::string_view youtubeCookies
                 .field("clientVersion", kWebVersion)
                 .field("originalUrl", "https://www.youtube.com")
                 .field("platform", "DESKTOP")
-                .field("utcOffsetMinutes", std::int64_t{0});
-            if (!sessionVisitor.empty()) {
-                webBody.field("visitorData", sessionVisitor);
-            }
-            webBody.endObject()
+                .field("utcOffsetMinutes", std::int64_t{0})
+                .endObject()
                 .beginObject("request")
                 .beginArray("internalExperimentFlags")
                 .endArray()
@@ -2834,8 +2831,11 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .field("clientVersion", kWebVersion)
                 .field("originalUrl", "https://www.youtube.com")
                 .field("platform", "DESKTOP")
-                .field("utcOffsetMinutes", std::int64_t{0})
-                .endObject()
+                .field("utcOffsetMinutes", std::int64_t{0});
+            if (!sessionVisitor.empty()) {
+                webBody.field("visitorData", sessionVisitor);
+            }
+            webBody.endObject()
                 .beginObject("request")
                 .beginArray("internalExperimentFlags")
                 .endArray()
