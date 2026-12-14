@@ -2242,7 +2242,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
         failures += "; ";
     }
 
-    if (m_session.signedIn() || !youtubeCookies.empty()) {
+    {
         const auto manifest = ensureCipherManifest(videoId);
         const auto decipher = [&manifest](std::string_view sig) -> std::string {
             if (manifest.ops.empty()) {
@@ -2251,6 +2251,118 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             return decipherWithOps(sig, manifest.ops);
         };
 
+        // 1. Signed-in Watch Page HTML (ytInitialPlayerResponse) when web cookies are present.
+        if (!youtubeCookies.empty()) {
+            constexpr std::string_view kWebUa =
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
+            http::Request watchReq{
+                .method = http::Method::Get,
+                .url = "https://www.youtube.com/watch?v=" + std::string(videoId) +
+                       "&bpctr=9999999999&has_verified=1",
+                .headers = {
+                    "User-Agent: " + std::string(kWebUa),
+                    "Accept-Language: " + m_locale.language + ";q=0.9,en;q=0.8",
+                    "Cookie: " + std::string(youtubeCookies),
+                },
+                .retryOnStall = true,
+            };
+            if (auto watchResp = m_http.send(watchReq); watchResp && watchResp->ok()) {
+                const auto playerJson = extractInitialPlayerResponse(watchResp->body);
+                if (!playerJson.empty()) {
+                    std::string playerDoc(playerJson);
+                    if (auto root = json::parse(playerDoc)) {
+                        if (auto parsed = parser::player(*root, decipher)) {
+                            parsed->cpn = cpn;
+                            return parsed;
+                        } else {
+                            failures += "WATCH_WEB: ";
+                            failures += parsed.error().message;
+                            failures += "; ";
+                        }
+                    } else {
+                        failures += "WATCH_WEB: json parse error; ";
+                    }
+                } else {
+                    failures += "WATCH_WEB: no ytInitialPlayerResponse; ";
+                }
+            } else {
+                failures += "WATCH_WEB: HTTP ";
+                failures += watchResp ? std::to_string(watchResp->status) : watchResp.error().message;
+                failures += "; ";
+            }
+        }
+
+        // 2. TVHTML5_SIMPLY_EMBEDDED_PLAYER (with signatureTimestamp + cipher decipher).
+        if (!manifest.signatureTimestamp.empty()) {
+            std::string visitor;
+            {
+                const std::scoped_lock lock(m_visitorMutex);
+                visitor = !m_visionOsVisitorData.empty() ? m_visionOsVisitorData : m_visitorData;
+            }
+            auto body = openBody();
+            body.field("videoId", videoId)
+                .field("cpn", cpn)
+                .field("contentCheckOk", true)
+                .field("racyCheckOk", true)
+                .beginObject("playbackContext")
+                .beginObject("contentPlaybackContext")
+                .field("signatureTimestamp", std::stoll(manifest.signatureTimestamp))
+                .endObject()
+                .endObject()
+                .beginObject("context")
+                .beginObject("client")
+                .field("clientName", "TVHTML5_SIMPLY_EMBEDDED_PLAYER")
+                .field("clientVersion", "2.0")
+                .field("hl", m_locale.language)
+                .field("gl", m_locale.region);
+            if (!visitor.empty()) {
+                body.field("visitorData", visitor);
+            }
+            body.endObject()
+                .beginObject("thirdParty")
+                .field("embedUrl", "https://www.youtube.com")
+                .endObject()
+                .endObject()
+                .endObject();
+
+            std::vector<std::string> headers{
+                std::string(http::kJsonContentType),
+                "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
+            };
+            if (!youtubeCookies.empty()) {
+                headers.push_back("Cookie: " + std::string(youtubeCookies));
+                if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
+                    headers.push_back("Authorization: " + auth);
+                }
+            }
+            http::Request req{
+                .method = http::Method::Post,
+                .url = std::string(kBaseUrl) + "player" + std::string(kQuery),
+                .headers = std::move(headers),
+                .body = body.take(),
+                .retryOnStall = true,
+            };
+            if (auto resp = m_http.send(req); resp && resp->ok()) {
+                if (auto root = json::parse(resp->body)) {
+                    if (auto parsed = parser::player(*root, decipher)) {
+                        parsed->cpn = cpn;
+                        return parsed;
+                    } else {
+                        failures += "TV_EMBED: ";
+                        failures += parsed.error().message;
+                        failures += "; ";
+                    }
+                }
+            } else {
+                failures += "TV_EMBED: HTTP ";
+                failures += resp ? std::to_string(resp->status) : resp.error().message;
+                failures += "; ";
+            }
+        }
+
+        // 3. TVHTML5 with OAuth.
         if (m_session.signedIn()) {
             auto body = openBody();
             body.field("videoId", videoId)
@@ -2276,68 +2388,6 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 failures += "TVHTML5: ";
                 failures += parsed.error().message;
                 failures += "; ";
-            }
-        }
-
-        if (!youtubeCookies.empty()) {
-            const auto& mweb = clientProfile(ClientKind::Mweb);
-            auto body = openBody();
-            body.field("videoId", videoId)
-                .field("cpn", cpn)
-                .field("contentCheckOk", true)
-                .field("racyCheckOk", true);
-            if (!manifest.signatureTimestamp.empty()) {
-                body.beginObject("playbackContext")
-                    .beginObject("contentPlaybackContext")
-                    .field("signatureTimestamp", std::stoll(manifest.signatureTimestamp))
-                    .endObject()
-                    .endObject();
-            }
-            body.beginObject("context")
-                .beginObject("client")
-                .field("clientName", mweb.name)
-                .field("clientVersion", mweb.version)
-                .field("hl", m_locale.language)
-                .field("gl", m_locale.region)
-                .endObject()
-                .endObject()
-                .endObject();
-            std::vector<std::string> headers{
-                std::string(http::kJsonContentType),
-                "User-Agent: " + userAgent(ClientKind::Mweb),
-                "X-YouTube-Client-Name: " + std::to_string(mweb.id),
-                "X-YouTube-Client-Version: " + std::string(mweb.version),
-                "Cookie: " + std::string(youtubeCookies),
-                "Origin: https://www.youtube.com",
-                "X-Origin: https://www.youtube.com",
-                "Referer: https://www.youtube.com/",
-            };
-            if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
-                headers.push_back("Authorization: " + auth);
-            }
-            http::Request req{
-                .method = http::Method::Post,
-                .url = std::string(kBaseUrl) + "player" + std::string(kQuery),
-                .headers = std::move(headers),
-                .body = body.take(),
-                .retryOnStall = true,
-            };
-            auto resp = m_http.send(req);
-            if (!resp) {
-                failures += "MWEB: ";
-                failures += resp.error().message;
-                failures += "; ";
-            } else if (auto root = json::parse(resp->body)) {
-                if (auto parsed = parser::player(*root, decipher)) {
-                    parsed->cpn = cpn;
-                    return parsed;
-                } else {
-                    failures += "MWEB: ";
-                    failures += parsed.error().message;
-                    failures += "; ";
-                }
-            } else {
-                failures += "MWEB: HTTP " + std::to_string(resp->status) + "; ";
             }
         }
     }
