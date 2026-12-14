@@ -2599,7 +2599,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
             http::Request req{
                 .method = http::Method::Post,
-                .url = std::string(kBaseUrl) + "player" + std::string(kQuery),
+                .url = "https://m.youtube.com/youtubei/v1/player" + std::string(kQuery),
                 .headers = std::move(headers),
                 .body = body.take(),
                 .retryOnStall = true,
@@ -2835,7 +2835,16 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 }
             } else {
                 failures += "WEB_AUTH: HTTP ";
-                failures += wResp ? std::to_string(wResp->status) : wResp.error().message;
+                if (wResp) {
+                    failures += std::to_string(wResp->status);
+                    if (auto errRoot = json::parse(wResp->body)) {
+                        if (const auto msg = json::string(*errRoot, "/error/message"); !msg.empty()) {
+                            failures += " (" + std::string(msg) + ")";
+                        }
+                    }
+                } else {
+                    failures += wResp.error().message;
+                }
                 failures += "; ";
             }
         }
