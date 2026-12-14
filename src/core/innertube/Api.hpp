@@ -93,7 +93,7 @@ public:
     [[nodiscard]] Result<std::vector<PlaylistOption>> saveOptions(std::string_view videoId);
     // Next page of `page`; requires a non-empty `page.continuation`.
     [[nodiscard]] Result<Page> continuation(const Page& page, std::string_view youtubeCookies = {});
-    [[nodiscard]] Result<Player> player(std::string_view videoId);
+    [[nodiscard]] Result<Player> player(std::string_view videoId, std::string_view youtubeCookies = {});
     [[nodiscard]] Result<PlaybackTracking> playbackTracking(
         std::string_view videoId,
         std::string_view cpn,
@@ -169,6 +169,7 @@ private:
     Locale m_locale;
     std::mutex m_visitorMutex;
     [[nodiscard]] std::string fetchVisionOsVisitorData();
+    [[nodiscard]] std::string fetchSwJsVisitorData();
 
     std::string m_visitorData;
     std::string m_visionOsVisitorData;
