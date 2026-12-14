@@ -1967,6 +1967,30 @@ std::string urlEncodeSimple(std::string_view in) {
     return out;
 }
 
+std::string urlDecodeSimple(std::string_view in) {
+    std::string out;
+    out.reserve(in.size());
+    for (std::size_t i = 0; i < in.size(); ++i) {
+        if (in[i] == '%' && i + 2 < in.size()) {
+            auto hex = [](char c) -> int {
+                if (c >= '0' && c <= '9') return c - '0';
+                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+                return -1;
+            };
+            const int hi = hex(in[i + 1]);
+            const int lo = hex(in[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out.push_back(static_cast<char>((hi << 4) | lo));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(in[i]);
+    }
+    return out;
+}
+
 std::string extractNParam(std::string_view url) {
     for (const std::string_view pat : {"?n=", "&n="}) {
         if (const auto pos = url.find(pat); pos != std::string_view::npos) {
@@ -1978,14 +2002,15 @@ std::string extractNParam(std::string_view url) {
     return {};
 }
 
-void replaceNParam(std::string& url, std::string_view oldN, std::string_view newN) {
-    if (oldN.empty() || newN.empty() || oldN == newN) {
+void replaceNParam(std::string& url, std::string_view rawOldN, std::string_view newN) {
+    if (rawOldN.empty() || newN.empty()) {
         return;
     }
+    const std::string encodedNew = urlEncodeSimple(newN);
     for (const std::string_view pat : {"?n=", "&n="}) {
-        const std::string needle = std::string(pat) + std::string(oldN);
+        const std::string needle = std::string(pat) + std::string(rawOldN);
         if (const auto pos = url.find(needle); pos != std::string::npos) {
-            url.replace(pos + pat.size(), oldN.size(), newN);
+            url.replace(pos + pat.size(), rawOldN.size(), encodedNew);
             return;
         }
     }
@@ -2499,21 +2524,22 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             std::string cachedOldN;
             std::string cachedNewN;
             for (auto& fmt : p.formats) {
-                const auto oldN = extractNParam(fmt.url);
-                if (oldN.empty()) {
+                const auto rawOldN = extractNParam(fmt.url);
+                if (rawOldN.empty()) {
                     continue;
                 }
-                if (oldN != cachedOldN) {
-                    cachedOldN = oldN;
-                    cachedNewN = pipepipeDecode(manifest.playerId, "n", oldN);
+                const auto decodedInput = urlDecodeSimple(rawOldN);
+                if (decodedInput != cachedOldN) {
+                    cachedOldN = decodedInput;
+                    cachedNewN = pipepipeDecode(manifest.playerId, "n", decodedInput);
                 }
                 if (!cachedNewN.empty()) {
-                    replaceNParam(fmt.url, oldN, cachedNewN);
+                    replaceNParam(fmt.url, rawOldN, cachedNewN);
                 }
             }
         };
 
-        {
+        auto tryTvSamsung = [&](bool withOAuth, const char* tag) -> Result<Player> {
             auto body = openBody();
             body.field("videoId", videoId)
                 .field("cpn", cpn)
@@ -2552,10 +2578,118 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 "Origin: https://www.youtube.com",
                 "Referer: https://www.youtube.com/tv",
             };
-            if (m_session.signedIn()) {
+            if (withOAuth && m_session.signedIn()) {
                 if (auto auth = m_session.authorization()) {
                     headers.push_back("Authorization: " + *auth);
                 }
+            }
+            http::Request req{
+                .method = http::Method::Post,
+                .url = std::string(kBaseUrl) + "player" + std::string(kQuery),
+                .headers = std::move(headers),
+                .body = body.take(),
+                .retryOnStall = true,
+            };
+            auto resp = m_http.send(req);
+            if (!resp || !resp->ok()) {
+                failures += std::string(tag) + ": HTTP ";
+                failures += resp ? std::to_string(resp->status) : resp.error().message;
+                failures += "; ";
+                return fail("tv");
+            }
+            auto root = json::parse(resp->body);
+            if (!root) {
+                failures += std::string(tag) + ": json error; ";
+                return fail("tv");
+            }
+            auto parsed = parser::player(*root, decipher);
+            if (!parsed) {
+                failures += std::string(tag) + ": " + parsed.error().message + "; ";
+                return fail("tv");
+            }
+            parsed->cpn = cpn;
+            deobfuscateN(*parsed);
+            long streamStatus = 0;
+            bool streamOk = false;
+            if (!parsed->formats.empty()) {
+                std::string probeUrl = parsed->formats.front().url;
+                probeUrl += (probeUrl.find('?') == std::string::npos) ? "?range=0-1" : "&range=0-1";
+                if (auto probe = m_http.send({
+                        .url = probeUrl,
+                        .headers = {
+                            "User-Agent: Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) "
+                            "AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+                            "Origin: https://www.youtube.com",
+                            "Referer: https://www.youtube.com/tv",
+                        },
+                    })) {
+                    streamStatus = probe->status;
+                    streamOk = probe->ok();
+                }
+            }
+            if (streamOk) {
+                return parsed;
+            }
+            failures += std::string(tag) + ": stream HTTP " + std::to_string(streamStatus) + "; ";
+            return fail("tv");
+        };
+
+        if (auto p = tryTvSamsung(false, "TV_SAMSUNG")) {
+            return p;
+        }
+        if (m_session.signedIn()) {
+            if (auto p = tryTvSamsung(true, "TV_SAMSUNG_AUTH")) {
+                return p;
+            }
+        }
+
+        if (!youtubeCookies.empty()) {
+            const auto& mweb = clientProfile(ClientKind::Mweb);
+            std::string visitor;
+            {
+                const std::scoped_lock lock(m_visitorMutex);
+                visitor = !m_visionOsVisitorData.empty() ? m_visionOsVisitorData : m_visitorData;
+            }
+            auto body = openBody();
+            body.field("videoId", videoId)
+                .field("cpn", cpn)
+                .field("contentCheckOk", true)
+                .field("racyCheckOk", true);
+            if (!manifest.signatureTimestamp.empty()) {
+                body.beginObject("playbackContext")
+                    .beginObject("contentPlaybackContext")
+                    .field("signatureTimestamp", std::stoll(manifest.signatureTimestamp))
+                    .endObject()
+                    .endObject();
+            }
+            body.beginObject("context")
+                .beginObject("client")
+                .field("clientName", mweb.name)
+                .field("clientVersion", mweb.version)
+                .field("hl", m_locale.language)
+                .field("gl", m_locale.region);
+            if (!visitor.empty()) {
+                body.field("visitorData", visitor);
+            }
+            body.endObject()
+                .endObject()
+                .endObject();
+
+            std::vector<std::string> headers{
+                std::string(http::kJsonContentType),
+                "User-Agent: " + userAgent(ClientKind::Mweb),
+                "X-YouTube-Client-Name: " + std::to_string(mweb.id),
+                "X-YouTube-Client-Version: " + std::string(mweb.version),
+                "Cookie: " + std::string(youtubeCookies),
+                "Origin: https://www.youtube.com",
+                "X-Origin: https://www.youtube.com",
+                "Referer: https://www.youtube.com/",
+            };
+            if (!visitor.empty()) {
+                headers.push_back("X-Goog-Visitor-Id: " + visitor);
+            }
+            if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
+                headers.push_back("Authorization: " + auth);
             }
             http::Request req{
                 .method = http::Method::Post,
@@ -2569,19 +2703,14 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                     if (auto parsed = parser::player(*root, decipher)) {
                         parsed->cpn = cpn;
                         deobfuscateN(*parsed);
-                        bool streamOk = false;
                         long streamStatus = 0;
+                        bool streamOk = false;
                         if (!parsed->formats.empty()) {
                             std::string probeUrl = parsed->formats.front().url;
                             probeUrl += (probeUrl.find('?') == std::string::npos) ? "?range=0-1" : "&range=0-1";
                             if (auto probe = m_http.send({
                                     .url = probeUrl,
-                                    .headers = {
-                                        "User-Agent: Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) "
-                                        "AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
-                                        "Origin: https://www.youtube.com",
-                                        "Referer: https://www.youtube.com/tv",
-                                    },
+                                    .headers = {"User-Agent: " + userAgent(ClientKind::Mweb)},
                                 })) {
                                 streamStatus = probe->status;
                                 streamOk = probe->ok();
@@ -2590,45 +2719,17 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         if (streamOk) {
                             return parsed;
                         }
-                        failures += "TV_SAMSUNG: stream HTTP " + std::to_string(streamStatus) + "; ";
+                        failures += "MWEB: stream HTTP " + std::to_string(streamStatus) + "; ";
                     } else {
-                        failures += "TV_SAMSUNG: ";
-                        failures += parsed.error().message;
+                        const auto errMsg = json::string(*root, "/error/message");
+                        failures += "MWEB: ";
+                        failures += !errMsg.empty() ? std::string(errMsg) : parsed.error().message;
                         failures += "; ";
                     }
                 }
             } else {
-                failures += "TV_SAMSUNG: HTTP ";
+                failures += "MWEB: HTTP ";
                 failures += resp ? std::to_string(resp->status) : resp.error().message;
-                failures += "; ";
-            }
-        }
-
-        if (m_session.signedIn()) {
-            auto body = openBody();
-            body.field("videoId", videoId)
-                .field("cpn", cpn)
-                .field("contentCheckOk", true)
-                .field("racyCheckOk", true);
-            if (!manifest.signatureTimestamp.empty()) {
-                body.beginObject("playbackContext")
-                    .beginObject("contentPlaybackContext")
-                    .field("signatureTimestamp", std::stoll(manifest.signatureTimestamp))
-                    .endObject()
-                    .endObject();
-            }
-            auto root = post(Endpoint::Player, ClientKind::Tv, std::move(body));
-            if (!root) {
-                failures += "TVHTML5: ";
-                failures += root.error().message;
-                failures += "; ";
-            } else if (auto parsed = parser::player(*root, decipher)) {
-                parsed->cpn = cpn;
-                deobfuscateN(*parsed);
-                return parsed;
-            } else {
-                failures += "TVHTML5: ";
-                failures += parsed.error().message;
                 failures += "; ";
             }
         }
