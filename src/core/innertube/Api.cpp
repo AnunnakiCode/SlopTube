@@ -2097,7 +2097,10 @@ Api::CipherManifest Api::ensureCipherManifest(std::string_view videoId,
         }
     }
 
-    // 0. Fast path: PipePipe decoder API for latest playerId + signatureTimestamp.
+    // 0. Query PipePipe decoder API for latest playerId + signatureTimestamp, then still
+    //    parse base.js locally so `sig` works even if PipePipe decode rate-limits.
+    std::string ppPlayerId;
+    std::string ppSts;
     {
         http::Request ppReq{
             .method = http::Method::Get,
@@ -2110,12 +2113,8 @@ Api::CipherManifest Api::ensureCipherManifest(std::string_view videoId,
                 const auto pId = json::string(*ppRoot, "/player");
                 const auto stsInt = json::integer(*ppRoot, "/signatureTimestamp");
                 if (!pId.empty() && stsInt > 0) {
-                    CipherManifest ppManifest;
-                    ppManifest.playerId = std::string(pId);
-                    ppManifest.signatureTimestamp = std::to_string(stsInt);
-                    const std::scoped_lock lock(m_cipherMutex);
-                    m_cipherManifest = ppManifest;
-                    return ppManifest;
+                    ppPlayerId = std::string(pId);
+                    ppSts = std::to_string(stsInt);
                 }
             }
         }
@@ -2126,6 +2125,9 @@ Api::CipherManifest Api::ensureCipherManifest(std::string_view videoId,
         baseJsUrl = preferredJsUrl[0] == '/'
                         ? ("https://www.youtube.com" + std::string(preferredJsUrl))
                         : std::string(preferredJsUrl);
+    } else if (!ppPlayerId.empty()) {
+        baseJsUrl = "https://www.youtube.com/s/player/" + ppPlayerId +
+                    "/player_ias.vflset/en_US/base.js";
     }
     // 1. Fast path: iframe_api (~1 KB) -> /s/player/<id>/
     if (baseJsUrl.empty()) {
@@ -2197,12 +2199,33 @@ Api::CipherManifest Api::ensureCipherManifest(std::string_view videoId,
     };
     auto jsResp = m_http.send(jsReq);
     if (!jsResp || jsResp->status != 200 || jsResp->body.empty()) {
+        if (!ppPlayerId.empty() && !ppSts.empty()) {
+            CipherManifest ppManifest;
+            ppManifest.playerId = ppPlayerId;
+            ppManifest.signatureTimestamp = ppSts;
+            const std::scoped_lock lock(m_cipherMutex);
+            m_cipherManifest = ppManifest;
+            return ppManifest;
+        }
         return {};
     }
 
     const std::string_view js(jsResp->body);
     CipherManifest manifest;
+    manifest.playerId = ppPlayerId;
+    if (manifest.playerId.empty()) {
+        if (const auto pos = baseJsUrl.find("/s/player/"); pos != std::string::npos) {
+            const auto idStart = pos + std::string_view("/s/player/").size();
+            const auto idEnd = baseJsUrl.find('/', idStart);
+            if (idEnd != std::string::npos && idEnd > idStart) {
+                manifest.playerId = baseJsUrl.substr(idStart, idEnd - idStart);
+            }
+        }
+    }
     manifest.signatureTimestamp = extractFiveDigitSts(js);
+    if (manifest.signatureTimestamp.empty()) {
+        manifest.signatureTimestamp = ppSts;
+    }
     if (manifest.signatureTimestamp.empty()) {
         return {};
     }
@@ -2484,8 +2507,12 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         bool streamOk = false;
                         long streamStatus = 0;
                         if (!parsed->formats.empty()) {
-                            std::string probeUrl = parsed->formats.front().url;
-                            probeUrl += (probeUrl.find('?') == std::string::npos) ? "?range=0-1" : "&range=0-1";
+                            const auto& firstFmt = parsed->formats.front();
+                            const std::string_view probeRange =
+                                firstFmt.contentLength > 1048576 ? "1048576-1048577" : "0-1";
+                            std::string probeUrl = firstFmt.url;
+                            probeUrl += (probeUrl.find('?') == std::string::npos) ? "?range=" : "&range=";
+                            probeUrl += probeRange;
                             if (auto probe = m_http.send({
                                     .url = probeUrl,
                                     .headers = {"User-Agent: " + userAgent(ClientKind::Android)},
@@ -2575,6 +2602,10 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                     replaceNParam(fmt.url, rawOldN, cachedNewN);
                     ++replacedN;
                 }
+            }
+            if (replacedN == 0 && totalN > 0) {
+                const std::scoped_lock lock(m_cipherMutex);
+                m_cipherManifest = {};
             }
             return "pid=" + manifest.playerId + ",n=" + std::to_string(replacedN) + "/" +
                    std::to_string(totalN);
@@ -2673,8 +2704,12 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             long streamStatus = 0;
             bool streamOk = false;
             if (!parsed->formats.empty()) {
-                std::string probeUrl = parsed->formats.front().url;
-                probeUrl += (probeUrl.find('?') == std::string::npos) ? "?range=0-1" : "&range=0-1";
+                const auto& firstFmt = parsed->formats.front();
+                const std::string_view probeRange =
+                    firstFmt.contentLength > 1048576 ? "1048576-1048577" : "0-1";
+                std::string probeUrl = firstFmt.url;
+                probeUrl += (probeUrl.find('?') == std::string::npos) ? "?range=" : "&range=";
+                probeUrl += probeRange;
                 if (auto probe = m_http.send({
                         .url = probeUrl,
                         .headers = {
@@ -2694,13 +2729,6 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             return fail("tv");
         };
 
-        if (auto p = tryTvSamsung(false, "TV_SAMSUNG")) {
-            return p;
-        }
-        if (m_session.signedIn()) {
-            if (auto p = tryTvSamsung(true, "TV_SAMSUNG_AUTH")) {
-                return p;
-            }
         }
 
         if (!youtubeCookies.empty()) {
@@ -2766,15 +2794,19 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 if (auto root = json::parse(resp->body)) {
                     if (auto parsed = parser::player(*root, decipher)) {
                         parsed->cpn = cpn;
-                        deobfuscateN(*parsed);
+                        const std::string nStat = deobfuscateN(*parsed);
                         for (auto& fmt : parsed->formats) {
                             appendPoTokenParam(fmt.url, poToken.streamToken);
                         }
                         long streamStatus = 0;
                         bool streamOk = false;
                         if (!parsed->formats.empty()) {
-                            std::string probeUrl = parsed->formats.front().url;
-                            probeUrl += (probeUrl.find('?') == std::string::npos) ? "?range=0-1" : "&range=0-1";
+                            const auto& firstFmt = parsed->formats.front();
+                            const std::string_view probeRange =
+                                firstFmt.contentLength > 1048576 ? "1048576-1048577" : "0-1";
+                            std::string probeUrl = firstFmt.url;
+                            probeUrl += (probeUrl.find('?') == std::string::npos) ? "?range=" : "&range=";
+                            probeUrl += probeRange;
                             if (auto probe = m_http.send({
                                     .url = probeUrl,
                                     .headers = {"User-Agent: " + userAgent(ClientKind::Mweb)},
@@ -2786,7 +2818,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         if (streamOk) {
                             return parsed;
                         }
-                        failures += "MWEB: stream HTTP " + std::to_string(streamStatus) + " (" + potTag.substr(1) + "); ";
+                        failures += "MWEB: stream HTTP " + std::to_string(streamStatus) + " (" + nStat + potTag + "); ";
                     } else {
                         const auto errMsg = json::string(*root, "/error/message");
                         failures += "MWEB: ";
@@ -2917,6 +2949,14 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 failures += "; ";
             }
         }
+
+        if (auto p = tryTvSamsung(false, "TV_SAMSUNG")) {
+            return p;
+        }
+        if (m_session.signedIn()) {
+            if (auto p = tryTvSamsung(true, "TV_SAMSUNG_AUTH")) {
+                return p;
+            }
     }
 
     return fail("player: " + failures);
