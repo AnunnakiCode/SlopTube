@@ -2,7 +2,6 @@
 
 #include "app/util/Guard.hpp"
 #include "core/http/Client.hpp"
-#include "core/innertube/ClientProfile.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -18,7 +17,7 @@ constexpr std::int64_t kReadAheadSeconds = 30;
 constexpr std::int64_t kMinReadAheadBlocks = 2;
 constexpr std::int64_t kMaxReadAheadBlocks = 16;
 constexpr std::int64_t kKeepBehindBlocks = 2;
-constexpr int kFetchAttempts = 5;
+constexpr int kFetchAttempts = 3;
 // Weight of the newest sample in the smoothed bandwidth.
 constexpr double kBandwidthSmoothing = 0.3;
 constexpr std::int64_t kBitsPerByte = 8;
@@ -178,6 +177,33 @@ void HttpSource::prefetchLoop() {
     }
 }
 
+std::vector<std::string> streamHeadersForUrl(std::string_view url) {
+    if (url.find("c=ANDROID_VR") != std::string_view::npos) {
+        return {"User-Agent: com.google.android.apps.youtube.vr.oculus/1.65.10 "
+                "(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"};
+    }
+    if (url.find("c=ANDROID") != std::string_view::npos) {
+        return {"User-Agent: com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip"};
+    }
+    if (url.find("c=IOS") != std::string_view::npos) {
+        return {"User-Agent: com.google.ios.youtube/20.10.4 "
+                "(iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"};
+    }
+    if (url.find("c=TVHTML5") != std::string_view::npos) {
+        return {
+            "User-Agent: Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 "
+            "(KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+            "Origin: https://www.youtube.com",
+            "Referer: https://www.youtube.com/tv",
+        };
+    }
+    if (url.find("c=VISIONOS") != std::string_view::npos) {
+        return {"User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) "
+                "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"};
+    }
+    return {};
+}
+
 bool HttpSource::fetch(std::int64_t index, Block& out) const {
     const std::int64_t first = index * kBlockSize;
     std::string url = m_url;
@@ -185,35 +211,11 @@ bool HttpSource::fetch(std::int64_t index, Block& out) const {
     url += std::to_string(first);
     url += '-';
     url += std::to_string(first + kBlockSize - 1);
+    const auto headers = streamHeadersForUrl(m_url);
 
     for (int attempt = 0; attempt < kFetchAttempts && !m_cancelled; ++attempt) {
-        if (attempt > 0) {
-            const int waitSteps = attempt * 3; // 150ms, 300ms, 450ms, 600ms
-            for (int step = 0; step < waitSteps && !m_cancelled; ++step) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(50));
-            }
-            if (m_cancelled) {
-                return false;
-            }
-        }
         const auto start = std::chrono::steady_clock::now();
-        http::Request req{.url = url, .cancelled = &m_cancelled};
-        if (m_url.find("c=ANDROID_VR") != std::string::npos ||
-            m_url.find("c=IOS") != std::string::npos) {
-            req.method = http::Method::Post;
-            req.body.assign({'x', '\0'});
-        }
-        if (m_url.find("c=ANDROID_VR") != std::string::npos) {
-            req.headers.push_back(
-                "User-Agent: " + innertube::userAgent(innertube::ClientKind::AndroidVr));
-        } else if (m_url.find("c=IOS") != std::string::npos) {
-            req.headers.push_back(
-                "User-Agent: " + innertube::userAgent(innertube::ClientKind::Ios));
-        } else if (m_url.find("c=VISIONOS") != std::string::npos) {
-            req.headers.push_back(
-                "User-Agent: " + innertube::userAgent(innertube::ClientKind::VisionOs));
-        }
-        auto response = m_http.send(req);
+        auto response = m_http.send({.url = url, .headers = headers, .cancelled = &m_cancelled});
         if (response && response->ok()) {
             out = std::move(response->body);
             // Short blocks measure latency, and local files are not the network.
