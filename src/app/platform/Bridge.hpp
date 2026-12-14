@@ -6,6 +6,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 // The native half of the Java bridge (android/java): events Java receives on native code's
 // behalf, and string conversions both directions need.
@@ -48,5 +49,9 @@ void setYouTubeCookiesHandler(std::function<void(std::string)> handler);
 // NewStringUTF takes modified UTF-8, which emoji (four-byte sequences) break.
 [[nodiscard]] jstring javaString(JNIEnv* env, std::string_view utf8);
 [[nodiscard]] std::string nativeString(JNIEnv* env, jstring text);
+
+// Mints a (playerRequestPoToken, streamingDataPoToken) pair via Android WebView BotGuard.
+[[nodiscard]] std::pair<std::string, std::string> mintPoToken(std::string_view sessionId,
+                                                              std::string_view videoId);
 
 } // namespace sloptube::app
