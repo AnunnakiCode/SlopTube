@@ -2741,7 +2741,101 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 }
             } else {
                 failures += "MWEB: HTTP ";
-                failures += resp ? std::to_string(resp->status) : resp.error().message;
+                if (resp) {
+                    failures += std::to_string(resp->status);
+                    if (auto errRoot = json::parse(resp->body)) {
+                        if (const auto msg = json::string(*errRoot, "/error/message"); !msg.empty()) {
+                            failures += " (" + std::string(msg) + ")";
+                        }
+                    }
+                } else {
+                    failures += resp.error().message;
+                }
+                failures += "; ";
+            }
+
+            // Fallback 4: WEB client with cookies + SAPISIDHASH (same headers as channelTab) + sig/n decode.
+            constexpr std::string_view kWebVersion = "2.20250122.04.00";
+            auto webBody = openBody();
+            webBody.field("videoId", videoId)
+                .field("cpn", cpn)
+                .field("contentCheckOk", true)
+                .field("racyCheckOk", true);
+            if (!manifest.signatureTimestamp.empty()) {
+                webBody.beginObject("playbackContext")
+                    .beginObject("contentPlaybackContext")
+                    .field("signatureTimestamp", std::stoll(manifest.signatureTimestamp))
+                    .endObject()
+                    .endObject();
+            }
+            webBody.beginObject("context")
+                .beginObject("client")
+                .field("hl", m_locale.language)
+                .field("gl", m_locale.region)
+                .field("clientName", "WEB")
+                .field("clientVersion", kWebVersion)
+                .field("originalUrl", "https://www.youtube.com")
+                .field("platform", "DESKTOP")
+                .field("utcOffsetMinutes", std::int64_t{0})
+                .endObject()
+                .beginObject("request")
+                .beginArray("internalExperimentFlags")
+                .endArray()
+                .field("useSsl", true)
+                .endObject()
+                .beginObject("user")
+                .field("lockedSafetyMode", false)
+                .endObject()
+                .endObject()
+                .endObject();
+
+            std::vector<std::string> webHeaders{
+                std::string(http::kJsonContentType),
+                "Origin: https://www.youtube.com",
+                "Referer: https://www.youtube.com",
+                "X-Origin: https://www.youtube.com",
+                "X-YouTube-Client-Name: 1",
+                "X-YouTube-Client-Version: " + std::string(kWebVersion),
+                "DNT: 1",
+                "Cookie: " + std::string(youtubeCookies),
+            };
+            if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
+                webHeaders.push_back("Authorization: " + auth);
+            }
+            http::Request webReq{
+                .method = http::Method::Post,
+                .url = std::string(kBaseUrl) + "player" + std::string(kQuery),
+                .headers = std::move(webHeaders),
+                .body = webBody.take(),
+                .retryOnStall = true,
+            };
+            if (auto wResp = m_http.send(webReq); wResp && wResp->ok()) {
+                if (auto wRoot = json::parse(wResp->body)) {
+                    if (auto parsed = parser::player(*wRoot, decipher)) {
+                        parsed->cpn = cpn;
+                        const std::string nStat = deobfuscateN(*parsed);
+                        long streamStatus = 0;
+                        bool streamOk = false;
+                        if (!parsed->formats.empty()) {
+                            std::string probeUrl = parsed->formats.front().url;
+                            probeUrl += (probeUrl.find('?') == std::string::npos) ? "?range=0-1" : "&range=0-1";
+                            if (auto probe = m_http.send({.url = probeUrl})) {
+                                streamStatus = probe->status;
+                                streamOk = probe->ok();
+                            }
+                        }
+                        if (streamOk) {
+                            return parsed;
+                        }
+                        failures += "WEB_AUTH: stream HTTP " + std::to_string(streamStatus) +
+                                    " (" + nStat + "); ";
+                    } else {
+                        failures += "WEB_AUTH: " + parsed.error().message + "; ";
+                    }
+                }
+            } else {
+                failures += "WEB_AUTH: HTTP ";
+                failures += wResp ? std::to_string(wResp->status) : wResp.error().message;
                 failures += "; ";
             }
         }
