@@ -84,15 +84,15 @@ void App::filterSubscriptions(int filter) {
     if (m_subscriptionsFilter == filter && filter != 0) {
         filter = 0;
     }
-    const bool forceRefresh = true;
     m_subscriptionsFilter = filter;
     auto& feed = m_tabFeeds[std::to_underlying(Tab::Subscriptions)];
+    const bool needNetwork = !feed || feed->page.items.empty() || !feed->error.empty();
     feed = std::make_shared<Feed>();
     if (const auto keep = kSubscriptionFilters[static_cast<std::size_t>(filter)].keep) {
         feed->keep = keep;
     }
-    load(feed, [this, cookies = m_youtubeCookies, filter, forceRefresh] {
-        return m_api.subscriptions(filter, cookies, forceRefresh);
+    load(feed, [this, cookies = m_youtubeCookies, filter, needNetwork] {
+        return m_api.subscriptions(filter, cookies, needNetwork);
     });
 }
 
