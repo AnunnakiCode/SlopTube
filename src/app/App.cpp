@@ -198,6 +198,10 @@ App::App(android_app* native)
     if (!m_settings.region.empty()) {
         m_api.setRegion(m_settings.region);
     }
+    m_api.setPoTokenProvider([](std::string_view sessionId, std::string_view videoId) {
+        auto [playerTok, streamTok] = mintPoToken(sessionId, videoId);
+        return innertube::Api::PoTokenPair{std::move(playerTok), std::move(streamTok)};
+    });
     applyScale();
     // Glyphs are rasterised on demand at any size, so the fonts follow later scale changes.
     m_fonts = loadFonts(*io.Fonts, theme::kTitleSize * m_density, m_platform.locale().language,
