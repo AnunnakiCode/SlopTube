@@ -2313,7 +2313,23 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 if (!(*root)["playerResponse"].get(pr)) {
                     if (auto parsed = parser::player(pr)) {
                         parsed->cpn = cpn;
-                        return parsed;
+                        bool streamOk = false;
+                        long streamStatus = 0;
+                        if (!parsed->formats.empty()) {
+                            std::string probeUrl = parsed->formats.front().url;
+                            probeUrl += (probeUrl.find('?') == std::string::npos) ? "?range=0-1" : "&range=0-1";
+                            if (auto probe = m_http.send({
+                                    .url = probeUrl,
+                                    .headers = {"User-Agent: " + userAgent(ClientKind::Android)},
+                                })) {
+                                streamStatus = probe->status;
+                                streamOk = probe->ok();
+                            }
+                        }
+                        if (streamOk) {
+                            return parsed;
+                        }
+                        failures += "ANDROID_REEL: stream HTTP " + std::to_string(streamStatus) + "; ";
                     } else {
                         failures += "ANDROID_REEL: ";
                         failures += parsed.error().message;
@@ -2400,7 +2416,28 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 if (auto root = json::parse(resp->body)) {
                     if (auto parsed = parser::player(*root, decipher)) {
                         parsed->cpn = cpn;
-                        return parsed;
+                        bool streamOk = false;
+                        long streamStatus = 0;
+                        if (!parsed->formats.empty()) {
+                            std::string probeUrl = parsed->formats.front().url;
+                            probeUrl += (probeUrl.find('?') == std::string::npos) ? "?range=0-1" : "&range=0-1";
+                            if (auto probe = m_http.send({
+                                    .url = probeUrl,
+                                    .headers = {
+                                        "User-Agent: Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) "
+                                        "AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+                                        "Origin: https://www.youtube.com",
+                                        "Referer: https://www.youtube.com/tv",
+                                    },
+                                })) {
+                                streamStatus = probe->status;
+                                streamOk = probe->ok();
+                            }
+                        }
+                        if (streamOk) {
+                            return parsed;
+                        }
+                        failures += "TV_SAMSUNG: stream HTTP " + std::to_string(streamStatus) + "; ";
                     } else {
                         failures += "TV_SAMSUNG: ";
                         failures += parsed.error().message;
