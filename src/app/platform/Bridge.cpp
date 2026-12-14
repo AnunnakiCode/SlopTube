@@ -239,10 +239,6 @@ std::string nativeString(JNIEnv* env, jstring text) {
     return utf8;
 }
 
-} // namespace sloptube::app
-
-// Called when SlopTubeActivity or UploadsJob loads the library, with their class loader, so the
-// bridge classes are found here (FindClass on native threads only sees the system's classes).
 std::pair<std::string, std::string> mintPoToken(std::string_view sessionId,
                                                 std::string_view videoId) {
     if (g_poTokenVm == nullptr || g_poTokenClass == nullptr || g_poTokenMintMethod == nullptr) {
@@ -287,6 +283,10 @@ std::pair<std::string, std::string> mintPoToken(std::string_view sessionId,
     return out;
 }
 
+} // namespace sloptube::app
+
+// Called when SlopTubeActivity or UploadsJob loads the library, with their class loader, so the
+// bridge classes are found here (FindClass on native threads only sees the system's classes).
 extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     using namespace sloptube::app;
     JNIEnv* env = nullptr;
