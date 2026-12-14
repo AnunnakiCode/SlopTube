@@ -2410,15 +2410,38 @@ std::string Api::fetchVisionOsVisitorData() {
         .body = body.take(),
         .retryOnStall = true,
     };
-    auto response = m_http.send(request);
-    if (!response) {
+    if (auto response = m_http.send(request)) {
+        if (auto root = json::parse(response->body)) {
+            if (auto vd = std::string(parser::visitorData(*root)); !vd.empty()) {
+                return vd;
+            }
+        }
+    }
+
+    // Fallback from YoutubeExplode-prime: resolve fresh visitorData via sw.js_data.
+    http::Request swReq{
+        .method = http::Method::Get,
+        .url = "https://www.youtube.com/sw.js_data",
+        .headers =
+            {
+                "Accept: application/json",
+                "User-Agent: com.google.android.youtube/20.10.38 (Linux; U; ANDROID 11) gzip",
+            },
+        .retryOnStall = true,
+    };
+    auto swResp = m_http.send(swReq);
+    if (!swResp) {
         return {};
     }
-    auto root = json::parse(response->body);
-    if (!root) {
+    std::string_view swBody(swResp->body);
+    if (swBody.starts_with(")]}'")) {
+        swBody.remove_prefix(4);
+    }
+    auto swRoot = json::parse(swBody);
+    if (!swRoot) {
         return {};
     }
-    return std::string(parser::visitorData(*root));
+    return std::string(json::string(*swRoot, "/0/2/0/0/13"));
 }
 
 Result<json::Element> Api::post(Endpoint endpoint, ClientKind client, json::Writer body,
