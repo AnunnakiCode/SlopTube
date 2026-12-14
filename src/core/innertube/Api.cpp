@@ -1890,6 +1890,277 @@ Result<Page> Api::continuation(const Page& page, std::string_view youtubeCookies
     return pageRequest(page.source, std::move(body));
 }
 
+namespace {
+
+std::string decipherWithOps(std::string_view input,
+                            const std::vector<Api::CipherOp>& ops) {
+    std::string s(input);
+    for (const auto& op : ops) {
+        switch (op.kind) {
+        case Api::CipherOp::Kind::Reverse:
+            std::reverse(s.begin(), s.end());
+            break;
+        case Api::CipherOp::Kind::Splice:
+            if (op.index > 0 && static_cast<std::size_t>(op.index) < s.size()) {
+                s.erase(0, static_cast<std::size_t>(op.index));
+            }
+            break;
+        case Api::CipherOp::Kind::Swap:
+            if (!s.empty() && op.index >= 0) {
+                const auto idx = static_cast<std::size_t>(op.index) % s.size();
+                std::swap(s[0], s[idx]);
+            }
+            break;
+        }
+    }
+    return s;
+}
+
+bool isJsIdentChar(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_' || c == '$';
+}
+
+std::string extractFiveDigitSts(std::string_view js) {
+    for (const std::string_view key : {"signatureTimestamp:", "sts:"}) {
+        std::size_t pos = 0;
+        while ((pos = js.find(key, pos)) != std::string_view::npos) {
+            pos += key.size();
+            while (pos < js.size() && (js[pos] == ' ' || js[pos] == '\t')) {
+                ++pos;
+            }
+            if (pos + 5 <= js.size()) {
+                bool allDigits = true;
+                for (std::size_t k = 0; k < 5; ++k) {
+                    if (js[pos + k] < '0' || js[pos + k] > '9') {
+                        allDigits = false;
+                        break;
+                    }
+                }
+                if (allDigits && (pos + 5 == js.size() || js[pos + 5] < '0' || js[pos + 5] > '9')) {
+                    return std::string(js.substr(pos, 5));
+                }
+            }
+        }
+    }
+    return {};
+}
+
+} // namespace
+
+Api::CipherManifest Api::ensureCipherManifest(std::string_view videoId) {
+    {
+        const std::scoped_lock lock(m_cipherMutex);
+        if (!m_cipherManifest.signatureTimestamp.empty()) {
+            return m_cipherManifest;
+        }
+    }
+
+    std::string baseJsUrl;
+    // 1. Fast path: iframe_api (~1 KB) -> /s/player/<id>/
+    {
+        http::Request req{
+            .method = http::Method::Get,
+            .url = "https://www.youtube.com/iframe_api",
+            .headers = {"User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+            .retryOnStall = true,
+        };
+        if (auto resp = m_http.send(req); resp && resp->status == 200) {
+            std::string body = resp->body;
+            // Unescape \/ if present
+            std::string clean;
+            clean.reserve(body.size());
+            for (std::size_t i = 0; i < body.size(); ++i) {
+                if (body[i] == '\\' && i + 1 < body.size() && body[i + 1] == '/') {
+                    clean.push_back('/');
+                    ++i;
+                } else {
+                    clean.push_back(body[i]);
+                }
+            }
+            if (const auto pos = clean.find("/s/player/"); pos != std::string::npos) {
+                const auto idStart = pos + std::string_view("/s/player/").size();
+                const auto idEnd = clean.find('/', idStart);
+                if (idEnd != std::string::npos && idEnd > idStart) {
+                    baseJsUrl = "https://www.youtube.com/s/player/" +
+                                clean.substr(idStart, idEnd - idStart) +
+                                "/player_ias.vflset/en_US/base.js";
+                }
+            }
+        }
+    }
+
+    // 2. Fallback: embed page -> "jsUrl":"/s/player/.../base.js"
+    if (baseJsUrl.empty() && !videoId.empty()) {
+        http::Request req{
+            .method = http::Method::Get,
+            .url = "https://www.youtube.com/embed/" + std::string(videoId),
+            .headers = {"User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+            .retryOnStall = true,
+        };
+        if (auto resp = m_http.send(req); resp && resp->status == 200) {
+            constexpr std::string_view kKey = "\"jsUrl\":\"";
+            if (const auto pos = resp->body.find(kKey); pos != std::string::npos) {
+                const auto start = pos + kKey.size();
+                if (const auto end = resp->body.find('"', start); end != std::string::npos) {
+                    const auto rel = resp->body.substr(start, end - start);
+                    if (!rel.empty()) {
+                        baseJsUrl = rel[0] == '/' ? ("https://www.youtube.com" + rel) : rel;
+                    }
+                }
+            }
+        }
+    }
+
+    if (baseJsUrl.empty()) {
+        return {};
+    }
+
+    http::Request jsReq{
+        .method = http::Method::Get,
+        .url = baseJsUrl,
+        .headers = {"User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+        .retryOnStall = true,
+    };
+    auto jsResp = m_http.send(jsReq);
+    if (!jsResp || jsResp->status != 200 || jsResp->body.empty()) {
+        return {};
+    }
+
+    const std::string_view js(jsResp->body);
+    CipherManifest manifest;
+    manifest.signatureTimestamp = extractFiveDigitSts(js);
+    if (manifest.signatureTimestamp.empty()) {
+        return {};
+    }
+
+    // Find cipher callsite: a=a.split("");...return a.join("")
+    std::string_view callsite;
+    for (const std::string_view splitPat : {".split(\"\")", ".split('')"}) {
+        std::size_t pos = 0;
+        while ((pos = js.find(splitPat, pos)) != std::string_view::npos) {
+            const auto windowEnd = std::min(js.size(), pos + 500);
+            const auto chunk = js.substr(pos, windowEnd - pos);
+            const std::string_view joinPat =
+                (splitPat == ".split(\"\")") ? ".join(\"\")" : ".join('')";
+            const auto joinPos = chunk.find(joinPat);
+            if (joinPos != std::string_view::npos && chunk.find("return ") < joinPos) {
+                callsite = chunk.substr(0, joinPos);
+                break;
+            }
+            pos += splitPat.size();
+        }
+        if (!callsite.empty()) {
+            break;
+        }
+    }
+
+    if (!callsite.empty()) {
+        // Find container object name from first <container>.<fn>(<arg>,<num>)
+        std::string containerName;
+        std::size_t stmtPos = 0;
+        while (stmtPos < callsite.size()) {
+            const auto semi = callsite.find(';', stmtPos);
+            const auto stmt = callsite.substr(
+                stmtPos, semi == std::string_view::npos ? semi : semi - stmtPos);
+            const auto dot = stmt.find('.');
+            const auto paren = stmt.find('(', dot == std::string_view::npos ? 0 : dot);
+            if (dot != std::string_view::npos && paren != std::string_view::npos && dot > 0) {
+                std::size_t start = dot;
+                while (start > 0 && isJsIdentChar(stmt[start - 1])) {
+                    --start;
+                }
+                if (start < dot) {
+                    containerName = std::string(stmt.substr(start, dot - start));
+                    break;
+                }
+            }
+            if (semi == std::string_view::npos) break;
+            stmtPos = semi + 1;
+        }
+
+        if (!containerName.empty()) {
+            const std::string declNeedle = "var " + containerName + "={";
+            if (const auto declPos = js.find(declNeedle); declPos != std::string::npos) {
+                const auto defStart = declPos + declNeedle.size();
+                const auto defEnd = js.find("};", defStart);
+                if (defEnd != std::string_view::npos && defEnd - defStart < 2000) {
+                    const auto def = js.substr(defStart, defEnd - defStart);
+                    std::string swapFn;
+                    std::string spliceFn;
+                    std::string reverseFn;
+
+                    // Parse "<fnName>:function(...){...}" entries inside container object
+                    std::size_t fnPos = 0;
+                    while ((fnPos = def.find(":function(", fnPos)) != std::string_view::npos) {
+                        std::size_t nameStart = fnPos;
+                        while (nameStart > 0 && isJsIdentChar(def[nameStart - 1])) {
+                            --nameStart;
+                        }
+                        const auto fnName = def.substr(nameStart, fnPos - nameStart);
+                        const auto braceOpen = def.find('{', fnPos);
+                        const auto braceClose = def.find('}', braceOpen == std::string_view::npos ? fnPos : braceOpen);
+                        if (braceOpen != std::string_view::npos && braceClose != std::string_view::npos && !fnName.empty()) {
+                            const auto fnBody = def.substr(braceOpen, braceClose - braceOpen + 1);
+                            if (fnBody.find('%') != std::string_view::npos) {
+                                swapFn = std::string(fnName);
+                            } else if (fnBody.find("splice") != std::string_view::npos) {
+                                spliceFn = std::string(fnName);
+                            } else if (fnBody.find("reverse") != std::string_view::npos) {
+                                reverseFn = std::string(fnName);
+                            }
+                            fnPos = braceClose + 1;
+                        } else {
+                            fnPos += 10;
+                        }
+                    }
+
+                    // Walk callsite statements and build ops
+                    std::size_t p = 0;
+                    while (p < callsite.size()) {
+                        const auto semi = callsite.find(';', p);
+                        const auto stmt = callsite.substr(p, semi == std::string_view::npos ? semi : semi - p);
+                        const auto dot = stmt.find('.');
+                        const auto paren = stmt.find('(', dot == std::string_view::npos ? 0 : dot);
+                        if (dot != std::string_view::npos && paren != std::string_view::npos && paren > dot + 1) {
+                            const auto called = stmt.substr(dot + 1, paren - dot - 1);
+                            int argVal = 0;
+                            if (const auto comma = stmt.find(',', paren); comma != std::string_view::npos) {
+                                const auto closeP = stmt.find(')', comma);
+                                if (closeP != std::string_view::npos) {
+                                    for (std::size_t k = comma + 1; k < closeP; ++k) {
+                                        if (stmt[k] >= '0' && stmt[k] <= '9') {
+                                            argVal = argVal * 10 + (stmt[k] - '0');
+                                        }
+                                    }
+                                }
+                            }
+                            if (!swapFn.empty() && called == swapFn) {
+                                manifest.ops.push_back({CipherOp::Kind::Swap, argVal});
+                            } else if (!spliceFn.empty() && called == spliceFn) {
+                                manifest.ops.push_back({CipherOp::Kind::Splice, argVal});
+                            } else if (!reverseFn.empty() && called == reverseFn) {
+                                manifest.ops.push_back({CipherOp::Kind::Reverse, 0});
+                            }
+                        }
+                        if (semi == std::string_view::npos) break;
+                        p = semi + 1;
+                    }
+                }
+            }
+        }
+    }
+
+    {
+        const std::scoped_lock lock(m_cipherMutex);
+        m_cipherManifest = manifest;
+    }
+    return manifest;
+}
+
 Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCookies) {
     constexpr std::string_view chars =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -1971,45 +2242,93 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
         failures += "; ";
     }
 
-    if (!youtubeCookies.empty()) {
-        const auto& mweb = clientProfile(ClientKind::Mweb);
-        auto body = openBody();
-        body.field("videoId", videoId)
-            .field("cpn", cpn)
-            .field("contentCheckOk", true)
-            .field("racyCheckOk", true)
-            .beginObject("context")
-            .beginObject("client")
-            .field("clientName", mweb.name)
-            .field("clientVersion", mweb.version)
-            .field("hl", m_locale.language)
-            .field("gl", m_locale.region)
-            .endObject()
-            .endObject()
-            .endObject();
-        std::vector<std::string> headers{
-            std::string(http::kJsonContentType),
-            "User-Agent: " + userAgent(ClientKind::Mweb),
-            "X-YouTube-Client-Name: " + std::to_string(mweb.id),
-            "X-YouTube-Client-Version: " + std::string(mweb.version),
-            "Cookie: " + std::string(youtubeCookies),
-            "Origin: https://www.youtube.com",
-            "X-Origin: https://www.youtube.com",
-            "Referer: https://www.youtube.com/",
+    if (m_session.signedIn() || !youtubeCookies.empty()) {
+        const auto manifest = ensureCipherManifest(videoId);
+        const auto decipher = [&manifest](std::string_view sig) -> std::string {
+            if (manifest.ops.empty()) {
+                return {};
+            }
+            return decipherWithOps(sig, manifest.ops);
         };
-        if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
-            headers.push_back("Authorization: " + auth);
+
+        if (m_session.signedIn()) {
+            auto body = openBody();
+            body.field("videoId", videoId)
+                .field("cpn", cpn)
+                .field("contentCheckOk", true)
+                .field("racyCheckOk", true);
+            if (!manifest.signatureTimestamp.empty()) {
+                body.beginObject("playbackContext")
+                    .beginObject("contentPlaybackContext")
+                    .field("signatureTimestamp", std::stoll(manifest.signatureTimestamp))
+                    .endObject()
+                    .endObject();
+            }
+            auto root = post(Endpoint::Player, ClientKind::Tv, std::move(body));
+            if (!root) {
+                failures += "TVHTML5: ";
+                failures += root.error().message;
+                failures += "; ";
+            } else if (auto parsed = parser::player(*root, decipher)) {
+                parsed->cpn = cpn;
+                return parsed;
+            } else {
+                failures += "TVHTML5: ";
+                failures += parsed.error().message;
+                failures += "; ";
+            }
         }
-        http::Request req{
-            .method = http::Method::Post,
-            .url = std::string(kBaseUrl) + "player" + std::string(kQuery),
-            .headers = std::move(headers),
-            .body = body.take(),
-            .retryOnStall = true,
-        };
-        if (auto resp = m_http.send(req)) {
-            if (auto root = json::parse(resp->body)) {
-                if (auto parsed = parser::player(*root)) {
+
+        if (!youtubeCookies.empty()) {
+            const auto& mweb = clientProfile(ClientKind::Mweb);
+            auto body = openBody();
+            body.field("videoId", videoId)
+                .field("cpn", cpn)
+                .field("contentCheckOk", true)
+                .field("racyCheckOk", true);
+            if (!manifest.signatureTimestamp.empty()) {
+                body.beginObject("playbackContext")
+                    .beginObject("contentPlaybackContext")
+                    .field("signatureTimestamp", std::stoll(manifest.signatureTimestamp))
+                    .endObject()
+                    .endObject();
+            }
+            body.beginObject("context")
+                .beginObject("client")
+                .field("clientName", mweb.name)
+                .field("clientVersion", mweb.version)
+                .field("hl", m_locale.language)
+                .field("gl", m_locale.region)
+                .endObject()
+                .endObject()
+                .endObject();
+            std::vector<std::string> headers{
+                std::string(http::kJsonContentType),
+                "User-Agent: " + userAgent(ClientKind::Mweb),
+                "X-YouTube-Client-Name: " + std::to_string(mweb.id),
+                "X-YouTube-Client-Version: " + std::string(mweb.version),
+                "Cookie: " + std::string(youtubeCookies),
+                "Origin: https://www.youtube.com",
+                "X-Origin: https://www.youtube.com",
+                "Referer: https://www.youtube.com/",
+            };
+            if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
+                headers.push_back("Authorization: " + auth);
+            }
+            http::Request req{
+                .method = http::Method::Post,
+                .url = std::string(kBaseUrl) + "player" + std::string(kQuery),
+                .headers = std::move(headers),
+                .body = body.take(),
+                .retryOnStall = true,
+            };
+            auto resp = m_http.send(req);
+            if (!resp) {
+                failures += "MWEB: ";
+                failures += resp.error().message;
+                failures += "; ";
+            } else if (auto root = json::parse(resp->body)) {
+                if (auto parsed = parser::player(*root, decipher)) {
                     parsed->cpn = cpn;
                     return parsed;
                 } else {
@@ -2017,24 +2336,8 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                     failures += parsed.error().message;
                     failures += "; ";
                 }
-            }
-        }
-    }
-
-    if (m_session.signedIn()) {
-        auto body = openBody();
-        body.field("videoId", videoId)
-            .field("cpn", cpn)
-            .field("contentCheckOk", true)
-            .field("racyCheckOk", true);
-        if (auto root = post(Endpoint::Player, ClientKind::Tv, std::move(body))) {
-            if (auto parsed = parser::player(*root)) {
-                parsed->cpn = cpn;
-                return parsed;
             } else {
-                failures += "TVHTML5: ";
-                failures += parsed.error().message;
-                failures += "; ";
+                failures += "MWEB: HTTP " + std::to_string(resp->status) + "; ";
             }
         }
     }
