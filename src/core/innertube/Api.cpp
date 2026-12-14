@@ -2695,17 +2695,17 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 "X-YouTube-Client-Name: " + std::to_string(mweb.id),
                 "X-YouTube-Client-Version: " + std::string(mweb.version),
                 "Cookie: " + std::string(youtubeCookies),
-                "Origin: https://m.youtube.com",
-                "X-Origin: https://m.youtube.com",
-                "Referer: https://m.youtube.com/",
+                "Origin: https://www.youtube.com",
+                "X-Origin: https://www.youtube.com",
+                "Referer: https://www.youtube.com/",
             };
-            if (const auto auth = sapisidAuthorization(youtubeCookies, "https://m.youtube.com");
+            if (const auto auth = sapisidAuthorization(youtubeCookies, "https://www.youtube.com");
                 !auth.empty()) {
                 headers.push_back("Authorization: " + auth);
             }
             http::Request req{
                 .method = http::Method::Post,
-                .url = std::string(kBaseUrl) + "player" + std::string(kQuery),
+                .url = "https://www.youtube.com/youtubei/v1/player" + std::string(kQuery),
                 .headers = std::move(headers),
                 .body = body.take(),
                 .retryOnStall = true,
@@ -2804,7 +2804,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
             http::Request webReq{
                 .method = http::Method::Post,
-                .url = std::string(kBaseUrl) + "player" + std::string(kQuery),
+                .url = "https://www.youtube.com/youtubei/v1/player" + std::string(kQuery),
                 .headers = std::move(webHeaders),
                 .body = webBody.take(),
                 .retryOnStall = true,
