@@ -154,7 +154,7 @@ private:
     // Sends `body` (an open object holding the endpoint-specific fields) with the client context
     // appended. The returned element is valid until the next JSON parse on the calling thread.
     [[nodiscard]] Result<json::Element> post(Endpoint endpoint, ClientKind client,
-                                             json::Writer body);
+                                             json::Writer body, bool allowOAuth = true);
     [[nodiscard]] Result<Page> browse(std::string_view browseId);
     [[nodiscard]] Result<Page> pageRequest(Endpoint endpoint, json::Writer body);
     // A page of the Shorts sequence, each short completed with its title and uploader.
@@ -162,7 +162,7 @@ private:
                                             std::string_view youtubeCookies = {});
     // Metadata request whose response must not carry an error object.
     [[nodiscard]] Result<json::Element> checked(Endpoint endpoint, ClientKind client,
-                                                json::Writer body);
+                                                json::Writer body, bool allowOAuth = true);
 
     const http::Client& m_http;
     auth::Session& m_session;
