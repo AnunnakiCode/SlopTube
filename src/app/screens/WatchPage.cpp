@@ -135,7 +135,7 @@ float App::drawWatchHeader(Frame& frame, ImVec2 origin, float width) {
                 errText = std::string_view(m_watch.error).substr(8);
             }
             const float errH = c.paragraph({x, y}, textWidth, theme::kCaptionSize,
-                                           theme::kTextSecondary, errText, 4);
+                                           theme::kTextSecondary, errText, 8);
             y += std::max(0.0f, errH - c.lineHeight(theme::kCaptionSize));
         } else if (info) {
             segment(medium, theme::kTextPrimary, info->channel.handle);
