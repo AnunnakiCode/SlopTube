@@ -1890,7 +1890,7 @@ Result<Page> Api::continuation(const Page& page, std::string_view youtubeCookies
     return pageRequest(page.source, std::move(body));
 }
 
-Result<Player> Api::player(std::string_view videoId) {
+Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCookies) {
     constexpr std::string_view chars =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -1916,7 +1916,11 @@ Result<Player> Api::player(std::string_view videoId) {
                                     (now - m_visionOsVisitorAt) >= std::chrono::minutes(8);
             }
             if (needVisionVisitor) {
-                if (auto fresh = fetchVisionOsVisitorData(); !fresh.empty()) {
+                std::string fresh = fetchSwJsVisitorData();
+                if (fresh.empty()) {
+                    fresh = fetchVisionOsVisitorData();
+                }
+                if (!fresh.empty()) {
                     const std::scoped_lock lock(m_visitorMutex);
                     m_visionOsVisitorData = std::move(fresh);
                     m_visionOsVisitorAt = now;
@@ -1944,8 +1948,12 @@ Result<Player> Api::player(std::string_view videoId) {
 
         auto parsed = tryClient();
         if (!parsed && client == ClientKind::VisionOs) {
-            // Refresh VisionOS visitorData via visitor_id in case the cached one was rate-limited.
-            if (auto fresh = fetchVisionOsVisitorData(); !fresh.empty()) {
+            // Refresh VisionOS visitorData via sw.js_data / visitor_id if cached one was flagged.
+            std::string fresh = fetchSwJsVisitorData();
+            if (fresh.empty()) {
+                fresh = fetchVisionOsVisitorData();
+            }
+            if (!fresh.empty()) {
                 {
                     const std::scoped_lock lock(m_visitorMutex);
                     m_visionOsVisitorData = std::move(fresh);
@@ -1961,6 +1969,50 @@ Result<Player> Api::player(std::string_view videoId) {
         failures += ": ";
         failures += parsed.error().message;
         failures += "; ";
+    }
+
+    if (!youtubeCookies.empty()) {
+        const auto& mweb = clientProfile(ClientKind::Mweb);
+        auto body = openBody();
+        body.field("videoId", videoId)
+            .field("cpn", cpn)
+            .field("contentCheckOk", true)
+            .field("racyCheckOk", true)
+            .beginObject("context")
+            .beginObject("client")
+            .field("clientName", mweb.name)
+            .field("clientVersion", mweb.version)
+            .field("hl", m_locale.language)
+            .field("gl", m_locale.region)
+            .endObject()
+            .endObject()
+            .endObject();
+        http::Request req{
+            .method = http::Method::Post,
+            .url = std::string(kBaseUrl) + "player" + std::string(kQuery),
+            .headers =
+                {
+                    std::string(http::kJsonContentType),
+                    "User-Agent: " + userAgent(ClientKind::Mweb),
+                    "Cookie: " + std::string(youtubeCookies),
+                    "Origin: https://www.youtube.com",
+                    "Referer: https://www.youtube.com/",
+                },
+            .body = body.take(),
+            .retryOnStall = true,
+        };
+        if (auto resp = m_http.send(req)) {
+            if (auto root = json::parse(resp->body)) {
+                if (auto parsed = parser::player(*root)) {
+                    parsed->cpn = cpn;
+                    return parsed;
+                } else {
+                    failures += "MWEB: ";
+                    failures += parsed.error().message;
+                    failures += "; ";
+                }
+            }
+        }
     }
 
     if (m_session.signedIn()) {
@@ -2417,8 +2469,11 @@ std::string Api::fetchVisionOsVisitorData() {
             }
         }
     }
+    return {};
+}
 
-    // Fallback from YoutubeExplode-prime: resolve fresh visitorData via sw.js_data.
+std::string Api::fetchSwJsVisitorData() {
+    // From YoutubeExplode-prime: resolve fresh visitorData via sw.js_data.
     http::Request swReq{
         .method = http::Method::Get,
         .url = "https://www.youtube.com/sw.js_data",
