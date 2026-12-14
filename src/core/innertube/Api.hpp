@@ -150,6 +150,16 @@ public:
     [[nodiscard]] Result<void> reply(std::string_view videoId, std::string_view commentId,
                                      std::string_view text);
 
+    struct CipherOp {
+        enum class Kind { Reverse, Splice, Swap };
+        Kind kind;
+        int index = 0;
+    };
+    struct CipherManifest {
+        std::string signatureTimestamp;
+        std::vector<CipherOp> ops;
+    };
+
 private:
     // Sends `body` (an open object holding the endpoint-specific fields) with the client context
     // appended. The returned element is valid until the next JSON parse on the calling thread.
@@ -167,15 +177,6 @@ private:
     const http::Client& m_http;
     auth::Session& m_session;
     Locale m_locale;
-    struct CipherOp {
-        enum class Kind { Reverse, Splice, Swap };
-        Kind kind;
-        int index = 0;
-    };
-    struct CipherManifest {
-        std::string signatureTimestamp;
-        std::vector<CipherOp> ops;
-    };
     [[nodiscard]] CipherManifest ensureCipherManifest(std::string_view videoId);
 
     std::mutex m_visitorMutex;
