@@ -1350,18 +1350,21 @@ Result<CommentPage> Api::comments(std::string_view token) {
 }
 
 Result<Channel> Api::channel(std::string_view channelId) {
-    const auto attempt = [&](ClientKind client) {
+    const auto attempt = [&](ClientKind client, bool allowOAuth) {
         auto body = openBody();
         body.field("browseId", channelId);
-        return checked(Endpoint::Browse, client, std::move(body));
+        return checked(Endpoint::Browse, client, std::move(body), allowOAuth);
     };
-    auto root = attempt(kMetadataClient);
+    auto root = attempt(kMetadataClient, true);
     if (!root) {
         {
             const std::scoped_lock lock(m_visitorMutex);
             m_visitorData.clear();
         }
-        root = attempt(kMetadataClient);
+        root = attempt(kMetadataClient, true);
+    }
+    if (!root && m_session.signedIn()) {
+        root = attempt(kMetadataClient, false);
     }
     if (!root) {
         return std::unexpected(root.error());
@@ -1960,6 +1963,24 @@ Result<Player> Api::player(std::string_view videoId) {
         failures += "; ";
     }
 
+    if (m_session.signedIn()) {
+        auto body = openBody();
+        body.field("videoId", videoId)
+            .field("cpn", cpn)
+            .field("contentCheckOk", true)
+            .field("racyCheckOk", true);
+        if (auto root = post(Endpoint::Player, ClientKind::Tv, std::move(body))) {
+            if (auto parsed = parser::player(*root)) {
+                parsed->cpn = cpn;
+                return parsed;
+            } else {
+                failures += "TVHTML5: ";
+                failures += parsed.error().message;
+                failures += "; ";
+            }
+        }
+    }
+
     return fail("player: " + failures);
 }
 
@@ -2330,8 +2351,9 @@ Result<Page> Api::pageRequest(Endpoint endpoint, json::Writer body) {
     return page;
 }
 
-Result<json::Element> Api::checked(Endpoint endpoint, ClientKind client, json::Writer body) {
-    auto root = post(endpoint, client, std::move(body));
+Result<json::Element> Api::checked(Endpoint endpoint, ClientKind client, json::Writer body,
+                                   bool allowOAuth) {
+    auto root = post(endpoint, client, std::move(body), allowOAuth);
     if (!root) {
         return std::unexpected(root.error());
     }
@@ -2378,7 +2400,7 @@ std::string Api::fetchVisionOsVisitorData() {
 
     http::Request request{
         .method = http::Method::Post,
-        .url = "https://youtubei.googleapis.com/youtubei/v1/visitor_id" + std::string(kQuery),
+        .url = std::string(kBaseUrl) + "visitor_id" + std::string(kQuery),
         .headers =
             {
                 std::string(http::kJsonContentType),
@@ -2399,7 +2421,8 @@ std::string Api::fetchVisionOsVisitorData() {
     return std::string(parser::visitorData(*root));
 }
 
-Result<json::Element> Api::post(Endpoint endpoint, ClientKind client, json::Writer body) {
+Result<json::Element> Api::post(Endpoint endpoint, ClientKind client, json::Writer body,
+                                bool allowOAuth) {
     const auto& profile = clientProfile(client);
     std::string visitorData;
     {
@@ -2458,14 +2481,13 @@ Result<json::Element> Api::post(Endpoint endpoint, ClientKind client, json::Writ
 
     http::Request request{
         .method = http::Method::Post,
-        .url = std::string(client == ClientKind::VisionOs ? "https://youtubei.googleapis.com/youtubei/v1/"
-                                                        : kBaseUrl) +
-               std::string(kEndpointPaths[std::to_underlying(endpoint)]) + std::string(kQuery),
+        .url = std::string(kBaseUrl) + std::string(kEndpointPaths[std::to_underlying(endpoint)]) +
+               std::string(kQuery),
         .headers = std::move(headers),
         .body = body.take(),
         .retryOnStall = isRead(endpoint),
     };
-    if (profile.acceptsOAuth && m_session.signedIn()) {
+    if (allowOAuth && profile.acceptsOAuth && m_session.signedIn()) {
         auto authorization = m_session.authorization();
         if (!authorization) {
             return std::unexpected(authorization.error());
