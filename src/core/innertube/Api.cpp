@@ -1825,8 +1825,11 @@ Result<Page> Api::continuation(const Page& page, std::string_view youtubeCookies
                 .field("clientVersion", kWebVersion)
                 .field("originalUrl", "https://www.youtube.com")
                 .field("platform", "DESKTOP")
-                .field("utcOffsetMinutes", std::int64_t{0})
-                .endObject()
+                .field("utcOffsetMinutes", std::int64_t{0});
+            if (!sessionVisitor.empty()) {
+                webBody.field("visitorData", sessionVisitor);
+            }
+            webBody.endObject()
                 .beginObject("request")
                 .beginArray("internalExperimentFlags")
                 .endArray()
@@ -2014,6 +2017,16 @@ void replaceNParam(std::string& url, std::string_view rawOldN, std::string_view 
             return;
         }
     }
+}
+
+void appendPoTokenParam(std::string& url, std::string_view pot) {
+    if (pot.empty() || url.empty() ||
+        url.find("?pot=") != std::string::npos ||
+        url.find("&pot=") != std::string::npos) {
+        return;
+    }
+    url += (url.find('?') == std::string::npos) ? "?pot=" : "&pot=";
+    url += urlEncodeSimple(pot);
 }
 
 } // namespace
@@ -2510,6 +2523,23 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
 
     // Fallback 2: TV_SAMSUNG (TVHTML5 5.20260707 Tizen) + TVHTML5 OAuth with signatureTimestamp.
     {
+        std::string sessionVisitor;
+        {
+            const std::scoped_lock lock(m_visitorMutex);
+            sessionVisitor = !m_visitorData.empty() ? m_visitorData : m_visionOsVisitorData;
+        }
+        if (sessionVisitor.empty()) {
+            sessionVisitor = fetchSwJsVisitorData();
+            if (!sessionVisitor.empty()) {
+                const std::scoped_lock lock(m_visitorMutex);
+                m_visitorData = sessionVisitor;
+            }
+        }
+        PoTokenPair poToken;
+        if (m_poTokenProvider) {
+            poToken = m_poTokenProvider(sessionVisitor, videoId);
+        }
+        const std::string potTag = poToken.streamToken.empty() ? ",no-pot" : ",pot";
         auto manifest = ensureCipherManifest(videoId);
         if (manifest.signatureTimestamp.empty()) {
             if (auto tvSts = tvSignatureTimestamp(m_http)) {
@@ -2578,10 +2608,18 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .field("utcOffsetMinutes", std::int64_t{0})
                 .field("timeZone", "UTC")
                 .field("hl", m_locale.language)
-                .field("gl", m_locale.region)
-                .endObject()
-                .endObject()
+                .field("gl", m_locale.region);
+            if (!sessionVisitor.empty()) {
+                body.field("visitorData", sessionVisitor);
+            }
+            body.endObject()
                 .endObject();
+            if (!poToken.playerToken.empty()) {
+                body.beginObject("serviceIntegrityDimensions")
+                    .field("poToken", poToken.playerToken)
+                    .endObject();
+            }
+            body.endObject();
 
             std::vector<std::string> headers{
                 std::string(http::kJsonContentType),
@@ -2592,6 +2630,9 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 "Origin: https://www.youtube.com",
                 "Referer: https://www.youtube.com/tv",
             };
+            if (!sessionVisitor.empty()) {
+                headers.push_back("X-Goog-Visitor-Id: " + sessionVisitor);
+            }
             if (withOAuth && m_session.signedIn()) {
                 if (auto auth = m_session.authorization()) {
                     headers.push_back("Authorization: " + *auth);
@@ -2629,6 +2670,9 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
             parsed->cpn = cpn;
             const std::string nStat = deobfuscateN(*parsed);
+            for (auto& fmt : parsed->formats) {
+                appendPoTokenParam(fmt.url, poToken.streamToken);
+            }
             long streamStatus = 0;
             bool streamOk = false;
             if (!parsed->formats.empty()) {
@@ -2649,7 +2693,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 return parsed;
             }
             failures += std::string(tag) + ": stream HTTP " + std::to_string(streamStatus) +
-                        " (" + nStat + "); ";
+                        " (" + nStat + potTag + "); ";
             return fail("tv");
         };
 
@@ -2684,10 +2728,18 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .field("osVersion", mweb.osVersion)
                 .field("platform", "MOBILE")
                 .field("hl", m_locale.language)
-                .field("gl", m_locale.region)
-                .endObject()
-                .endObject()
+                .field("gl", m_locale.region);
+            if (!sessionVisitor.empty()) {
+                body.field("visitorData", sessionVisitor);
+            }
+            body.endObject()
                 .endObject();
+            if (!poToken.playerToken.empty()) {
+                body.beginObject("serviceIntegrityDimensions")
+                    .field("poToken", poToken.playerToken)
+                    .endObject();
+            }
+            body.endObject();
 
             std::vector<std::string> headers{
                 std::string(http::kJsonContentType),
@@ -2699,6 +2751,9 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 "X-Origin: https://www.youtube.com",
                 "Referer: https://www.youtube.com/",
             };
+            if (!sessionVisitor.empty()) {
+                headers.push_back("X-Goog-Visitor-Id: " + sessionVisitor);
+            }
             if (const auto auth = sapisidAuthorization(youtubeCookies, "https://www.youtube.com");
                 !auth.empty()) {
                 headers.push_back("Authorization: " + auth);
@@ -2715,6 +2770,9 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                     if (auto parsed = parser::player(*root, decipher)) {
                         parsed->cpn = cpn;
                         deobfuscateN(*parsed);
+                        for (auto& fmt : parsed->formats) {
+                            appendPoTokenParam(fmt.url, poToken.streamToken);
+                        }
                         long streamStatus = 0;
                         bool streamOk = false;
                         if (!parsed->formats.empty()) {
@@ -2731,7 +2789,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         if (streamOk) {
                             return parsed;
                         }
-                        failures += "MWEB: stream HTTP " + std::to_string(streamStatus) + "; ";
+                        failures += "MWEB: stream HTTP " + std::to_string(streamStatus) + " (" + potTag.substr(1) + "); ";
                     } else {
                         const auto errMsg = json::string(*root, "/error/message");
                         failures += "MWEB: ";
@@ -2786,8 +2844,13 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .beginObject("user")
                 .field("lockedSafetyMode", false)
                 .endObject()
-                .endObject()
                 .endObject();
+            if (!poToken.playerToken.empty()) {
+                webBody.beginObject("serviceIntegrityDimensions")
+                    .field("poToken", poToken.playerToken)
+                    .endObject();
+            }
+            webBody.endObject();
 
             std::vector<std::string> webHeaders{
                 std::string(http::kJsonContentType),
@@ -2799,6 +2862,9 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 "DNT: 1",
                 "Cookie: " + std::string(youtubeCookies),
             };
+            if (!sessionVisitor.empty()) {
+                webHeaders.push_back("X-Goog-Visitor-Id: " + sessionVisitor);
+            }
             if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
                 webHeaders.push_back("Authorization: " + auth);
             }
@@ -2814,6 +2880,9 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                     if (auto parsed = parser::player(*wRoot, decipher)) {
                         parsed->cpn = cpn;
                         const std::string nStat = deobfuscateN(*parsed);
+                        for (auto& fmt : parsed->formats) {
+                            appendPoTokenParam(fmt.url, poToken.streamToken);
+                        }
                         long streamStatus = 0;
                         bool streamOk = false;
                         if (!parsed->formats.empty()) {
@@ -2828,7 +2897,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             return parsed;
                         }
                         failures += "WEB_AUTH: stream HTTP " + std::to_string(streamStatus) +
-                                    " (" + nStat + "); ";
+                                    " (" + nStat + potTag + "); ";
                     } else {
                         failures += "WEB_AUTH: " + parsed.error().message + "; ";
                     }
