@@ -2394,6 +2394,18 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
     }
     // A video that cannot play says so on the video itself, with a way to try again.
     if (!m_watch.error.empty() || m_player.state() == media::PlayerState::Failed) {
+        if (!m_watch.autoRetried && !m_watch.item.id.empty()) {
+            m_watch.autoRetried = true;
+            later([this] {
+                m_watch.error.clear();
+                m_api.resetVisitorData();
+                m_videoSurface->release();
+                m_player.close();
+                startPlayback(m_watch.item.id);
+            });
+            list->PopClipRect();
+            return;
+        }
         const float gutter = c.dp(theme::kGutter);
         const float centerY = (min.y + max.y) * 0.5f;
         const float textHeight = c.paragraph(
@@ -2406,6 +2418,7 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
                        {buttonMin.x + button, buttonMin.y + c.dp(theme::kButtonHeight)}, true)) {
             later([this] {
                 m_watch.error.clear();
+                m_api.resetVisitorData();
                 m_videoSurface->release();
                 m_player.close();
                 startPlayback(m_watch.item.id);
