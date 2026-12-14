@@ -1948,12 +1948,141 @@ std::string extractFiveDigitSts(std::string_view js) {
 
 } // namespace
 
+namespace {
+
+std::string urlEncodeSimple(std::string_view in) {
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(in.size() + 16);
+    for (const unsigned char c : in) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
+            out.push_back(static_cast<char>(c));
+        } else {
+            out.push_back('%');
+            out.push_back(kHex[(c >> 4) & 0xF]);
+            out.push_back(kHex[c & 0xF]);
+        }
+    }
+    return out;
+}
+
+std::string extractNParam(std::string_view url) {
+    for (const std::string_view pat : {"?n=", "&n="}) {
+        if (const auto pos = url.find(pat); pos != std::string_view::npos) {
+            const auto start = pos + pat.size();
+            const auto end = url.find('&', start);
+            return std::string(url.substr(start, end == std::string_view::npos ? end : end - start));
+        }
+    }
+    return {};
+}
+
+void replaceNParam(std::string& url, std::string_view oldN, std::string_view newN) {
+    if (oldN.empty() || newN.empty() || oldN == newN) {
+        return;
+    }
+    for (const std::string_view pat : {"?n=", "&n="}) {
+        const std::string needle = std::string(pat) + std::string(oldN);
+        if (const auto pos = url.find(needle); pos != std::string::npos) {
+            url.replace(pos + pat.size(), oldN.size(), newN);
+            return;
+        }
+    }
+}
+
+} // namespace
+
+std::string Api::pipepipeDecode(std::string_view playerId,
+                                std::string_view paramType,
+                                std::string_view value) {
+    if (playerId.empty() || value.empty()) {
+        return {};
+    }
+    const std::string cacheKey =
+        std::string(playerId) + ":" + std::string(paramType) + ":" + std::string(value);
+    {
+        const std::scoped_lock lock(m_cipherMutex);
+        if (const auto it = m_decodeCache.find(cacheKey); it != m_decodeCache.end()) {
+            return it->second;
+        }
+    }
+
+    const std::string reqUrl = "https://api.pipepipe.dev/decoder/decode?player=" +
+                               urlEncodeSimple(playerId) + "&" + std::string(paramType) + "=" +
+                               urlEncodeSimple(value);
+    http::Request req{
+        .method = http::Method::Get,
+        .url = reqUrl,
+        .headers = {"User-Agent: PipePipe/4.9.0"},
+        .retryOnStall = true,
+    };
+    auto resp = m_http.send(req);
+    if (!resp || !resp->ok()) {
+        return {};
+    }
+    auto root = json::parse(resp->body);
+    if (!root) {
+        return {};
+    }
+    if (json::string(*root, "/type") != "result") {
+        return {};
+    }
+    simdjson::dom::array responses;
+    if ((*root)["responses"].get_array().get(responses) || responses.size() == 0) {
+        return {};
+    }
+    json::Element first = responses.at(0);
+    if (json::string(first, "/type") != "result") {
+        return {};
+    }
+    json::Element data;
+    if (first["data"].get(data)) {
+        return {};
+    }
+    std::string_view decodedView;
+    if (data[value].get_string().get(decodedView) || decodedView.empty()) {
+        return {};
+    }
+    std::string decoded(decodedView);
+    {
+        const std::scoped_lock lock(m_cipherMutex);
+        m_decodeCache.emplace(cacheKey, decoded);
+    }
+    return decoded;
+}
+
 Api::CipherManifest Api::ensureCipherManifest(std::string_view videoId,
                                               std::string_view preferredJsUrl) {
     {
         const std::scoped_lock lock(m_cipherMutex);
-        if (!m_cipherManifest.signatureTimestamp.empty() && !m_cipherManifest.ops.empty()) {
+        if (!m_cipherManifest.signatureTimestamp.empty() &&
+            (!m_cipherManifest.playerId.empty() || !m_cipherManifest.ops.empty())) {
             return m_cipherManifest;
+        }
+    }
+
+    // 0. Fast path: PipePipe decoder API for latest playerId + signatureTimestamp.
+    {
+        http::Request ppReq{
+            .method = http::Method::Get,
+            .url = "https://api.pipepipe.dev/decoder/latest-player",
+            .headers = {"User-Agent: PipePipe/4.9.0"},
+            .retryOnStall = true,
+        };
+        if (auto ppResp = m_http.send(ppReq); ppResp && ppResp->ok()) {
+            if (auto ppRoot = json::parse(ppResp->body)) {
+                const auto pId = json::string(*ppRoot, "/player");
+                const auto stsInt = json::integer(*ppRoot, "/signatureTimestamp");
+                if (!pId.empty() && stsInt > 0) {
+                    CipherManifest ppManifest;
+                    ppManifest.playerId = std::string(pId);
+                    ppManifest.signatureTimestamp = std::to_string(stsInt);
+                    const std::scoped_lock lock(m_cipherMutex);
+                    m_cipherManifest = ppManifest;
+                    return ppManifest;
+                }
+            }
         }
     }
 
@@ -2354,11 +2483,34 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 manifest.signatureTimestamp = *tvSts;
             }
         }
-        const auto decipher = [&manifest](std::string_view sig) -> std::string {
-            if (manifest.ops.empty()) {
-                return {};
+        const auto decipher = [this, &manifest](std::string_view sig) -> std::string {
+            if (!manifest.ops.empty()) {
+                return decipherWithOps(sig, manifest.ops);
             }
-            return decipherWithOps(sig, manifest.ops);
+            if (!manifest.playerId.empty()) {
+                return pipepipeDecode(manifest.playerId, "sig", sig);
+            }
+            return {};
+        };
+        const auto deobfuscateN = [this, &manifest](Player& p) {
+            if (manifest.playerId.empty()) {
+                return;
+            }
+            std::string cachedOldN;
+            std::string cachedNewN;
+            for (auto& fmt : p.formats) {
+                const auto oldN = extractNParam(fmt.url);
+                if (oldN.empty()) {
+                    continue;
+                }
+                if (oldN != cachedOldN) {
+                    cachedOldN = oldN;
+                    cachedNewN = pipepipeDecode(manifest.playerId, "n", oldN);
+                }
+                if (!cachedNewN.empty()) {
+                    replaceNParam(fmt.url, oldN, cachedNewN);
+                }
+            }
         };
 
         {
@@ -2416,6 +2568,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 if (auto root = json::parse(resp->body)) {
                     if (auto parsed = parser::player(*root, decipher)) {
                         parsed->cpn = cpn;
+                        deobfuscateN(*parsed);
                         bool streamOk = false;
                         long streamStatus = 0;
                         if (!parsed->formats.empty()) {
@@ -2471,6 +2624,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 failures += "; ";
             } else if (auto parsed = parser::player(*root, decipher)) {
                 parsed->cpn = cpn;
+                deobfuscateN(*parsed);
                 return parsed;
             } else {
                 failures += "TVHTML5: ";
