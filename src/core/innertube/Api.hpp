@@ -177,7 +177,8 @@ private:
     const http::Client& m_http;
     auth::Session& m_session;
     Locale m_locale;
-    [[nodiscard]] CipherManifest ensureCipherManifest(std::string_view videoId);
+    [[nodiscard]] CipherManifest ensureCipherManifest(std::string_view videoId,
+                                                std::string_view preferredJsUrl = {});
 
     std::mutex m_visitorMutex;
     std::mutex m_cipherMutex;
