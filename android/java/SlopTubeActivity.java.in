@@ -60,6 +60,8 @@ protected void onCreate(Bundle state) {
 
     System.loadLibrary("@SLOPTUBE_LIB_NAME@");
 
+    PoTokenMinter.init(getApplicationContext());
+
     // Restaurar las cookies de YouTube guardadas.
     try {
         String cookies = YouTubeSessionStore.load(this);
