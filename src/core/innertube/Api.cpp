@@ -1987,17 +1987,23 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             .endObject()
             .endObject()
             .endObject();
+        std::vector<std::string> headers{
+            std::string(http::kJsonContentType),
+            "User-Agent: " + userAgent(ClientKind::Mweb),
+            "X-YouTube-Client-Name: " + std::to_string(mweb.id),
+            "X-YouTube-Client-Version: " + std::string(mweb.version),
+            "Cookie: " + std::string(youtubeCookies),
+            "Origin: https://www.youtube.com",
+            "X-Origin: https://www.youtube.com",
+            "Referer: https://www.youtube.com/",
+        };
+        if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
+            headers.push_back("Authorization: " + auth);
+        }
         http::Request req{
             .method = http::Method::Post,
             .url = std::string(kBaseUrl) + "player" + std::string(kQuery),
-            .headers =
-                {
-                    std::string(http::kJsonContentType),
-                    "User-Agent: " + userAgent(ClientKind::Mweb),
-                    "Cookie: " + std::string(youtubeCookies),
-                    "Origin: https://www.youtube.com",
-                    "Referer: https://www.youtube.com/",
-                },
+            .headers = std::move(headers),
             .body = body.take(),
             .retryOnStall = true,
         };
