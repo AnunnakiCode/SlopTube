@@ -1948,17 +1948,23 @@ std::string extractFiveDigitSts(std::string_view js) {
 
 } // namespace
 
-Api::CipherManifest Api::ensureCipherManifest(std::string_view videoId) {
+Api::CipherManifest Api::ensureCipherManifest(std::string_view videoId,
+                                              std::string_view preferredJsUrl) {
     {
         const std::scoped_lock lock(m_cipherMutex);
-        if (!m_cipherManifest.signatureTimestamp.empty()) {
+        if (!m_cipherManifest.signatureTimestamp.empty() && !m_cipherManifest.ops.empty()) {
             return m_cipherManifest;
         }
     }
 
     std::string baseJsUrl;
+    if (!preferredJsUrl.empty()) {
+        baseJsUrl = preferredJsUrl[0] == '/'
+                        ? ("https://www.youtube.com" + std::string(preferredJsUrl))
+                        : std::string(preferredJsUrl);
+    }
     // 1. Fast path: iframe_api (~1 KB) -> /s/player/<id>/
-    {
+    if (baseJsUrl.empty()) {
         http::Request req{
             .method = http::Method::Get,
             .url = "https://www.youtube.com/iframe_api",
@@ -2083,8 +2089,21 @@ Api::CipherManifest Api::ensureCipherManifest(std::string_view videoId) {
         }
 
         if (!containerName.empty()) {
-            const std::string declNeedle = "var " + containerName + "={";
-            if (const auto declPos = js.find(declNeedle); declPos != std::string::npos) {
+            std::string declNeedle = "var " + containerName + "={";
+            auto declPos = js.find(declNeedle);
+            if (declPos == std::string::npos) {
+                declNeedle = "let " + containerName + "={";
+                declPos = js.find(declNeedle);
+            }
+            if (declPos == std::string::npos) {
+                declNeedle = "const " + containerName + "={";
+                declPos = js.find(declNeedle);
+            }
+            if (declPos == std::string::npos) {
+                declNeedle = ";" + containerName + "={";
+                declPos = js.find(declNeedle);
+            }
+            if (declPos != std::string::npos) {
                 const auto defStart = declPos + declNeedle.size();
                 const auto defEnd = js.find("};", defStart);
                 if (defEnd != std::string_view::npos && defEnd - defStart < 2000) {
@@ -2243,12 +2262,14 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
     }
 
     {
-        const auto manifest = ensureCipherManifest(videoId);
-        const auto decipher = [&manifest](std::string_view sig) -> std::string {
-            if (manifest.ops.empty()) {
-                return {};
-            }
-            return decipherWithOps(sig, manifest.ops);
+        CipherManifest manifest;
+        auto makeDecipher = [&manifest]() {
+            return [&manifest](std::string_view sig) -> std::string {
+                if (manifest.ops.empty()) {
+                    return {};
+                }
+                return decipherWithOps(sig, manifest.ops);
+            };
         };
 
         // 1. Signed-in Watch Page HTML (ytInitialPlayerResponse) when web cookies are present.
@@ -2268,6 +2289,18 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .retryOnStall = true,
             };
             if (auto watchResp = m_http.send(watchReq); watchResp && watchResp->ok()) {
+                std::string watchJsUrl;
+                constexpr std::string_view kJsKey = "\"jsUrl\":\"";
+                if (const auto jp = watchResp->body.find(kJsKey); jp != std::string::npos) {
+                    const auto jsStart = jp + kJsKey.size();
+                    if (const auto jsEnd = watchResp->body.find('"', jsStart);
+                        jsEnd != std::string::npos) {
+                        watchJsUrl = watchResp->body.substr(jsStart, jsEnd - jsStart);
+                    }
+                }
+                manifest = ensureCipherManifest(videoId, watchJsUrl);
+                const auto decipher = makeDecipher();
+
                 const auto playerJson = extractInitialPlayerResponse(watchResp->body);
                 if (!playerJson.empty()) {
                     std::string playerDoc(playerJson);
@@ -2276,9 +2309,38 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             parsed->cpn = cpn;
                             return parsed;
                         } else {
+                            int fmtCount = 0;
+                            int adpCount = 0;
+                            int sigCount = 0;
+                            int urlCount = 0;
+                            int hlsFlag = 0;
+                            json::Element sd;
+                            if (!(*root)["streamingData"].get(sd)) {
+                                hlsFlag = json::string(sd, "/hlsManifestUrl").empty() ? 0 : 1;
+                                for (const char* k : {"formats", "adaptiveFormats"}) {
+                                    simdjson::dom::array arr;
+                                    if (!sd[k].get_array().get(arr)) {
+                                        for (const auto item : arr) {
+                                            if (k[0] == 'f') ++fmtCount;
+                                            else ++adpCount;
+                                            if (!json::string(item, "/url").empty()) ++urlCount;
+                                            if (!json::string(item, "/signatureCipher").empty() ||
+                                                !json::string(item, "/cipher").empty()) {
+                                                ++sigCount;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             failures += "WATCH_WEB: ";
                             failures += parsed.error().message;
-                            failures += "; ";
+                            failures += " (sts=" + manifest.signatureTimestamp +
+                                        ",ops=" + std::to_string(manifest.ops.size()) +
+                                        ",fmt=" + std::to_string(fmtCount) +
+                                        ",adp=" + std::to_string(adpCount) +
+                                        ",url=" + std::to_string(urlCount) +
+                                        ",sig=" + std::to_string(sigCount) +
+                                        ",hls=" + std::to_string(hlsFlag) + "); ";
                         }
                     } else {
                         failures += "WATCH_WEB: json parse error; ";
@@ -2293,77 +2355,12 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
         }
 
-        // 2. TVHTML5_SIMPLY_EMBEDDED_PLAYER (with signatureTimestamp + cipher decipher).
-        if (!manifest.signatureTimestamp.empty()) {
-            std::string visitor;
-            {
-                const std::scoped_lock lock(m_visitorMutex);
-                visitor = !m_visionOsVisitorData.empty() ? m_visionOsVisitorData : m_visitorData;
-            }
-            auto body = openBody();
-            body.field("videoId", videoId)
-                .field("cpn", cpn)
-                .field("contentCheckOk", true)
-                .field("racyCheckOk", true)
-                .beginObject("playbackContext")
-                .beginObject("contentPlaybackContext")
-                .field("signatureTimestamp", std::stoll(manifest.signatureTimestamp))
-                .endObject()
-                .endObject()
-                .beginObject("context")
-                .beginObject("client")
-                .field("clientName", "TVHTML5_SIMPLY_EMBEDDED_PLAYER")
-                .field("clientVersion", "2.0")
-                .field("hl", m_locale.language)
-                .field("gl", m_locale.region);
-            if (!visitor.empty()) {
-                body.field("visitorData", visitor);
-            }
-            body.endObject()
-                .beginObject("thirdParty")
-                .field("embedUrl", "https://www.youtube.com")
-                .endObject()
-                .endObject()
-                .endObject();
-
-            std::vector<std::string> headers{
-                std::string(http::kJsonContentType),
-                "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
-            };
-            if (!youtubeCookies.empty()) {
-                headers.push_back("Cookie: " + std::string(youtubeCookies));
-                if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
-                    headers.push_back("Authorization: " + auth);
-                }
-            }
-            http::Request req{
-                .method = http::Method::Post,
-                .url = std::string(kBaseUrl) + "player" + std::string(kQuery),
-                .headers = std::move(headers),
-                .body = body.take(),
-                .retryOnStall = true,
-            };
-            if (auto resp = m_http.send(req); resp && resp->ok()) {
-                if (auto root = json::parse(resp->body)) {
-                    if (auto parsed = parser::player(*root, decipher)) {
-                        parsed->cpn = cpn;
-                        return parsed;
-                    } else {
-                        failures += "TV_EMBED: ";
-                        failures += parsed.error().message;
-                        failures += "; ";
-                    }
-                }
-            } else {
-                failures += "TV_EMBED: HTTP ";
-                failures += resp ? std::to_string(resp->status) : resp.error().message;
-                failures += "; ";
-            }
-        }
-
-        // 3. TVHTML5 with OAuth.
+        // 2. TVHTML5 with OAuth.
         if (m_session.signedIn()) {
+            if (manifest.signatureTimestamp.empty()) {
+                manifest = ensureCipherManifest(videoId);
+            }
+            const auto decipher = makeDecipher();
             auto body = openBody();
             body.field("videoId", videoId)
                 .field("cpn", cpn)
