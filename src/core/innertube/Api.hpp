@@ -156,9 +156,13 @@ public:
         int index = 0;
     };
     struct CipherManifest {
+        std::string playerId;
         std::string signatureTimestamp;
         std::vector<CipherOp> ops;
     };
+    [[nodiscard]] std::string pipepipeDecode(std::string_view playerId,
+                                             std::string_view paramType,
+                                             std::string_view value);
 
 private:
     // Sends `body` (an open object holding the endpoint-specific fields) with the client context
@@ -183,6 +187,7 @@ private:
     std::mutex m_visitorMutex;
     std::mutex m_cipherMutex;
     CipherManifest m_cipherManifest;
+    std::unordered_map<std::string, std::string> m_decodeCache;
     [[nodiscard]] std::string fetchVisionOsVisitorData();
     [[nodiscard]] std::string fetchSwJsVisitorData();
 
