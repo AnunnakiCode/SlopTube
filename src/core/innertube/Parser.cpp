@@ -1,6 +1,8 @@
 #include "core/innertube/Parser.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <functional>
 #include <array>
 #include <charconv>
 #include <ranges>
@@ -280,19 +282,109 @@ std::optional<Item> lockup(Element node) {
     return item;
 }
 
-void appendFormats(Element streamingData, std::string_view key, std::vector<Format>& formats) {
+std::string urlDecode(std::string_view in) {
+    std::string out;
+    out.reserve(in.size());
+    for (std::size_t i = 0; i < in.size(); ++i) {
+        if (in[i] == '+') {
+            out.push_back(' ');
+        } else if (in[i] == '%' && i + 2 < in.size() &&
+                   std::isxdigit(static_cast<unsigned char>(in[i + 1])) &&
+                   std::isxdigit(static_cast<unsigned char>(in[i + 2]))) {
+            auto hexVal = [](char c) -> int {
+                if (c >= '0' && c <= '9') return c - '0';
+                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                return c - 'A' + 10;
+            };
+            out.push_back(static_cast<char>((hexVal(in[i + 1]) << 4) | hexVal(in[i + 2])));
+            i += 2;
+        } else {
+            out.push_back(in[i]);
+        }
+    }
+    return out;
+}
+
+std::string urlEncodeParam(std::string_view in) {
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(in.size() + 16);
+    for (const unsigned char c : in) {
+        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+            out.push_back(static_cast<char>(c));
+        } else {
+            out.push_back('%');
+            out.push_back(kHex[(c >> 4) & 0xF]);
+            out.push_back(kHex[c & 0xF]);
+        }
+    }
+    return out;
+}
+
+std::string decipherFormatUrl(std::string_view cipherText,
+                              const std::function<std::string(std::string_view)>& decipher) {
+    if (cipherText.empty() || !decipher) {
+        return {};
+    }
+    std::string rawUrl;
+    std::string rawSig;
+    std::string sigParam = "signature";
+    std::size_t pos = 0;
+    while (pos < cipherText.size()) {
+        const auto amp = cipherText.find('&', pos);
+        const auto part = cipherText.substr(pos, amp == std::string_view::npos ? amp : amp - pos);
+        const auto eq = part.find('=');
+        if (eq != std::string_view::npos) {
+            const auto k = part.substr(0, eq);
+            const auto v = part.substr(eq + 1);
+            if (k == "url") {
+                rawUrl = urlDecode(v);
+            } else if (k == "s") {
+                rawSig = urlDecode(v);
+            } else if (k == "sp" && !v.empty()) {
+                sigParam = urlDecode(v);
+            }
+        }
+        if (amp == std::string_view::npos) {
+            break;
+        }
+        pos = amp + 1;
+    }
+    if (rawUrl.empty() || rawSig.empty()) {
+        return {};
+    }
+    const auto decodedSig = decipher(rawSig);
+    if (decodedSig.empty()) {
+        return {};
+    }
+    rawUrl += (rawUrl.find('?') == std::string::npos) ? '?' : '&';
+    rawUrl += sigParam;
+    rawUrl += '=';
+    rawUrl += urlEncodeParam(decodedSig);
+    return rawUrl;
+}
+
+void appendFormats(Element streamingData, std::string_view key, std::vector<Format>& formats,
+                   const std::function<std::string(std::string_view)>& decipher) {
     simdjson::dom::array list;
     if (streamingData[key].get_array().get(list)) {
         return;
     }
     for (const auto entry : list) {
-        auto url = json::string(entry, "/url");
-        if (url.empty()) {
-            continue; // Ciphered or SABR-only formats are not directly fetchable.
+        std::string resolvedUrl(json::string(entry, "/url"));
+        if (resolvedUrl.empty()) {
+            auto cipher = json::string(entry, "/signatureCipher");
+            if (cipher.empty()) {
+                cipher = json::string(entry, "/cipher");
+            }
+            resolvedUrl = decipherFormatUrl(cipher, decipher);
+        }
+        if (resolvedUrl.empty()) {
+            continue; // Ciphered (without decipher) or SABR-only formats are not directly fetchable.
         }
         formats.push_back(Format{
             .itag = static_cast<int>(json::integer(entry, "/itag")),
-            .url = std::string(url),
+            .url = std::move(resolvedUrl),
             .mimeType = std::string(json::string(entry, "/mimeType")),
             .width = static_cast<int>(json::integer(entry, "/width")),
             .height = static_cast<int>(json::integer(entry, "/height")),
@@ -527,7 +619,7 @@ Storyboard storyboard(std::string_view spec) {
     return result;
 }
 
-Result<Player> player(Element root) {
+Result<Player> player(Element root, const std::function<std::string(std::string_view)>& decipher) {
     const auto status = json::string(root, "/playabilityStatus/status");
     if (status != "OK") {
         const auto reason = json::string(root, "/playabilityStatus/reason");
@@ -552,8 +644,8 @@ Result<Player> player(Element root) {
 
     Element streamingData;
     if (!root["streamingData"].get(streamingData)) {
-        appendFormats(streamingData, "formats", result.formats);
-        appendFormats(streamingData, "adaptiveFormats", result.formats);
+        appendFormats(streamingData, "formats", result.formats, decipher);
+        appendFormats(streamingData, "adaptiveFormats", result.formats, decipher);
     }
     if (result.formats.empty()) {
         return fail("player: no directly playable formats");
