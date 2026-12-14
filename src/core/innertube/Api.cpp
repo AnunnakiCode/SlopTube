@@ -2411,7 +2411,11 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
         }
         failures += clientProfile(client).name;
         failures += ": ";
-        failures += parsed.error().message;
+        if (parsed.error().message.starts_with("LOGIN_REQUIRED")) {
+            failures += "LOGIN_REQUIRED";
+        } else {
+            failures += parsed.error().message;
+        }
         failures += "; ";
     }
 
@@ -2486,7 +2490,11 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         failures += "ANDROID_REEL: stream HTTP " + std::to_string(streamStatus) + "; ";
                     } else {
                         failures += "ANDROID_REEL: ";
-                        failures += parsed.error().message;
+                        if (parsed.error().message.starts_with("LOGIN_REQUIRED")) {
+                            failures += "LOGIN_REQUIRED";
+                        } else {
+                            failures += parsed.error().message;
+                        }
                         failures += "; ";
                     }
                 } else {
@@ -2604,7 +2612,13 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
             auto parsed = parser::player(*root, decipher);
             if (!parsed) {
-                failures += std::string(tag) + ": " + parsed.error().message + "; ";
+                failures += std::string(tag) + ": ";
+                if (parsed.error().message.starts_with("LOGIN_REQUIRED")) {
+                    failures += "LOGIN_REQUIRED";
+                } else {
+                    failures += parsed.error().message;
+                }
+                failures += "; ";
                 return fail("tv");
             }
             parsed->cpn = cpn;
