@@ -167,7 +167,20 @@ private:
     const http::Client& m_http;
     auth::Session& m_session;
     Locale m_locale;
+    struct CipherOp {
+        enum class Kind { Reverse, Splice, Swap };
+        Kind kind;
+        int index = 0;
+    };
+    struct CipherManifest {
+        std::string signatureTimestamp;
+        std::vector<CipherOp> ops;
+    };
+    [[nodiscard]] CipherManifest ensureCipherManifest(std::string_view videoId);
+
     std::mutex m_visitorMutex;
+    std::mutex m_cipherMutex;
+    CipherManifest m_cipherManifest;
     [[nodiscard]] std::string fetchVisionOsVisitorData();
     [[nodiscard]] std::string fetchSwJsVisitorData();
 
