@@ -632,6 +632,10 @@ Result<Page> Api::subscriptions(int filter, std::string_view youtubeCookies, boo
 
     auto page = feed(Feed::Subscriptions, youtubeCookies);
     if (!page) {
+        const std::scoped_lock lock(m_subsCacheMutex);
+        if (m_subsCacheReady && !m_cachedSubsPage.items.empty()) {
+            return m_cachedSubsPage;
+        }
         return page;
     }
     const int maxExtra = forceRefresh ? 1 : 3;
@@ -1316,9 +1320,22 @@ Result<Api::VoteCounts> Api::voteCounts(std::string_view videoId) {
 }
 
 Result<Watch> Api::watch(std::string_view videoId) {
-    auto body = openBody();
-    body.field("videoId", videoId);
-    auto root = checked(Endpoint::Next, kMetadataClient, std::move(body));
+    const auto attempt = [&](ClientKind client) {
+        auto body = openBody();
+        body.field("videoId", videoId);
+        return checked(Endpoint::Next, client, std::move(body));
+    };
+    auto root = attempt(kMetadataClient);
+    if (!root) {
+        {
+            const std::scoped_lock lock(m_visitorMutex);
+            m_visitorData.clear();
+        }
+        root = attempt(kMetadataClient);
+    }
+    if (!root) {
+        root = attempt(ClientKind::Mweb);
+    }
     if (!root) {
         return std::unexpected(root.error());
     }
@@ -1336,9 +1353,22 @@ Result<CommentPage> Api::comments(std::string_view token) {
 }
 
 Result<Channel> Api::channel(std::string_view channelId) {
-    auto body = openBody();
-    body.field("browseId", channelId);
-    auto root = checked(Endpoint::Browse, kMetadataClient, std::move(body));
+    const auto attempt = [&](ClientKind client) {
+        auto body = openBody();
+        body.field("browseId", channelId);
+        return checked(Endpoint::Browse, client, std::move(body));
+    };
+    auto root = attempt(kMetadataClient);
+    if (!root) {
+        {
+            const std::scoped_lock lock(m_visitorMutex);
+            m_visitorData.clear();
+        }
+        root = attempt(kMetadataClient);
+    }
+    if (!root) {
+        root = attempt(ClientKind::Mweb);
+    }
     if (!root) {
         return std::unexpected(root.error());
     }
@@ -1881,15 +1911,18 @@ Result<Player> Api::player(std::string_view videoId) {
 
     for (const auto client : playerFallbackOrder()) {
         if (client == ClientKind::VisionOs) {
-            bool hasVisionVisitor = false;
+            bool needVisionVisitor = false;
+            const auto now = std::chrono::steady_clock::now();
             {
                 const std::scoped_lock lock(m_visitorMutex);
-                hasVisionVisitor = !m_visionOsVisitorData.empty();
+                needVisionVisitor = m_visionOsVisitorData.empty() ||
+                                    (now - m_visionOsVisitorAt) >= std::chrono::minutes(8);
             }
-            if (!hasVisionVisitor) {
+            if (needVisionVisitor) {
                 if (auto fresh = fetchVisionOsVisitorData(); !fresh.empty()) {
                     const std::scoped_lock lock(m_visitorMutex);
                     m_visionOsVisitorData = std::move(fresh);
+                    m_visionOsVisitorAt = now;
                 }
             }
         }
@@ -1919,6 +1952,7 @@ Result<Player> Api::player(std::string_view videoId) {
                 {
                     const std::scoped_lock lock(m_visitorMutex);
                     m_visionOsVisitorData = std::move(fresh);
+                    m_visionOsVisitorAt = std::chrono::steady_clock::now();
                 }
                 parsed = tryClient();
             }
@@ -2311,6 +2345,13 @@ Result<json::Element> Api::checked(Endpoint endpoint, ClientKind client, json::W
         return fail("innertube: " + std::string(message));
     }
     return root;
+}
+
+void Api::resetVisitorData() {
+    const std::scoped_lock lock(m_visitorMutex);
+    m_visitorData.clear();
+    m_visionOsVisitorData.clear();
+    m_visionOsVisitorAt = {};
 }
 
 std::string Api::fetchVisionOsVisitorData() {
