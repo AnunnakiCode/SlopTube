@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <span>
 #include <string>
@@ -164,6 +165,14 @@ public:
                                              std::string_view paramType,
                                              std::string_view value);
 
+    struct PoTokenPair {
+        std::string playerToken;
+        std::string streamToken;
+    };
+    using PoTokenProvider = std::function<PoTokenPair(std::string_view sessionId,
+                                                      std::string_view videoId)>;
+    void setPoTokenProvider(PoTokenProvider provider) { m_poTokenProvider = std::move(provider); }
+
 private:
     // Sends `body` (an open object holding the endpoint-specific fields) with the client context
     // appended. The returned element is valid until the next JSON parse on the calling thread.
@@ -194,6 +203,7 @@ private:
     std::string m_visitorData;
     std::string m_visionOsVisitorData;
     std::chrono::steady_clock::time_point m_visionOsVisitorAt{};
+    PoTokenProvider m_poTokenProvider;
     std::mutex m_subsScanMutex;
     std::mutex m_subsCacheMutex;
     Page m_cachedSubsPage;
