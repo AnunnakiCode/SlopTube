@@ -4,6 +4,7 @@
 #include "core/json/Json.hpp"
 #include "core/util/Result.hpp"
 
+#include <functional>
 #include <optional>
 #include <string_view>
 
@@ -19,7 +20,8 @@ namespace sloptube::innertube::parser {
 [[nodiscard]] Page mixQueue(json::Element root);
 
 [[nodiscard]] Storyboard storyboard(std::string_view spec);
-[[nodiscard]] Result<Player> player(json::Element root);
+[[nodiscard]] Result<Player> player(json::Element root,
+                                    const std::function<std::string(std::string_view)>& decipher = {});
 [[nodiscard]] Result<PlaybackTracking> playbackTracking(json::Element root);
 
 // Subtitle tracks listed by a `player` response; empty when the client is not given any.
