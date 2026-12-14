@@ -1041,9 +1041,9 @@ Item webVideo(Element node) {
         .title = text(node, "/title"),
         .channel = text(node, "/shortBylineText"),
         .thumbnail = lastThumbnail(node, "/thumbnail/thumbnails"),
+        .channelId = linkedChannel(node),
         .avatar = absoluteUrl(lastThumbnail(
             node, "/channelThumbnailSupportedRenderers/channelThumbnailWithLinkRenderer/thumbnail/thumbnails")),
-        .channelId = linkedChannel(node),
     };
     if (item.channel.empty()) {
         item.channel = text(node, "/ownerText");
@@ -1076,9 +1076,9 @@ Item contextVideo(Element node) {
         .title = text(node, "/headline"),
         .channel = text(node, "/shortBylineText"),
         .thumbnail = lastThumbnail(node, "/thumbnail/thumbnails"),
+        .channelId = linkedChannel(node),
         .avatar = absoluteUrl(lastThumbnail(
             node, "/channelThumbnail/channelThumbnailWithLinkRenderer/thumbnail/thumbnails")),
-        .channelId = linkedChannel(node),
     };
     item.badge = text(node, "/lengthText");
     json::forEachKey(node, "thumbnailOverlayTimeStatusRenderer", [&](Element overlay) {
