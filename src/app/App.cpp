@@ -865,7 +865,7 @@ void App::startPlayback(const std::string& videoId) {
     }
 
     m_tasks.run([this, id = videoId, cookies = m_youtubeCookies] {
-        auto player = m_api.player(id);
+        auto player = m_api.player(id, cookies);
 
         if (player && (!cookies.empty() || m_session.signedIn())) {
             if (auto tracking = m_api.playbackTracking(id, player->cpn, cookies)) {
