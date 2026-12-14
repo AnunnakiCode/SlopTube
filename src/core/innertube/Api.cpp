@@ -2261,106 +2261,160 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
         failures += "; ";
     }
 
+    // Fallback 1: ANDROID reel/reel_item_watch (BilaiTube approach for muxed formats).
     {
-        CipherManifest manifest;
-        auto makeDecipher = [&manifest]() {
-            return [&manifest](std::string_view sig) -> std::string {
-                if (manifest.ops.empty()) {
-                    return {};
-                }
-                return decipherWithOps(sig, manifest.ops);
-            };
+        const auto& android = clientProfile(ClientKind::Android);
+        std::string androidVisitor;
+        {
+            const std::scoped_lock lock(m_visitorMutex);
+            androidVisitor = !m_visitorData.empty() ? m_visitorData : m_visionOsVisitorData;
+        }
+        auto body = openBody();
+        body.beginObject("playerRequest")
+            .field("videoId", videoId)
+            .field("cpn", cpn)
+            .field("contentCheckOk", true)
+            .field("racyCheckOk", true)
+            .endObject()
+            .field("disablePlayerResponse", false)
+            .beginObject("context")
+            .beginObject("client")
+            .field("clientName", android.name)
+            .field("clientVersion", android.version)
+            .field("osName", android.osName)
+            .field("osVersion", android.osVersion)
+            .field("androidSdkVersion", std::int64_t{android.androidSdkVersion})
+            .field("hl", m_locale.language)
+            .field("gl", m_locale.region);
+        if (!androidVisitor.empty()) {
+            body.field("visitorData", androidVisitor);
+        }
+        body.endObject().endObject().endObject();
+
+        std::vector<std::string> headers{
+            std::string(http::kJsonContentType),
+            "User-Agent: " + userAgent(ClientKind::Android),
+            "X-Goog-Api-Format-Version: 2",
         };
-
-        // 1. Signed-in Watch Page HTML (ytInitialPlayerResponse) when web cookies are present.
-        if (!youtubeCookies.empty()) {
-            constexpr std::string_view kWebUa =
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
-            http::Request watchReq{
-                .method = http::Method::Get,
-                .url = "https://www.youtube.com/watch?v=" + std::string(videoId) +
-                       "&bpctr=9999999999&has_verified=1",
-                .headers = {
-                    "User-Agent: " + std::string(kWebUa),
-                    "Accept-Language: " + m_locale.language + ";q=0.9,en;q=0.8",
-                    "Cookie: " + std::string(youtubeCookies),
-                },
-                .retryOnStall = true,
-            };
-            if (auto watchResp = m_http.send(watchReq); watchResp && watchResp->ok()) {
-                std::string watchJsUrl;
-                constexpr std::string_view kJsKey = "\"jsUrl\":\"";
-                if (const auto jp = watchResp->body.find(kJsKey); jp != std::string::npos) {
-                    const auto jsStart = jp + kJsKey.size();
-                    if (const auto jsEnd = watchResp->body.find('"', jsStart);
-                        jsEnd != std::string::npos) {
-                        watchJsUrl = watchResp->body.substr(jsStart, jsEnd - jsStart);
-                    }
-                }
-                manifest = ensureCipherManifest(videoId, watchJsUrl);
-                const auto decipher = makeDecipher();
-
-                const auto playerJson = extractInitialPlayerResponse(watchResp->body);
-                if (!playerJson.empty()) {
-                    std::string playerDoc(playerJson);
-                    if (auto root = json::parse(playerDoc)) {
-                        if (auto parsed = parser::player(*root, decipher)) {
-                            parsed->cpn = cpn;
-                            return parsed;
-                        } else {
-                            int fmtCount = 0;
-                            int adpCount = 0;
-                            int sigCount = 0;
-                            int urlCount = 0;
-                            int hlsFlag = 0;
-                            json::Element sd;
-                            if (!(*root)["streamingData"].get(sd)) {
-                                hlsFlag = json::string(sd, "/hlsManifestUrl").empty() ? 0 : 1;
-                                for (const char* k : {"formats", "adaptiveFormats"}) {
-                                    simdjson::dom::array arr;
-                                    if (!sd[k].get_array().get(arr)) {
-                                        for (const auto item : arr) {
-                                            if (k[0] == 'f') ++fmtCount;
-                                            else ++adpCount;
-                                            if (!json::string(item, "/url").empty()) ++urlCount;
-                                            if (!json::string(item, "/signatureCipher").empty() ||
-                                                !json::string(item, "/cipher").empty()) {
-                                                ++sigCount;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            failures += "WATCH_WEB: ";
-                            failures += parsed.error().message;
-                            failures += " (sts=" + manifest.signatureTimestamp +
-                                        ",ops=" + std::to_string(manifest.ops.size()) +
-                                        ",fmt=" + std::to_string(fmtCount) +
-                                        ",adp=" + std::to_string(adpCount) +
-                                        ",url=" + std::to_string(urlCount) +
-                                        ",sig=" + std::to_string(sigCount) +
-                                        ",hls=" + std::to_string(hlsFlag) + "); ";
-                        }
+        if (!androidVisitor.empty()) {
+            headers.push_back("X-Goog-Visitor-Id: " + androidVisitor);
+        }
+        http::Request req{
+            .method = http::Method::Post,
+            .url = "https://youtubei.googleapis.com/youtubei/v1/reel/reel_item_watch" +
+                   std::string(kQuery),
+            .headers = std::move(headers),
+            .body = body.take(),
+            .retryOnStall = true,
+        };
+        if (auto resp = m_http.send(req); resp && resp->ok()) {
+            if (auto root = json::parse(resp->body)) {
+                json::Element pr;
+                if (!(*root)["playerResponse"].get(pr)) {
+                    if (auto parsed = parser::player(pr)) {
+                        parsed->cpn = cpn;
+                        return parsed;
                     } else {
-                        failures += "WATCH_WEB: json parse error; ";
+                        failures += "ANDROID_REEL: ";
+                        failures += parsed.error().message;
+                        failures += "; ";
                     }
                 } else {
-                    failures += "WATCH_WEB: no ytInitialPlayerResponse; ";
+                    failures += "ANDROID_REEL: no playerResponse; ";
+                }
+            }
+        } else {
+            failures += "ANDROID_REEL: HTTP ";
+            failures += resp ? std::to_string(resp->status) : resp.error().message;
+            failures += "; ";
+        }
+    }
+
+    // Fallback 2: TV_SAMSUNG (TVHTML5 5.20260707 Tizen) + TVHTML5 OAuth with signatureTimestamp.
+    {
+        auto manifest = ensureCipherManifest(videoId);
+        if (manifest.signatureTimestamp.empty()) {
+            if (auto tvSts = tvSignatureTimestamp(m_http)) {
+                manifest.signatureTimestamp = *tvSts;
+            }
+        }
+        const auto decipher = [&manifest](std::string_view sig) -> std::string {
+            if (manifest.ops.empty()) {
+                return {};
+            }
+            return decipherWithOps(sig, manifest.ops);
+        };
+
+        {
+            auto body = openBody();
+            body.field("videoId", videoId)
+                .field("cpn", cpn)
+                .field("contentCheckOk", true)
+                .field("racyCheckOk", true)
+                .beginObject("playbackContext")
+                .beginObject("contentPlaybackContext")
+                .field("html5Preference", "HTML5_PREF_WANTS");
+            if (!manifest.signatureTimestamp.empty()) {
+                body.field("signatureTimestamp", std::stoll(manifest.signatureTimestamp));
+            }
+            body.endObject()
+                .endObject()
+                .beginObject("context")
+                .beginObject("client")
+                .field("clientName", "TVHTML5")
+                .field("clientVersion", "5.20260707")
+                .field("deviceMake", "Samsung")
+                .field("deviceModel", "UKS9800")
+                .field("osName", "Tizen")
+                .field("osVersion", "2.4.0")
+                .field("utcOffsetMinutes", std::int64_t{0})
+                .field("timeZone", "UTC")
+                .field("hl", m_locale.language)
+                .field("gl", m_locale.region)
+                .endObject()
+                .endObject()
+                .endObject();
+
+            std::vector<std::string> headers{
+                std::string(http::kJsonContentType),
+                "User-Agent: Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 "
+                "(KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+                "X-YouTube-Client-Name: 7",
+                "X-YouTube-Client-Version: 5.20260707",
+                "Origin: https://www.youtube.com",
+                "Referer: https://www.youtube.com/tv",
+            };
+            if (m_session.signedIn()) {
+                if (auto auth = m_session.authorization()) {
+                    headers.push_back("Authorization: " + *auth);
+                }
+            }
+            http::Request req{
+                .method = http::Method::Post,
+                .url = std::string(kBaseUrl) + "player" + std::string(kQuery),
+                .headers = std::move(headers),
+                .body = body.take(),
+                .retryOnStall = true,
+            };
+            if (auto resp = m_http.send(req); resp && resp->ok()) {
+                if (auto root = json::parse(resp->body)) {
+                    if (auto parsed = parser::player(*root, decipher)) {
+                        parsed->cpn = cpn;
+                        return parsed;
+                    } else {
+                        failures += "TV_SAMSUNG: ";
+                        failures += parsed.error().message;
+                        failures += "; ";
+                    }
                 }
             } else {
-                failures += "WATCH_WEB: HTTP ";
-                failures += watchResp ? std::to_string(watchResp->status) : watchResp.error().message;
+                failures += "TV_SAMSUNG: HTTP ";
+                failures += resp ? std::to_string(resp->status) : resp.error().message;
                 failures += "; ";
             }
         }
 
-        // 2. TVHTML5 with OAuth.
         if (m_session.signedIn()) {
-            if (manifest.signatureTimestamp.empty()) {
-                manifest = ensureCipherManifest(videoId);
-            }
-            const auto decipher = makeDecipher();
             auto body = openBody();
             body.field("videoId", videoId)
                 .field("cpn", cpn)
