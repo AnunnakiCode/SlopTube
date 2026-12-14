@@ -1334,9 +1334,6 @@ Result<Watch> Api::watch(std::string_view videoId) {
         root = attempt(kMetadataClient);
     }
     if (!root) {
-        root = attempt(ClientKind::Mweb);
-    }
-    if (!root) {
         return std::unexpected(root.error());
     }
     return parser::watch(*root);
@@ -1365,9 +1362,6 @@ Result<Channel> Api::channel(std::string_view channelId) {
             m_visitorData.clear();
         }
         root = attempt(kMetadataClient);
-    }
-    if (!root) {
-        root = attempt(ClientKind::Mweb);
     }
     if (!root) {
         return std::unexpected(root.error());
@@ -2384,7 +2378,7 @@ std::string Api::fetchVisionOsVisitorData() {
 
     http::Request request{
         .method = http::Method::Post,
-        .url = std::string(kBaseUrl) + "visitor_id" + std::string(kQuery),
+        .url = "https://youtubei.googleapis.com/youtubei/v1/visitor_id" + std::string(kQuery),
         .headers =
             {
                 std::string(http::kJsonContentType),
@@ -2464,8 +2458,9 @@ Result<json::Element> Api::post(Endpoint endpoint, ClientKind client, json::Writ
 
     http::Request request{
         .method = http::Method::Post,
-        .url = std::string(kBaseUrl) + std::string(kEndpointPaths[std::to_underlying(endpoint)]) +
-               std::string(kQuery),
+        .url = std::string(client == ClientKind::VisionOs ? "https://youtubei.googleapis.com/youtubei/v1/"
+                                                        : kBaseUrl) +
+               std::string(kEndpointPaths[std::to_underlying(endpoint)]) + std::string(kQuery),
         .headers = std::move(headers),
         .body = body.take(),
         .retryOnStall = isRead(endpoint),
