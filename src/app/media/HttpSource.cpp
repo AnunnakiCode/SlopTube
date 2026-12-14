@@ -201,6 +201,22 @@ std::vector<std::string> streamHeadersForUrl(std::string_view url) {
         return {"User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) "
                 "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"};
     }
+    if (url.find("c=MWEB") != std::string_view::npos) {
+        return {
+            "User-Agent: Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+            "Origin: https://www.youtube.com",
+            "Referer: https://www.youtube.com/",
+        };
+    }
+    if (url.find("c=WEB") != std::string_view::npos) {
+        return {
+            "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "Origin: https://www.youtube.com",
+            "Referer: https://www.youtube.com/",
+        };
+    }
     return {};
 }
 
