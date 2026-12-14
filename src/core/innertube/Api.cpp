@@ -2433,11 +2433,10 @@ std::string Api::fetchVisionOsVisitorData() {
     if (!swResp) {
         return {};
     }
-    std::string_view swBody(swResp->body);
-    if (swBody.starts_with(")]}'")) {
-        swBody.remove_prefix(4);
+    if (swResp->body.starts_with(")]}'")) {
+        swResp->body.erase(0, 4);
     }
-    auto swRoot = json::parse(swBody);
+    auto swRoot = json::parse(swResp->body);
     if (!swRoot) {
         return {};
     }
