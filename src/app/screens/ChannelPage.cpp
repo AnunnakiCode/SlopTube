@@ -369,9 +369,14 @@ void App::drawChannel(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
         const auto& feed = tabFeed;
         // Tab pages do not name the channel they list; it is this one.
         for (auto& item : feed->page.items) {
-            if (item.channel.empty() && item.kind != innertube::ItemKind::Playlist) {
-                item.channel = page->channel.summary.name;
-                item.channelId = page->channel.summary.id;
+            if (item.kind != innertube::ItemKind::Playlist) {
+                if (item.channel.empty()) {
+                    item.channel = page->channel.summary.name;
+                    item.channelId = page->channel.summary.id;
+                }
+                if (item.avatar.empty()) {
+                    item.avatar = page->channel.summary.avatar;
+                }
             }
         }
         const ListHeader header{
