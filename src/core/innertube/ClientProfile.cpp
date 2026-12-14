@@ -28,13 +28,13 @@ constexpr std::array kProfiles{
         .kind = ClientKind::Android,
         .name = "ANDROID",
         .id = 3,
-        .version = "21.42.243",
+        .version = "21.26.364",
         .userAgentFormat = "com.google.android.youtube/{version} (Linux; U; Android {os}) gzip",
         .deviceMake = {},
         .deviceModel = {},
         .osName = "Android",
-        .osVersion = "15",
-        .androidSdkVersion = 35,
+        .osVersion = "11",
+        .androidSdkVersion = 30,
         .acceptsOAuth = false,
     },
     ClientProfile{
@@ -72,12 +72,12 @@ constexpr std::array kProfiles{
         .id = 101,
         .version = "1.02",
         .userAgentFormat =
-            "com.google.visionos.youtube/{version}(RealityDevice14,1; U; CPU visionOS "
-            "25_6_0 like Mac OS X; GB)",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 "
+            "(KHTML, like Gecko) Version/26.0 Safari/605.1.15",
         .deviceMake = "Apple",
-        .deviceModel = "RealityDevice14,1",
+        .deviceModel = "RealityDevice17,1",
         .osName = "visionOS",
-        .osVersion = "25.6.0.23O471",
+        .osVersion = "26.5.23O471",
         .androidSdkVersion = 0,
         .acceptsOAuth = false,
     },
