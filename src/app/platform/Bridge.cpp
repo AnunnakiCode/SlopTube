@@ -20,6 +20,9 @@ std::function<void(BridgeEvent)> g_handler; // Under g_mutex.
 std::vector<BridgeEvent> g_pending;         // Under g_mutex: sent before a handler was set.
 std::function<void(std::string)> g_youtubeCookiesHandler;
 std::string g_pendingYouTubeCookies;
+JavaVM* g_poTokenVm = nullptr;
+jclass g_poTokenClass = nullptr;
+jmethodID g_poTokenMintMethod = nullptr;
 
 void dispatchLocked(BridgeEvent event);
 
@@ -240,6 +243,50 @@ std::string nativeString(JNIEnv* env, jstring text) {
 
 // Called when SlopTubeActivity or UploadsJob loads the library, with their class loader, so the
 // bridge classes are found here (FindClass on native threads only sees the system's classes).
+std::pair<std::string, std::string> mintPoToken(std::string_view sessionId,
+                                                std::string_view videoId) {
+    if (g_poTokenVm == nullptr || g_poTokenClass == nullptr || g_poTokenMintMethod == nullptr) {
+        return {};
+    }
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    if (g_poTokenVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (g_poTokenVm->AttachCurrentThread(&env, nullptr) != JNI_OK || env == nullptr) {
+            return {};
+        }
+        attached = true;
+    }
+    std::pair<std::string, std::string> out;
+    guarded("mintPoToken", [&] {
+        jstring jSession = javaString(env, sessionId);
+        jstring jVideo = javaString(env, videoId);
+        auto arr = static_cast<jobjectArray>(env->CallStaticObjectMethod(
+            g_poTokenClass, g_poTokenMintMethod, jSession, jVideo));
+        env->DeleteLocalRef(jSession);
+        env->DeleteLocalRef(jVideo);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            return;
+        }
+        if (arr != nullptr) {
+            const jsize len = env->GetArrayLength(arr);
+            if (len >= 2) {
+                auto s0 = static_cast<jstring>(env->GetObjectArrayElement(arr, 0));
+                auto s1 = static_cast<jstring>(env->GetObjectArrayElement(arr, 1));
+                out.first = nativeString(env, s0);
+                out.second = nativeString(env, s1);
+                if (s0 != nullptr) env->DeleteLocalRef(s0);
+                if (s1 != nullptr) env->DeleteLocalRef(s1);
+            }
+            env->DeleteLocalRef(arr);
+        }
+    });
+    if (attached) {
+        g_poTokenVm->DetachCurrentThread();
+    }
+    return out;
+}
+
 extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     using namespace sloptube::app;
     JNIEnv* env = nullptr;
@@ -272,5 +319,19 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     registerNatives(env, "SlopTubeActivity", activity);
     registerNatives(env, "PlaybackService", service);
     registerNatives(env, "UploadsJob", job);
+    g_poTokenVm = vm;
+    if (jclass cls = env->FindClass(className("PoTokenMinter").c_str()); cls != nullptr) {
+        g_poTokenClass = static_cast<jclass>(env->NewGlobalRef(cls));
+        g_poTokenMintMethod = env->GetStaticMethodID(
+            g_poTokenClass, "mintPair",
+            "(Ljava/lang/String;Ljava/lang/String;)[Ljava/lang/String;");
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            g_poTokenMintMethod = nullptr;
+        }
+        env->DeleteLocalRef(cls);
+    } else {
+        env->ExceptionClear();
+    }
     return JNI_VERSION_1_6;
 }
