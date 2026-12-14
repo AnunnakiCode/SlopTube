@@ -134,7 +134,9 @@ float App::drawWatchHeader(Frame& frame, ImVec2 origin, float width) {
             if (std::string_view(m_watch.error).starts_with("player: ")) {
                 errText = std::string_view(m_watch.error).substr(8);
             }
-            c.line({x, y}, textWidth, theme::kCaptionSize, theme::kTextSecondary, errText);
+            const float errH = c.paragraph({x, y}, textWidth, theme::kCaptionSize,
+                                           theme::kTextSecondary, errText, 4);
+            y += std::max(0.0f, errH - c.lineHeight(theme::kCaptionSize));
         } else if (info) {
             segment(medium, theme::kTextPrimary, info->channel.handle);
             if (info->likesAllowed && !info->likes.empty()) {
