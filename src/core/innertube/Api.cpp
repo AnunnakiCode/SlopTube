@@ -2525,17 +2525,20 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
             return {};
         };
-        const auto deobfuscateN = [this, &manifest](Player& p) {
+        const auto deobfuscateN = [this, &manifest](Player& p) -> std::string {
             if (manifest.playerId.empty()) {
-                return;
+                return "no-pid";
             }
             std::string cachedOldN;
             std::string cachedNewN;
+            int totalN = 0;
+            int replacedN = 0;
             for (auto& fmt : p.formats) {
                 const auto rawOldN = extractNParam(fmt.url);
                 if (rawOldN.empty()) {
                     continue;
                 }
+                ++totalN;
                 const auto decodedInput = urlDecodeSimple(rawOldN);
                 if (decodedInput != cachedOldN) {
                     cachedOldN = decodedInput;
@@ -2543,8 +2546,11 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 }
                 if (!cachedNewN.empty()) {
                     replaceNParam(fmt.url, rawOldN, cachedNewN);
+                    ++replacedN;
                 }
             }
+            return "pid=" + manifest.playerId + ",n=" + std::to_string(replacedN) + "/" +
+                   std::to_string(totalN);
         };
 
         auto tryTvSamsung = [&](bool withOAuth, const char* tag) -> Result<Player> {
@@ -2622,7 +2628,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 return fail("tv");
             }
             parsed->cpn = cpn;
-            deobfuscateN(*parsed);
+            const std::string nStat = deobfuscateN(*parsed);
             long streamStatus = 0;
             bool streamOk = false;
             if (!parsed->formats.empty()) {
@@ -2633,8 +2639,6 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         .headers = {
                             "User-Agent: Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) "
                             "AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
-                            "Origin: https://www.youtube.com",
-                            "Referer: https://www.youtube.com/tv",
                         },
                     })) {
                     streamStatus = probe->status;
@@ -2644,7 +2648,8 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             if (streamOk) {
                 return parsed;
             }
-            failures += std::string(tag) + ": stream HTTP " + std::to_string(streamStatus) + "; ";
+            failures += std::string(tag) + ": stream HTTP " + std::to_string(streamStatus) +
+                        " (" + nStat + "); ";
             return fail("tv");
         };
 
@@ -2659,11 +2664,6 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
 
         if (!youtubeCookies.empty()) {
             const auto& mweb = clientProfile(ClientKind::Mweb);
-            std::string visitor;
-            {
-                const std::scoped_lock lock(m_visitorMutex);
-                visitor = !m_visionOsVisitorData.empty() ? m_visionOsVisitorData : m_visitorData;
-            }
             auto body = openBody();
             body.field("videoId", videoId)
                 .field("cpn", cpn)
@@ -2680,12 +2680,12 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .beginObject("client")
                 .field("clientName", mweb.name)
                 .field("clientVersion", mweb.version)
+                .field("osName", "Android")
+                .field("osVersion", mweb.osVersion)
+                .field("platform", "MOBILE")
                 .field("hl", m_locale.language)
-                .field("gl", m_locale.region);
-            if (!visitor.empty()) {
-                body.field("visitorData", visitor);
-            }
-            body.endObject()
+                .field("gl", m_locale.region)
+                .endObject()
                 .endObject()
                 .endObject();
 
@@ -2695,14 +2695,12 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 "X-YouTube-Client-Name: " + std::to_string(mweb.id),
                 "X-YouTube-Client-Version: " + std::string(mweb.version),
                 "Cookie: " + std::string(youtubeCookies),
-                "Origin: https://www.youtube.com",
-                "X-Origin: https://www.youtube.com",
-                "Referer: https://www.youtube.com/",
+                "Origin: https://m.youtube.com",
+                "X-Origin: https://m.youtube.com",
+                "Referer: https://m.youtube.com/",
             };
-            if (!visitor.empty()) {
-                headers.push_back("X-Goog-Visitor-Id: " + visitor);
-            }
-            if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
+            if (const auto auth = sapisidAuthorization(youtubeCookies, "https://m.youtube.com");
+                !auth.empty()) {
                 headers.push_back("Authorization: " + auth);
             }
             http::Request req{
