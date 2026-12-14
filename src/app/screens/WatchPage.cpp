@@ -130,8 +130,11 @@ float App::drawWatchHeader(Frame& frame, ImVec2 origin, float width) {
             x += segmentWidth + spacing;
         };
         if (!m_watch.error.empty()) {
-            c.line({x, y}, textWidth, theme::kCaptionSize, theme::kTextSecondary,
-                   friendlyError(m_watch.error));
+            std::string_view errText = friendlyError(m_watch.error);
+            if (std::string_view(m_watch.error).starts_with("player: ")) {
+                errText = std::string_view(m_watch.error).substr(8);
+            }
+            c.line({x, y}, textWidth, theme::kCaptionSize, theme::kTextSecondary, errText);
         } else if (info) {
             segment(medium, theme::kTextPrimary, info->channel.handle);
             if (info->likesAllowed && !info->likes.empty()) {
