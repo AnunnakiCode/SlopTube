@@ -2632,8 +2632,10 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             std::string(livingRoomPotId.empty() ? ",no-lr" : ",lr");
         auto manifest = ensureCipherManifest(videoId);
         std::string tvStsValue = manifest.signatureTimestamp;
-        if (auto tvSts = tvSignatureTimestamp(m_http); tvSts && !tvSts->empty()) {
-            tvStsValue = *tvSts;
+        if (tvStsValue.empty()) {
+            if (auto tvSts = tvSignatureTimestamp(m_http); tvSts && !tvSts->empty()) {
+                tvStsValue = *tvSts;
+            }
         }
         const auto jsDecodeCached = [this, &manifest](std::string_view paramType,
                                                       std::string_view value) -> std::string {
@@ -2727,24 +2729,13 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .field("clientName", "TVHTML5")
                 .field("clientVersion", "5.20260707")
                 .field("deviceMake", "Samsung")
-                .field("deviceModel", "SmartTV")
+                .field("deviceModel", "UKS9800")
                 .field("osName", "Tizen")
-                .field("osVersion", "4.0.0.2")
-                .field("platform", "TV")
-                .field("originalUrl", "https://www.youtube.com/tv")
-                .field("theme", "CLASSIC")
-                .field("playerType", "UNIPLAYER")
-                .field("browserName", "SamsungBrowser")
-                .field("browserVersion", "9.2")
+                .field("osVersion", "2.4.0")
                 .field("utcOffsetMinutes", std::int64_t{0})
                 .field("timeZone", "UTC")
                 .field("hl", m_locale.language)
                 .field("gl", m_locale.region);
-            if (!livingRoomPotId.empty()) {
-                body.beginObject("tvAppInfo")
-                    .field("livingRoomPoTokenId", livingRoomPotId)
-                    .endObject();
-            }
             if (!sessionVisitor.empty()) {
                 body.field("visitorData", sessionVisitor);
             }
@@ -2759,8 +2750,8 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
 
             std::vector<std::string> headers{
                 std::string(http::kJsonContentType),
-                "User-Agent: Mozilla/5.0(SMART-TV; Linux; Tizen 4.0.0.2) AppleWebkit/605.1.15 "
-                "(KHTML, like Gecko) SamsungBrowser/9.2 TV Safari/605.1.15",
+                "User-Agent: Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 "
+                "(KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
                 "X-YouTube-Client-Name: 7",
                 "X-YouTube-Client-Version: 5.20260707",
                 "Origin: https://www.youtube.com",
@@ -2782,7 +2773,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
             http::Request req{
                 .method = http::Method::Post,
-                .url = "https://www.youtube.com/youtubei/v1/player" + std::string(kQuery),
+                .url = "https://m.youtube.com/youtubei/v1/player" + std::string(kQuery),
                 .headers = std::move(headers),
                 .body = body.take(),
                 .retryOnStall = true,
@@ -2813,8 +2804,8 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             parsed->cpn = cpn;
             const std::string nStat = deobfuscateN(*parsed);
             const std::vector<std::string> tvStreamHeaders{
-                "User-Agent: Mozilla/5.0(SMART-TV; Linux; Tizen 4.0.0.2) AppleWebkit/605.1.15 "
-                "(KHTML, like Gecko) SamsungBrowser/9.2 TV Safari/605.1.15",
+                "User-Agent: Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) "
+                "AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
                 "Origin: https://www.youtube.com",
                 "Referer: https://www.youtube.com/tv",
             };
