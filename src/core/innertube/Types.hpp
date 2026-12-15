@@ -208,6 +208,7 @@ struct VideoDetails {
     std::string description;
     std::string publishDate;
     bool live = false; // Broadcasting now: no duration, streams are segments of the live edge.
+    std::string debugInfo;
 };
 
 // Seek previews: sprite sheets of frames sampled through the video, at several sizes.
@@ -233,7 +234,6 @@ struct Player {
     std::string watchtimeTrackingUrl;
     std::string atrUrl;
     std::string cpn;
-    std::string debugInfo;
 };
 
 struct PlaybackTracking {
