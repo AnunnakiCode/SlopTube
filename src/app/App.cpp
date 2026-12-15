@@ -202,6 +202,10 @@ App::App(android_app* native)
         auto [playerTok, streamTok] = mintPoToken(sessionId, videoId);
         return innertube::Api::PoTokenPair{std::move(playerTok), std::move(streamTok)};
     });
+    m_api.setJsCipherDecoder([](std::string_view playerUrl, std::string_view playerJs,
+                                std::string_view paramType, std::string_view value) {
+        return decodePlayerParam(playerUrl, playerJs, paramType, value);
+    });
     applyScale();
     // Glyphs are rasterised on demand at any size, so the fonts follow later scale changes.
     m_fonts = loadFonts(*io.Fonts, theme::kTitleSize * m_density, m_platform.locale().language,
