@@ -10,13 +10,13 @@ namespace sloptube::app::media {
 namespace {
 
 // Large enough to amortise request latency (the CDN caps ranges at 10 MB), small enough to start
-// playback quickly.
-constexpr std::int64_t kBlockSize = 256 * 1024;
+// playback and recover from seeks quickly.
+constexpr std::int64_t kBlockSize = 512 * 1024;
 // Media time buffered ahead of the read position, bounded in blocks to cap memory use.
 constexpr std::int64_t kReadAheadSeconds = 30;
 constexpr std::int64_t kMinReadAheadBlocks = 4;
-constexpr std::int64_t kMaxReadAheadBlocks = 32;
-constexpr std::int64_t kKeepBehindBlocks = 2;
+constexpr std::int64_t kMaxReadAheadBlocks = 24;
+constexpr std::int64_t kKeepBehindBlocks = 8;
 constexpr int kFetchAttempts = 3;
 // Weight of the newest sample in the smoothed bandwidth.
 constexpr double kBandwidthSmoothing = 0.3;
@@ -64,20 +64,26 @@ HttpSource::HttpSource(const http::Client& http, std::string url, std::int64_t s
     });
     AMediaDataSource_setClose(m_dataSource, [](void*) {});
 
-    m_prefetcher = std::thread([this] {
-        if (!guarded("http source", [this] { prefetchLoop(); })) {
-            {
-                const std::scoped_lock lock(m_mutex);
-                m_failed = true; // Reads fail instead of waiting forever.
+    for (auto& prefetcher : m_prefetchers) {
+        prefetcher = std::thread([this] {
+            if (!guarded("http source", [this] { prefetchLoop(); })) {
+                {
+                    const std::scoped_lock lock(m_mutex);
+                    m_failed = true; // Reads fail instead of waiting forever.
+                }
+                m_changed.notify_all();
             }
-            m_changed.notify_all();
-        }
-    });
+        });
+    }
 }
 
 HttpSource::~HttpSource() {
     cancel();
-    m_prefetcher.join();
+    for (auto& prefetcher : m_prefetchers) {
+        if (prefetcher.joinable()) {
+            prefetcher.join();
+        }
+    }
     AMediaDataSource_delete(m_dataSource);
 }
 
@@ -147,8 +153,9 @@ void HttpSource::prefetchLoop() {
                     m_lastBlock >= 0 ? std::min(m_readBlock + readAheadBlocks(), m_lastBlock)
                                      : m_readBlock + readAheadBlocks();
                 for (std::int64_t index = m_readBlock; index <= last; ++index) {
-                    if (!m_blocks.contains(index)) {
+                    if (!m_blocks.contains(index) && !m_inFlight.contains(index)) {
                         wanted = index;
+                        m_inFlight.insert(index);
                         return true;
                     }
                 }
@@ -163,6 +170,7 @@ void HttpSource::prefetchLoop() {
         const bool ok = fetch(wanted, block);
         {
             const std::scoped_lock lock(m_mutex);
+            m_inFlight.erase(wanted);
             if (!ok) {
                 m_failed = true;
             } else {
