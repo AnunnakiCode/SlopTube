@@ -928,6 +928,13 @@ bool Player::buffering() const {
            m_session->audio.drained();
 }
 
+std::string Player::networkDebug() const {
+    return "net[st=" + std::to_string(m_network.lastStatus()) +
+           ",kbps=" + std::to_string(m_network.lastKbps()) +
+           ",blk=" + std::to_string(m_network.lastBlockIndex()) +
+           ",wait=" + std::to_string(m_network.waitingReads()) + "]";
+}
+
 std::int64_t Player::positionUs() const {
     if (!m_session) {
         return 0;
