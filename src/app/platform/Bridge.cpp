@@ -23,6 +23,7 @@ std::string g_pendingYouTubeCookies;
 JavaVM* g_poTokenVm = nullptr;
 jclass g_poTokenClass = nullptr;
 jmethodID g_poTokenMintMethod = nullptr;
+jmethodID g_playerJsDecodeMethod = nullptr;
 
 void dispatchLocked(BridgeEvent event);
 
@@ -283,6 +284,49 @@ std::pair<std::string, std::string> mintPoToken(std::string_view sessionId,
     return out;
 }
 
+std::string decodePlayerParam(std::string_view playerUrl,
+                              std::string_view playerJs,
+                              std::string_view paramType,
+                              std::string_view value) {
+    if (g_poTokenVm == nullptr || g_poTokenClass == nullptr ||
+        g_playerJsDecodeMethod == nullptr) {
+        return {};
+    }
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    if (g_poTokenVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (g_poTokenVm->AttachCurrentThread(&env, nullptr) != JNI_OK || env == nullptr) {
+            return {};
+        }
+        attached = true;
+    }
+    std::string out;
+    guarded("decodePlayerParam", [&] {
+        jstring jUrl = javaString(env, playerUrl);
+        jstring jJs = javaString(env, playerJs);
+        jstring jType = javaString(env, paramType);
+        jstring jVal = javaString(env, value);
+        auto jOut = static_cast<jstring>(env->CallStaticObjectMethod(
+            g_poTokenClass, g_playerJsDecodeMethod, jUrl, jJs, jType, jVal));
+        env->DeleteLocalRef(jUrl);
+        env->DeleteLocalRef(jJs);
+        env->DeleteLocalRef(jType);
+        env->DeleteLocalRef(jVal);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            return;
+        }
+        if (jOut != nullptr) {
+            out = nativeString(env, jOut);
+            env->DeleteLocalRef(jOut);
+        }
+    });
+    if (attached) {
+        g_poTokenVm->DetachCurrentThread();
+    }
+    return out;
+}
+
 } // namespace sloptube::app
 
 // Called when SlopTubeActivity or UploadsJob loads the library, with their class loader, so the
@@ -328,6 +372,13 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
         if (env->ExceptionCheck()) {
             env->ExceptionClear();
             g_poTokenMintMethod = nullptr;
+        }
+        g_playerJsDecodeMethod = env->GetStaticMethodID(
+            g_poTokenClass, "decodePlayerParam",
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            g_playerJsDecodeMethod = nullptr;
         }
         env->DeleteLocalRef(cls);
     } else {
