@@ -34,7 +34,7 @@ constexpr std::int64_t kLateDropUs = 150'000;   // Frames later than this are sk
 constexpr auto kIdleWait = 4ms;
 constexpr auto kPausedWait = 15ms;
 constexpr std::int32_t kReaderMaxImages = 4; // Codec working set plus one held by the UI.
-constexpr double kAudioBufferSeconds = 0.5;
+constexpr double kAudioBufferSeconds = 1.5;
 // The hardware decoders of the target phones top out at 1080p60.
 constexpr int kMaxDecodableLines = 1080;
 // A prepared quality switch further than this from the playback position seeks again.
