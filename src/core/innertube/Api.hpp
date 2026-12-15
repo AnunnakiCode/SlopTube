@@ -206,8 +206,12 @@ private:
     std::unordered_map<std::string, std::string> m_decodeCache;
     [[nodiscard]] std::string fetchVisionOsVisitorData();
     [[nodiscard]] std::string fetchSwJsVisitorData();
+    void ensureTvSessionData(std::string& visitorOut, std::string& livingRoomPotIdOut);
 
     std::string m_visitorData;
+    std::string m_tvVisitorData;
+    std::string m_livingRoomPoTokenId;
+    std::chrono::steady_clock::time_point m_tvSessionAt{};
     std::string m_visionOsVisitorData;
     std::chrono::steady_clock::time_point m_visionOsVisitorAt{};
     PoTokenProvider m_poTokenProvider;
