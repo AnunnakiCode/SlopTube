@@ -2386,6 +2386,33 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
     }
 
     std::string failures;
+    std::optional<Player> bestFallback;
+    const auto hasHdFormats = [](const Player& p) -> bool {
+        return p.formats.size() > 2 ||
+               std::ranges::any_of(p.formats, [](const Format& f) { return f.height > 360; });
+    };
+    const auto probeStream = [this](const Player& p,
+                                    const std::vector<std::string>& hdrs,
+                                    long& statusOut) -> bool {
+        if (p.formats.empty()) {
+            statusOut = 0;
+            return false;
+        }
+        const auto& firstFmt = p.formats.front();
+        const std::string_view probeRange =
+            firstFmt.contentLength > 2097152
+                ? "2097152-2097153"
+                : (firstFmt.contentLength > 1048576 ? "1048576-1048577" : "0-1");
+        std::string probeUrl = firstFmt.url;
+        probeUrl += (probeUrl.find('?') == std::string::npos) ? "?range=" : "&range=";
+        probeUrl += probeRange;
+        if (auto probe = m_http.send({.url = probeUrl, .headers = hdrs})) {
+            statusOut = probe->status;
+            return probe->ok();
+        }
+        statusOut = 0;
+        return false;
+    };
 
     for (const auto client : playerFallbackOrder()) {
         if (client == ClientKind::VisionOs) {
@@ -2444,7 +2471,21 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
         }
         if (parsed) {
-            return parsed;
+            long streamStatus = 0;
+            if (probeStream(*parsed, {"User-Agent: " + userAgent(client)}, streamStatus)) {
+                if (hasHdFormats(*parsed)) {
+                    return parsed;
+                }
+                if (!bestFallback) {
+                    bestFallback = std::move(*parsed);
+                }
+                failures += clientProfile(client).name;
+                failures += ": 360p-only; ";
+            } else {
+                failures += clientProfile(client).name;
+                failures += ": stream HTTP " + std::to_string(streamStatus) + "; ";
+            }
+            continue;
         }
         failures += clientProfile(client).name;
         failures += ": ";
@@ -2526,7 +2567,13 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             }
                         }
                         if (streamOk) {
-                            return parsed;
+                            if (hasHdFormats(*parsed)) {
+                                return parsed;
+                            }
+                            if (!bestFallback) {
+                                bestFallback = std::move(*parsed);
+                            }
+                            failures += "ANDROID_REEL: 360p-only; ";
                         }
                         failures += "ANDROID_REEL: stream HTTP " + std::to_string(streamStatus) + "; ";
                     } else {
@@ -2568,7 +2615,6 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             poToken = m_poTokenProvider(sessionVisitor, videoId);
         }
         const std::string potTag = poToken.streamToken.empty() ? ",no-pot" : ",pot";
-        std::optional<Player> bestFallback;
         auto manifest = ensureCipherManifest(videoId);
         if (manifest.signatureTimestamp.empty()) {
             if (auto tvSts = tvSignatureTimestamp(m_http)) {
@@ -2924,6 +2970,8 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
 
             std::vector<std::string> webHeaders{
                 std::string(http::kJsonContentType),
+                "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
                 "Origin: https://www.youtube.com",
                 "Referer: https://www.youtube.com",
                 "X-Origin: https://www.youtube.com",
