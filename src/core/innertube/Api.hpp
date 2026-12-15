@@ -158,6 +158,8 @@ public:
     };
     struct CipherManifest {
         std::string playerId;
+        std::string playerUrl;
+        std::string playerJs;
         std::string signatureTimestamp;
         std::vector<CipherOp> ops;
     };
@@ -172,6 +174,11 @@ public:
     using PoTokenProvider = std::function<PoTokenPair(std::string_view sessionId,
                                                       std::string_view videoId)>;
     void setPoTokenProvider(PoTokenProvider provider) { m_poTokenProvider = std::move(provider); }
+    using JsCipherDecoder = std::function<std::string(std::string_view playerUrl,
+                                                      std::string_view playerJs,
+                                                      std::string_view paramType,
+                                                      std::string_view value)>;
+    void setJsCipherDecoder(JsCipherDecoder decoder) { m_jsCipherDecoder = std::move(decoder); }
 
 private:
     // Sends `body` (an open object holding the endpoint-specific fields) with the client context
@@ -204,6 +211,7 @@ private:
     std::string m_visionOsVisitorData;
     std::chrono::steady_clock::time_point m_visionOsVisitorAt{};
     PoTokenProvider m_poTokenProvider;
+    JsCipherDecoder m_jsCipherDecoder;
     std::mutex m_subsScanMutex;
     std::mutex m_subsCacheMutex;
     Page m_cachedSubsPage;
