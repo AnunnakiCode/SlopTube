@@ -64,26 +64,20 @@ HttpSource::HttpSource(const http::Client& http, std::string url, std::int64_t s
     });
     AMediaDataSource_setClose(m_dataSource, [](void*) {});
 
-    for (auto& prefetcher : m_prefetchers) {
-        prefetcher = std::thread([this] {
-            if (!guarded("http source", [this] { prefetchLoop(); })) {
-                {
-                    const std::scoped_lock lock(m_mutex);
-                    m_failed = true; // Reads fail instead of waiting forever.
-                }
-                m_changed.notify_all();
+    m_prefetcher = std::thread([this] {
+        if (!guarded("http source", [this] { prefetchLoop(); })) {
+            {
+                const std::scoped_lock lock(m_mutex);
+                m_failed = true; // Reads fail instead of waiting forever.
             }
-        });
-    }
+            m_changed.notify_all();
+        }
+    });
 }
 
 HttpSource::~HttpSource() {
     cancel();
-    for (auto& prefetcher : m_prefetchers) {
-        if (prefetcher.joinable()) {
-            prefetcher.join();
-        }
-    }
+    m_prefetcher.join();
     AMediaDataSource_delete(m_dataSource);
 }
 
@@ -153,9 +147,8 @@ void HttpSource::prefetchLoop() {
                     m_lastBlock >= 0 ? std::min(m_readBlock + readAheadBlocks(), m_lastBlock)
                                      : m_readBlock + readAheadBlocks();
                 for (std::int64_t index = m_readBlock; index <= last; ++index) {
-                    if (!m_blocks.contains(index) && !m_inFlight.contains(index)) {
+                    if (!m_blocks.contains(index)) {
                         wanted = index;
-                        m_inFlight.insert(index);
                         return true;
                     }
                 }
@@ -170,7 +163,6 @@ void HttpSource::prefetchLoop() {
         const bool ok = fetch(wanted, block);
         {
             const std::scoped_lock lock(m_mutex);
-            m_inFlight.erase(wanted);
             if (!ok) {
                 m_failed = true;
             } else {
@@ -199,8 +191,8 @@ std::vector<std::string> streamHeadersForUrl(std::string_view url) {
     }
     if (url.find("c=TVHTML5") != std::string_view::npos) {
         return {
-            "User-Agent: Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 "
-            "(KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+            "User-Agent: Mozilla/5.0(SMART-TV; Linux; Tizen 4.0.0.2) AppleWebkit/605.1.15 "
+            "(KHTML, like Gecko) SamsungBrowser/9.2 TV Safari/605.1.15",
             "Origin: https://www.youtube.com",
             "Referer: https://www.youtube.com/tv",
         };
@@ -239,7 +231,8 @@ bool HttpSource::fetch(std::int64_t index, Block& out) const {
 
     for (int attempt = 0; attempt < kFetchAttempts && !m_cancelled; ++attempt) {
         const auto start = std::chrono::steady_clock::now();
-        auto response = m_http.send({.url = url, .headers = headers, .cancelled = &m_cancelled});
+        auto response = m_http.send(
+            {.url = url, .headers = headers, .retryOnStall = true, .cancelled = &m_cancelled});
         if (response && response->ok()) {
             out = std::move(response->body);
             // Short blocks measure latency, and local files are not the network.
