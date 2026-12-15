@@ -27,12 +27,19 @@ public:
 
     // Whether a demuxer is waiting for data that has not arrived yet.
     [[nodiscard]] bool starved() const { return m_waitingReads > 0; }
+    [[nodiscard]] long lastStatus() const { return m_lastStatus.load(); }
+    [[nodiscard]] std::int64_t lastKbps() const { return m_lastKbps.load(); }
+    [[nodiscard]] std::int64_t lastBlockIndex() const { return m_lastBlockIndex.load(); }
+    [[nodiscard]] int waitingReads() const { return m_waitingReads.load(); }
 
 private:
     friend class HttpSource;
 
     std::atomic<std::int64_t> m_bandwidthBps = 0;
     std::atomic<int> m_waitingReads = 0;
+    std::atomic<long> m_lastStatus = 0;
+    std::atomic<std::int64_t> m_lastKbps = 0;
+    std::atomic<std::int64_t> m_lastBlockIndex = -1;
 };
 
 // A download feeding a demuxer, cancelled when the session it belongs to stops.
