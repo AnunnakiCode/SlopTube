@@ -2215,6 +2215,8 @@ Api::CipherManifest Api::ensureCipherManifest(std::string_view videoId,
     const std::string_view js(jsResp->body);
     CipherManifest manifest;
     manifest.playerId = ppPlayerId;
+    manifest.playerUrl = baseJsUrl;
+    manifest.playerJs = jsResp->body;
     if (manifest.playerId.empty()) {
         if (const auto pos = baseJsUrl.find("/s/player/"); pos != std::string::npos) {
             const auto idStart = pos + std::string_view("/s/player/").size();
@@ -2573,19 +2575,42 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 manifest.signatureTimestamp = *tvSts;
             }
         }
-        const auto decipher = [this, &manifest](std::string_view sig) -> std::string {
+        const auto jsDecodeCached = [this, &manifest](std::string_view paramType,
+                                                      std::string_view value) -> std::string {
+            if (!m_jsCipherDecoder || manifest.playerJs.empty() || value.empty()) {
+                return {};
+            }
+            const std::string keyId = !manifest.playerId.empty() ? manifest.playerId : manifest.playerUrl;
+            const std::string cacheKey = keyId + ":" + std::string(paramType) + ":" + std::string(value);
+            {
+                const std::scoped_lock lock(m_cipherMutex);
+                if (const auto it = m_decodeCache.find(cacheKey); it != m_decodeCache.end()) {
+                    return it->second;
+                }
+            }
+            std::string decoded = m_jsCipherDecoder(manifest.playerUrl, manifest.playerJs, paramType, value);
+            if (!decoded.empty()) {
+                const std::scoped_lock lock(m_cipherMutex);
+                m_decodeCache.emplace(cacheKey, decoded);
+            }
+            return decoded;
+        };
+        const auto decipher = [this, &manifest, &jsDecodeCached](std::string_view sig) -> std::string {
             if (!manifest.ops.empty()) {
                 if (auto out = decipherWithOps(sig, manifest.ops); !out.empty()) {
                     return out;
                 }
+            }
+            if (auto out = jsDecodeCached("sig", sig); !out.empty()) {
+                return out;
             }
             if (!manifest.playerId.empty()) {
                 return pipepipeDecode(manifest.playerId, "sig", sig);
             }
             return {};
         };
-        const auto deobfuscateN = [this, &manifest](Player& p) -> std::string {
-            if (manifest.playerId.empty()) {
+        const auto deobfuscateN = [this, &manifest, &jsDecodeCached](Player& p) -> std::string {
+            if (manifest.playerId.empty() && manifest.playerJs.empty()) {
                 return "no-pid";
             }
             std::string cachedOldN;
@@ -2601,7 +2626,10 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 const auto decodedInput = urlDecodeSimple(rawOldN);
                 if (decodedInput != cachedOldN) {
                     cachedOldN = decodedInput;
-                    cachedNewN = pipepipeDecode(manifest.playerId, "n", decodedInput);
+                    cachedNewN = jsDecodeCached("n", decodedInput);
+                    if (cachedNewN.empty() && !manifest.playerId.empty()) {
+                        cachedNewN = pipepipeDecode(manifest.playerId, "n", decodedInput);
+                    }
                 }
                 if (!cachedNewN.empty()) {
                     replaceNParam(fmt.url, rawOldN, cachedNewN);
@@ -2928,9 +2956,20 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         long streamStatus = 0;
                         bool streamOk = false;
                         if (!parsed->formats.empty()) {
-                            std::string probeUrl = parsed->formats.front().url;
-                            probeUrl += (probeUrl.find('?') == std::string::npos) ? "?range=0-1" : "&range=0-1";
-                            if (auto probe = m_http.send({.url = probeUrl})) {
+                            const auto& firstFmt = parsed->formats.front();
+                            const std::string_view probeRange =
+                                firstFmt.contentLength > 2097152 ? "2097152-2097153" : (firstFmt.contentLength > 1048576 ? "1048576-1048577" : "0-1");
+                            std::string probeUrl = firstFmt.url;
+                            probeUrl += (probeUrl.find('?') == std::string::npos) ? "?range=" : "&range=";
+                            probeUrl += probeRange;
+                            if (auto probe = m_http.send({
+                                    .url = probeUrl,
+                                    .headers = {
+                                        "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                                        "Origin: https://www.youtube.com",
+                                        "Referer: https://www.youtube.com/",
+                                    },
+                                })) {
                                 streamStatus = probe->status;
                                 streamOk = probe->ok();
                             }
