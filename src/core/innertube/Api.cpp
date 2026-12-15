@@ -2388,10 +2388,12 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
     std::string failures;
     std::optional<Player> bestFallback;
     bool bestFallbackHasPot = false;
-    const auto saveFallback = [&](Player&& p, bool hasPot) {
+    std::string bestFallbackTag;
+    const auto saveFallback = [&](Player&& p, bool hasPot, std::string tag) {
         if (!bestFallback || (hasPot && !bestFallbackHasPot)) {
             bestFallback = std::move(p);
             bestFallbackHasPot = hasPot;
+            bestFallbackTag = std::move(tag);
         }
     };
     const auto hasHdFormats = [](const Player& p) -> bool {
@@ -2483,7 +2485,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 if (hasHdFormats(*parsed)) {
                     return parsed;
                 }
-                saveFallback(std::move(*parsed), false);
+                saveFallback(std::move(*parsed), false, "NO_POT");
                 failures += clientProfile(client).name;
                 failures += ": 360p-only; ";
             } else {
@@ -2575,7 +2577,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             if (hasHdFormats(*parsed)) {
                                 return parsed;
                             }
-                            saveFallback(std::move(*parsed), false);
+                            saveFallback(std::move(*parsed), false, "NO_POT");
                             failures += "ANDROID_REEL: 360p-only; ";
                         }
                         failures += "ANDROID_REEL: stream HTTP " + std::to_string(streamStatus) + "; ";
@@ -2645,13 +2647,13 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             return decoded;
         };
         const auto decipher = [this, &manifest, &jsDecodeCached](std::string_view sig) -> std::string {
+            if (auto out = jsDecodeCached("sig", sig); !out.empty()) {
+                return out;
+            }
             if (!manifest.ops.empty()) {
                 if (auto out = decipherWithOps(sig, manifest.ops); !out.empty()) {
                     return out;
                 }
-            }
-            if (auto out = jsDecodeCached("sig", sig); !out.empty()) {
-                return out;
             }
             if (!manifest.playerId.empty()) {
                 return pipepipeDecode(manifest.playerId, "sig", sig);
@@ -2901,7 +2903,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             if (hasHd) {
                                 return parsed;
                             }
-                            saveFallback(std::move(*parsed), !poToken.streamToken.empty());
+                            saveFallback(std::move(*parsed), !poToken.streamToken.empty(), nStat + potTag);
                         }
                         failures += "MWEB: stream HTTP " + std::to_string(streamStatus) + " (" + nStat + potTag + "); ";
                     } else {
@@ -3029,7 +3031,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             if (hasHd) {
                                 return parsed;
                             }
-                            saveFallback(std::move(*parsed), !poToken.streamToken.empty());
+                            saveFallback(std::move(*parsed), !poToken.streamToken.empty(), nStat + potTag);
                         }
                         failures += "WEB_AUTH: stream HTTP " + std::to_string(streamStatus) +
                                     " (" + nStat + potTag + "); ";
@@ -3122,7 +3124,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             if (hasHdFormats(*parsed)) {
                                 return parsed;
                             }
-                            saveFallback(std::move(*parsed), !poToken.streamToken.empty());
+                            saveFallback(std::move(*parsed), !poToken.streamToken.empty(), nStat + potTag);
                         } else {
                             failures += "TV_COBALT: stream HTTP " + std::to_string(streamStatus) +
                                         " (" + nStat + potTag + "); ";
@@ -3146,6 +3148,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
         }
         if (bestFallback) {
+            bestFallback->debugInfo = "fb[" + bestFallbackTag + "]: " + failures;
             return std::move(*bestFallback);
         }
     }
