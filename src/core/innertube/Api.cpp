@@ -3148,7 +3148,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
         }
         if (bestFallback) {
-            bestFallback->debugInfo = "fb[" + bestFallbackTag + "]: " + failures;
+            bestFallback->details.debugInfo = "fb[" + bestFallbackTag + "]: " + failures;
             return std::move(*bestFallback);
         }
     }
