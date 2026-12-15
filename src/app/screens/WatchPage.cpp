@@ -158,7 +158,7 @@ float App::drawWatchHeader(Frame& frame, ImVec2 origin, float width) {
     if (m_watch.details && !m_watch.details->debugInfo.empty()) {
         y += 4.0f;
         y += c.paragraph({origin.x + gutter, y}, textWidth, theme::kCaptionSize,
-                         theme::kTextSecondary, m_watch.details->debugInfo, 6);
+                         theme::kTextSecondary, m_watch.details->debugInfo, 10);
     }
     y += c.dp(kActionsTop);
 
