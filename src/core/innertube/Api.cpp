@@ -980,9 +980,11 @@ Result<Api::SyncedSearchHistory> Api::accountSearchHistory(std::string_view yout
                     text = json::string(entry, "/0");
                 }
                 if (!text.empty() && std::ranges::find(out.queries, text) == out.queries.end()) {
-                    if (auto du = json::string(entry, "/3/du"); !du.empty()) {
-                        out.deleteUrls.emplace(text, std::string(du));
+                    const auto du = json::string(entry, "/3/du");
+                    if (du.empty()) {
+                        continue; // Skip generic/trending prompts that are not personal search history.
                     }
+                    out.deleteUrls.emplace(text, std::string(du));
                     out.queries.push_back(std::move(text));
                 }
             }
@@ -2509,7 +2511,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         if (!parsed->formats.empty()) {
                             const auto& firstFmt = parsed->formats.front();
                             const std::string_view probeRange =
-                                firstFmt.contentLength > 1048576 ? "1048576-1048577" : "0-1";
+                                firstFmt.contentLength > 2097152 ? "2097152-2097153" : (firstFmt.contentLength > 1048576 ? "1048576-1048577" : "0-1");
                             std::string probeUrl = firstFmt.url;
                             probeUrl += (probeUrl.find('?') == std::string::npos) ? "?range=" : "&range=";
                             probeUrl += probeRange;
@@ -2522,7 +2524,14 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             }
                         }
                         if (streamOk) {
-                            return parsed;
+                            const bool hasHd = parsed->formats.size() > 2 ||
+                                std::ranges::any_of(parsed->formats, [](const Format& f) { return f.height > 360; });
+                            if (hasHd) {
+                                return parsed;
+                            }
+                            if (!bestFallback) {
+                                bestFallback = std::move(*parsed);
+                            }
                         }
                         failures += "ANDROID_REEL: stream HTTP " + std::to_string(streamStatus) + "; ";
                     } else {
@@ -2564,6 +2573,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             poToken = m_poTokenProvider(sessionVisitor, videoId);
         }
         const std::string potTag = poToken.streamToken.empty() ? ",no-pot" : ",pot";
+        std::optional<Player> bestFallback;
         auto manifest = ensureCipherManifest(videoId);
         if (manifest.signatureTimestamp.empty()) {
             if (auto tvSts = tvSignatureTimestamp(m_http)) {
@@ -2572,7 +2582,9 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
         }
         const auto decipher = [this, &manifest](std::string_view sig) -> std::string {
             if (!manifest.ops.empty()) {
-                return decipherWithOps(sig, manifest.ops);
+                if (auto out = decipherWithOps(sig, manifest.ops); !out.empty()) {
+                    return out;
+                }
             }
             if (!manifest.playerId.empty()) {
                 return pipepipeDecode(manifest.playerId, "sig", sig);
@@ -2706,7 +2718,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             if (!parsed->formats.empty()) {
                 const auto& firstFmt = parsed->formats.front();
                 const std::string_view probeRange =
-                    firstFmt.contentLength > 1048576 ? "1048576-1048577" : "0-1";
+                    firstFmt.contentLength > 2097152 ? "2097152-2097153" : (firstFmt.contentLength > 1048576 ? "1048576-1048577" : "0-1");
                 std::string probeUrl = firstFmt.url;
                 probeUrl += (probeUrl.find('?') == std::string::npos) ? "?range=" : "&range=";
                 probeUrl += probeRange;
@@ -2801,7 +2813,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         if (!parsed->formats.empty()) {
                             const auto& firstFmt = parsed->formats.front();
                             const std::string_view probeRange =
-                                firstFmt.contentLength > 1048576 ? "1048576-1048577" : "0-1";
+                                firstFmt.contentLength > 2097152 ? "2097152-2097153" : (firstFmt.contentLength > 1048576 ? "1048576-1048577" : "0-1");
                             std::string probeUrl = firstFmt.url;
                             probeUrl += (probeUrl.find('?') == std::string::npos) ? "?range=" : "&range=";
                             probeUrl += probeRange;
@@ -2814,7 +2826,14 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             }
                         }
                         if (streamOk) {
-                            return parsed;
+                            const bool hasHd = parsed->formats.size() > 2 ||
+                                std::ranges::any_of(parsed->formats, [](const Format& f) { return f.height > 360; });
+                            if (hasHd) {
+                                return parsed;
+                            }
+                            if (!bestFallback) {
+                                bestFallback = std::move(*parsed);
+                            }
                         }
                         failures += "MWEB: stream HTTP " + std::to_string(streamStatus) + " (" + nStat + potTag + "); ";
                     } else {
@@ -2924,7 +2943,14 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             }
                         }
                         if (streamOk) {
-                            return parsed;
+                            const bool hasHd = parsed->formats.size() > 2 ||
+                                std::ranges::any_of(parsed->formats, [](const Format& f) { return f.height > 360; });
+                            if (hasHd) {
+                                return parsed;
+                            }
+                            if (!bestFallback) {
+                                bestFallback = std::move(*parsed);
+                            }
                         }
                         failures += "WEB_AUTH: stream HTTP " + std::to_string(streamStatus) +
                                     " (" + nStat + potTag + "); ";
@@ -2955,6 +2981,9 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             if (auto p = tryTvSamsung(true, "TV_SAMSUNG_AUTH")) {
                 return p;
             }
+        }
+        if (bestFallback) {
+            return std::move(*bestFallback);
         }
     }
 
