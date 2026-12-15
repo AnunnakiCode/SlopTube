@@ -2,14 +2,12 @@
 
 #include <media/NdkMediaDataSource.h>
 
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <map>
 #include <mutex>
-#include <set>
 #include <string>
 #include <thread>
 
@@ -50,7 +48,7 @@ public:
 };
 
 // Random-access view of a remote file for AMediaExtractor. Data is fetched in fixed-size blocks
-// through ranged requests, with background threads reading ahead of the playback position.
+// through ranged requests, with a background thread reading ahead of the playback position.
 class HttpSource : public Source {
 public:
     // `size` and `bitrate` may be 0 when unknown; the bitrate sizes the read-ahead window.
@@ -87,13 +85,12 @@ private:
     std::mutex m_mutex;
     std::condition_variable m_changed;
     std::map<std::int64_t, Block> m_blocks;
-    std::set<std::int64_t> m_inFlight;
     std::int64_t m_readBlock = 0;          // Block most recently requested by the extractor.
     std::int64_t m_lastBlock = -1;         // Index of the final block once known, else -1.
-    std::atomic<bool> m_cancelled = false; // Also stops the prefetchers.
+    std::atomic<bool> m_cancelled = false; // Also stops the prefetcher.
     std::atomic<bool> m_failed = false;
     bool m_brief = false;
-    std::array<std::thread, 2> m_prefetchers;
+    std::thread m_prefetcher;
 };
 
 } // namespace sloptube::app::media
