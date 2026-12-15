@@ -2619,10 +2619,13 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 m_visitorData = sessionVisitor;
             }
         }
-        const std::string poTokenIdentity = !livingRoomPotId.empty() ? livingRoomPotId : sessionVisitor;
-        PoTokenPair poToken;
-        if (m_poTokenProvider && !poTokenIdentity.empty()) {
-            poToken = m_poTokenProvider(poTokenIdentity, videoId);
+        PoTokenPair mwebPoToken;
+        if (m_poTokenProvider && !sessionVisitor.empty()) {
+            mwebPoToken = m_poTokenProvider(sessionVisitor, videoId);
+        }
+        PoTokenPair poToken = mwebPoToken;
+        if (m_poTokenProvider && !livingRoomPotId.empty()) {
+            poToken = m_poTokenProvider(livingRoomPotId, videoId);
         }
         const std::string potTag =
             (poToken.streamToken.empty() ? ",no-pot" : ",pot") +
@@ -2684,11 +2687,11 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 if (decodedInput != cachedOldN) {
                     cachedOldN = decodedInput;
                     cachedNewN = jsDecodeCached("n", decodedInput);
-                    if (cachedNewN.empty() && !manifest.playerId.empty()) {
+                    if ((cachedNewN.empty() || cachedNewN == decodedInput) && !manifest.playerId.empty()) {
                         cachedNewN = pipepipeDecode(manifest.playerId, "n", decodedInput);
                     }
                 }
-                if (!cachedNewN.empty()) {
+                if (!cachedNewN.empty() && cachedNewN != decodedInput) {
                     replaceNParam(fmt.url, rawOldN, cachedNewN);
                     ++replacedN;
                 }
@@ -2697,8 +2700,12 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 const std::scoped_lock lock(m_cipherMutex);
                 m_cipherManifest = {};
             }
+            std::string nSample;
+            if (!cachedOldN.empty() && !cachedNewN.empty()) {
+                nSample = "," + cachedOldN.substr(0, 4) + "->" + cachedNewN.substr(0, 4);
+            }
             return "pid=" + manifest.playerId + ",n=" + std::to_string(replacedN) + "/" +
-                   std::to_string(totalN);
+                   std::to_string(totalN) + nSample;
         };
 
         auto tryTvSamsung = [&](bool withOAuth, const char* tag) -> Result<Player> {
@@ -2718,7 +2725,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .beginObject("context")
                 .beginObject("client")
                 .field("clientName", "TVHTML5")
-                .field("clientVersion", "5.20260114")
+                .field("clientVersion", "5.20260707")
                 .field("deviceMake", "Samsung")
                 .field("deviceModel", "SmartTV")
                 .field("osName", "Tizen")
@@ -2755,7 +2762,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 "User-Agent: Mozilla/5.0(SMART-TV; Linux; Tizen 4.0.0.2) AppleWebkit/605.1.15 "
                 "(KHTML, like Gecko) SamsungBrowser/9.2 TV Safari/605.1.15",
                 "X-YouTube-Client-Name: 7",
-                "X-YouTube-Client-Version: 5.20260114",
+                "X-YouTube-Client-Version: 5.20260707",
                 "Origin: https://www.youtube.com",
                 "Referer: https://www.youtube.com/tv",
             };
@@ -2892,9 +2899,9 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
             body.endObject()
                 .endObject();
-            if (!poToken.playerToken.empty()) {
+            if (!mwebPoToken.playerToken.empty()) {
                 body.beginObject("serviceIntegrityDimensions")
-                    .field("poToken", poToken.playerToken)
+                    .field("poToken", mwebPoToken.playerToken)
                     .endObject();
             }
             body.endObject();
@@ -2929,7 +2936,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         parsed->cpn = cpn;
                         const std::string nStat = deobfuscateN(*parsed);
                         for (auto& fmt : parsed->formats) {
-                            appendPoTokenParam(fmt.url, poToken.streamToken);
+                            appendPoTokenParam(fmt.url, mwebPoToken.streamToken);
                         }
                         long streamStatus = 0;
                         bool streamOk = false;
@@ -2954,9 +2961,9 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             if (hasHd) {
                                 return parsed;
                             }
-                            saveFallback(std::move(*parsed), !poToken.streamToken.empty(), nStat + potTag);
+                            saveFallback(std::move(*parsed), !mwebPoToken.streamToken.empty(), nStat + (mwebPoToken.streamToken.empty() ? ",no-pot" : ",pot"));
                         }
-                        failures += "MWEB: stream HTTP " + std::to_string(streamStatus) + " (" + nStat + potTag + "); ";
+                        failures += "MWEB: stream HTTP " + std::to_string(streamStatus) + " (" + nStat + (mwebPoToken.streamToken.empty() ? ",no-pot" : ",pot") + "); ";
                     } else {
                         const auto errMsg = json::string(*root, "/error/message");
                         failures += "MWEB: ";
@@ -3015,9 +3022,9 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .field("lockedSafetyMode", false)
                 .endObject()
                 .endObject();
-            if (!poToken.playerToken.empty()) {
+            if (!mwebPoToken.playerToken.empty()) {
                 webBody.beginObject("serviceIntegrityDimensions")
-                    .field("poToken", poToken.playerToken)
+                    .field("poToken", mwebPoToken.playerToken)
                     .endObject();
             }
             webBody.endObject();
