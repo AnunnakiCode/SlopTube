@@ -54,4 +54,10 @@ void setYouTubeCookiesHandler(std::function<void(std::string)> handler);
 [[nodiscard]] std::pair<std::string, std::string> mintPoToken(std::string_view sessionId,
                                                               std::string_view videoId);
 
+// Decodes an `n` or `sig` parameter locally using player.js inside Android WebView.
+[[nodiscard]] std::string decodePlayerParam(std::string_view playerUrl,
+                                            std::string_view playerJs,
+                                            std::string_view paramType,
+                                            std::string_view value);
+
 } // namespace sloptube::app
