@@ -2524,14 +2524,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             }
                         }
                         if (streamOk) {
-                            const bool hasHd = parsed->formats.size() > 2 ||
-                                std::ranges::any_of(parsed->formats, [](const Format& f) { return f.height > 360; });
-                            if (hasHd) {
-                                return parsed;
-                            }
-                            if (!bestFallback) {
-                                bestFallback = std::move(*parsed);
-                            }
+                            return parsed;
                         }
                         failures += "ANDROID_REEL: stream HTTP " + std::to_string(streamStatus) + "; ";
                     } else {
