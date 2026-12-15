@@ -605,7 +605,7 @@ public final class PoTokenMinter {
             + "var preferred=[],others=[];"
             + "for(var k in fns){"
             + "var src;try{src=Function.prototype.toString.call(fns[k]);}catch(e){continue;}"
-            + "if(src.indexOf('"alr"')===-1||src.indexOf('"yes"')===-1)continue;"
+            + "if(src.indexOf('\"alr\"')===-1||src.indexOf('\"yes\"')===-1)continue;"
             + "(src.indexOf('new g.iO(')!==-1?preferred:others).push([k,fns[k]]);"
             + "}"
             + "globalThis.__kmepResolveFn=null;"
