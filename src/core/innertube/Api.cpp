@@ -2628,10 +2628,9 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             (poToken.streamToken.empty() ? ",no-pot" : ",pot") +
             std::string(livingRoomPotId.empty() ? ",no-lr" : ",lr");
         auto manifest = ensureCipherManifest(videoId);
-        if (manifest.signatureTimestamp.empty()) {
-            if (auto tvSts = tvSignatureTimestamp(m_http)) {
-                manifest.signatureTimestamp = *tvSts;
-            }
+        std::string tvStsValue = manifest.signatureTimestamp;
+        if (auto tvSts = tvSignatureTimestamp(m_http); tvSts && !tvSts->empty()) {
+            tvStsValue = *tvSts;
         }
         const auto jsDecodeCached = [this, &manifest](std::string_view paramType,
                                                       std::string_view value) -> std::string {
@@ -2711,8 +2710,8 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .beginObject("playbackContext")
                 .beginObject("contentPlaybackContext")
                 .field("html5Preference", "HTML5_PREF_WANTS");
-            if (!manifest.signatureTimestamp.empty()) {
-                body.field("signatureTimestamp", std::stoll(manifest.signatureTimestamp));
+            if (!tvStsValue.empty()) {
+                body.field("signatureTimestamp", std::stoll(tvStsValue));
             }
             body.endObject()
                 .endObject()
