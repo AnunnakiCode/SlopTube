@@ -2790,33 +2790,46 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
             parsed->cpn = cpn;
             const std::string nStat = deobfuscateN(*parsed);
-            for (auto& fmt : parsed->formats) {
+            const std::vector<std::string> tvStreamHeaders{
+                "User-Agent: Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) "
+                "AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+                "Origin: https://www.youtube.com",
+                "Referer: https://www.youtube.com/tv",
+            };
+            // Variant A: with &pot=
+            auto withPot = *parsed;
+            for (auto& fmt : withPot.formats) {
                 appendPoTokenParam(fmt.url, poToken.streamToken);
             }
             long streamStatus = 0;
-            bool streamOk = false;
-            if (!parsed->formats.empty()) {
-                const auto& firstFmt = parsed->formats.front();
-                const std::string_view probeRange =
-                    firstFmt.contentLength > 2097152 ? "2097152-2097153" : (firstFmt.contentLength > 1048576 ? "1048576-1048577" : "0-1");
-                std::string probeUrl = firstFmt.url;
-                probeUrl += (probeUrl.find('?') == std::string::npos) ? "?range=" : "&range=";
-                probeUrl += probeRange;
-                if (auto probe = m_http.send({
-                        .url = probeUrl,
-                        .headers = {
-                            "User-Agent: Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) "
-                            "AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
-                        },
-                    })) {
-                    streamStatus = probe->status;
-                    streamOk = probe->ok();
-                }
+            if (probeStream(withPot, tvStreamHeaders, streamStatus)) {
+                return withPot;
             }
-            if (streamOk) {
+            // Variant B: without &pot= (some TVHTML5 responses reject WebView stream pot)
+            long noPotStatus = 0;
+            if (!poToken.streamToken.empty() && probeStream(*parsed, tvStreamHeaders, noPotStatus)) {
                 return parsed;
             }
+            // Variant C: re-parse using C++ decipherWithOps (in case JS sig differed) + with &pot=
+            long opsStatus = 0;
+            if (!manifest.ops.empty()) {
+                const auto opsDecipher = [&manifest](std::string_view sig) -> std::string {
+                    return decipherWithOps(sig, manifest.ops);
+                };
+                if (auto opsParsed = parser::player(*root, opsDecipher)) {
+                    opsParsed->cpn = cpn;
+                    (void)deobfuscateN(*opsParsed);
+                    for (auto& fmt : opsParsed->formats) {
+                        appendPoTokenParam(fmt.url, poToken.streamToken);
+                    }
+                    if (probeStream(*opsParsed, tvStreamHeaders, opsStatus)) {
+                        return opsParsed;
+                    }
+                }
+            }
             failures += std::string(tag) + ": stream HTTP " + std::to_string(streamStatus) +
+                        "/nopot=" + std::to_string(noPotStatus) +
+                        "/ops=" + std::to_string(opsStatus) +
                         " (" + nStat + potTag + "); ";
             return fail("tv");
         };
