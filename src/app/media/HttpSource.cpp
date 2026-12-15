@@ -203,8 +203,8 @@ std::vector<std::string> streamHeadersForUrl(std::string_view url) {
     }
     if (url.find("c=MWEB") != std::string_view::npos) {
         return {
-            "User-Agent: Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+            "User-Agent: Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36",
             "Origin: https://www.youtube.com",
             "Referer: https://www.youtube.com/",
         };
