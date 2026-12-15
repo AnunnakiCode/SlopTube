@@ -1451,7 +1451,17 @@ void Player::decodeLoop(Session& session) {
                     AMediaCodec_releaseOutputBuffer(videoCodec, index, !late && !m_videoHidden);
                     video.pending.index = -1;
                     progressed = true;
+                } else if (!audioInput && session.audio.drained() && !audio.inputEnded &&
+                           !paused && AMediaCodec_dequeueInputBuffer(videoCodec, 0) < 0) {
+                    AMediaCodec_releaseOutputBuffer(videoCodec, index, false);
+                    video.pending.index = -1;
+                    progressed = true;
                 }
+            } else if (!audioInput && !audio.inputEnded &&
+                       AMediaCodec_dequeueInputBuffer(videoCodec, 0) < 0) {
+                AMediaCodec_releaseOutputBuffer(videoCodec, index, false);
+                video.pending.index = -1;
+                progressed = true;
             }
         }
         const bool videoDone = !video.active() || (video.outputEnded && video.pending.index < 0);
