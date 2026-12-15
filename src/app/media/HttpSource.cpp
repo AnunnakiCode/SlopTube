@@ -11,12 +11,12 @@ namespace {
 
 // Large enough to amortise request latency (the CDN caps ranges at 10 MB), small enough to start
 // playback and recover from seeks quickly.
-constexpr std::int64_t kBlockSize = 512 * 1024;
+constexpr std::int64_t kBlockSize = 256 * 1024;
 // Media time buffered ahead of the read position, bounded in blocks to cap memory use.
 constexpr std::int64_t kReadAheadSeconds = 30;
-constexpr std::int64_t kMinReadAheadBlocks = 4;
-constexpr std::int64_t kMaxReadAheadBlocks = 24;
-constexpr std::int64_t kKeepBehindBlocks = 8;
+constexpr std::int64_t kMinReadAheadBlocks = 6;
+constexpr std::int64_t kMaxReadAheadBlocks = 32;
+constexpr std::int64_t kKeepBehindBlocks = 12;
 constexpr int kFetchAttempts = 3;
 // Weight of the newest sample in the smoothed bandwidth.
 constexpr double kBandwidthSmoothing = 0.3;
