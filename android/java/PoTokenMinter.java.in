@@ -595,9 +595,11 @@ public final class PoTokenMinter {
     private static WebView sPlayerJsWebView;
     private static String sBootstrappedPlayerUrl;
     private static final Pattern PJS_ASSIGN_PATTERN = Pattern.compile(
-            "(?:^|[,;\\n}])([A-Za-z_$][\\w$]*)\\s*=\\s*(?:async\\s+)?(?:function\\b|class\\b)");
+            "(?:^|[,;\\n}])([A-Za-z_$][\\w$]*)\\s*=\\s*(?:async\\s+)?(?:function\\b|class\\b)",
+            Pattern.MULTILINE);
     private static final Pattern PJS_DECL_PATTERN = Pattern.compile(
-            "(?:^|[;\\n}])function\\s+([A-Za-z_$][\\w$]*)\\s*\\(");
+            "(?:^|[;\\n}])function\\s+([A-Za-z_$][\\w$]*)\\s*\\(",
+            Pattern.MULTILINE);
     private static final String DISCOVER_RESOLVE_FN_JS =
             ";(function(){"
             + "var fns=globalThis.__closureFns||{};"
@@ -758,7 +760,7 @@ public final class PoTokenMinter {
                             return;
                         }
                         sPlayerJsWebView.evaluateJavascript(
-                                "(0,eval)(window.__pjsChunks.join(''));window.__pjsChunks=[];", null);
+                                "try{(0,eval)(window.__pjsChunks.join(''));}catch(e){globalThis.__pjsEvalErr=String(e);}window.__pjsChunks=[];", null);
                         sPlayerJsWebView.evaluateJavascript(
                                 DISCOVER_RESOLVE_FN_JS,
                                 raw -> discoverFuture.complete(unquoteJsResult(raw)));
