@@ -2796,7 +2796,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 "Origin: https://www.youtube.com",
                 "Referer: https://www.youtube.com/tv",
             };
-            // Variant A: with &pot=
+            // Variant A: JS sig + video-bound &pot=
             auto withPot = *parsed;
             for (auto& fmt : withPot.formats) {
                 appendPoTokenParam(fmt.url, poToken.streamToken);
@@ -2805,31 +2805,46 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             if (probeStream(withPot, tvStreamHeaders, streamStatus)) {
                 return withPot;
             }
-            // Variant B: without &pot= (some TVHTML5 responses reject WebView stream pot)
-            long noPotStatus = 0;
-            if (!poToken.streamToken.empty() && probeStream(*parsed, tvStreamHeaders, noPotStatus)) {
-                return parsed;
+            // Variant B: JS sig + visitorData-bound &pot= (playerToken)
+            long sesPotStatus = 0;
+            if (!poToken.playerToken.empty()) {
+                auto withSesPot = *parsed;
+                for (auto& fmt : withSesPot.formats) {
+                    appendPoTokenParam(fmt.url, poToken.playerToken);
+                }
+                if (probeStream(withSesPot, tvStreamHeaders, sesPotStatus)) {
+                    return withSesPot;
+                }
             }
-            // Variant C: re-parse using C++ decipherWithOps (in case JS sig differed) + with &pot=
-            long opsStatus = 0;
-            if (!manifest.ops.empty()) {
-                const auto opsDecipher = [&manifest](std::string_view sig) -> std::string {
-                    return decipherWithOps(sig, manifest.ops);
+            // Variant C: PipePipe sig + video-bound/visitorData-bound &pot=
+            long ppStatus = 0;
+            if (!manifest.playerId.empty()) {
+                const auto ppDecipher = [this, &manifest](std::string_view sig) -> std::string {
+                    return pipepipeDecode(manifest.playerId, "sig", sig);
                 };
-                if (auto opsParsed = parser::player(*root, opsDecipher)) {
-                    opsParsed->cpn = cpn;
-                    (void)deobfuscateN(*opsParsed);
-                    for (auto& fmt : opsParsed->formats) {
+                if (auto ppParsed = parser::player(*root, ppDecipher)) {
+                    ppParsed->cpn = cpn;
+                    (void)deobfuscateN(*ppParsed);
+                    auto ppVid = *ppParsed;
+                    for (auto& fmt : ppVid.formats) {
                         appendPoTokenParam(fmt.url, poToken.streamToken);
                     }
-                    if (probeStream(*opsParsed, tvStreamHeaders, opsStatus)) {
-                        return opsParsed;
+                    if (probeStream(ppVid, tvStreamHeaders, ppStatus)) {
+                        return ppVid;
+                    }
+                    if (!poToken.playerToken.empty()) {
+                        for (auto& fmt : ppParsed->formats) {
+                            appendPoTokenParam(fmt.url, poToken.playerToken);
+                        }
+                        if (probeStream(*ppParsed, tvStreamHeaders, ppStatus)) {
+                            return ppParsed;
+                        }
                     }
                 }
             }
             failures += std::string(tag) + ": stream HTTP " + std::to_string(streamStatus) +
-                        "/nopot=" + std::to_string(noPotStatus) +
-                        "/ops=" + std::to_string(opsStatus) +
+                        "/spot=" + std::to_string(sesPotStatus) +
+                        "/pp=" + std::to_string(ppStatus) +
                         " (" + nStat + potTag + "); ";
             return fail("tv");
         };
