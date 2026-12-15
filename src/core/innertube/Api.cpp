@@ -2729,8 +2729,6 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             return fail("tv");
         };
 
-        }
-
         if (!youtubeCookies.empty()) {
             const auto& mweb = clientProfile(ClientKind::Mweb);
             auto body = openBody();
@@ -2957,6 +2955,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             if (auto p = tryTvSamsung(true, "TV_SAMSUNG_AUTH")) {
                 return p;
             }
+        }
     }
 
     return fail("player: " + failures);
