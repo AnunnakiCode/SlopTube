@@ -2601,6 +2601,8 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
         }
     }
 
+    // Keep failures concise in debugInfo when all mobile/VR clients only said LOGIN_REQUIRED.
+    std::string webFailures;
     // Fallback 2: TV_SAMSUNG (TVHTML5 5.20260707 Tizen) + TVHTML5 OAuth with signatureTimestamp.
     {
         std::string sessionVisitor;
@@ -3061,6 +3063,103 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
         }
 
+        // Try WEB_SAFARI (cookies + SAPISIDHASH + PoToken + Safari UA for non-SABR HD).
+        if (!youtubeCookies.empty()) {
+            constexpr std::string_view kSafariUa =
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+                "(KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)";
+            constexpr std::string_view kSafariVer = "2.20260708.00.00";
+            auto body = openBody();
+            body.field("videoId", videoId)
+                .field("cpn", cpn)
+                .field("contentCheckOk", true)
+                .field("racyCheckOk", true);
+            if (!manifest.signatureTimestamp.empty()) {
+                body.beginObject("playbackContext")
+                    .beginObject("contentPlaybackContext")
+                    .field("signatureTimestamp", std::stoll(manifest.signatureTimestamp))
+                    .endObject()
+                    .endObject();
+            }
+            body.beginObject("context")
+                .beginObject("client")
+                .field("hl", m_locale.language)
+                .field("gl", m_locale.region)
+                .field("clientName", "WEB")
+                .field("clientVersion", kSafariVer)
+                .field("platform", "DESKTOP");
+            if (!sessionVisitor.empty()) {
+                body.field("visitorData", sessionVisitor);
+            }
+            body.endObject()
+                .beginObject("user")
+                .field("lockedSafetyMode", false)
+                .endObject()
+                .endObject();
+            if (!poToken.playerToken.empty()) {
+                body.beginObject("serviceIntegrityDimensions")
+                    .field("poToken", poToken.playerToken)
+                    .endObject();
+            }
+            body.endObject();
+
+            std::vector<std::string> headers{
+                std::string(http::kJsonContentType),
+                "User-Agent: " + std::string(kSafariUa),
+                "Origin: https://www.youtube.com",
+                "Referer: https://www.youtube.com/",
+                "X-YouTube-Client-Name: 1",
+                "X-YouTube-Client-Version: " + std::string(kSafariVer),
+                "Cookie: " + std::string(youtubeCookies),
+            };
+            if (!sessionVisitor.empty()) {
+                headers.push_back("X-Goog-Visitor-Id: " + sessionVisitor);
+            }
+            if (const auto auth = sapisidAuthorization(youtubeCookies, "https://www.youtube.com");
+                !auth.empty()) {
+                headers.push_back("Authorization: " + auth);
+            }
+            http::Request req{
+                .method = http::Method::Post,
+                .url = "https://www.youtube.com/youtubei/v1/player" + std::string(kQuery),
+                .headers = std::move(headers),
+                .body = body.take(),
+                .retryOnStall = true,
+            };
+            if (auto resp = m_http.send(req); resp && resp->ok()) {
+                if (auto root = json::parse(resp->body)) {
+                    if (auto parsed = parser::player(*root, decipher)) {
+                        parsed->cpn = cpn;
+                        const std::string nStat = deobfuscateN(*parsed);
+                        for (auto& fmt : parsed->formats) {
+                            appendPoTokenParam(fmt.url, poToken.streamToken);
+                        }
+                        long streamStatus = 0;
+                        if (probeStream(*parsed,
+                                        {"User-Agent: " + std::string(kSafariUa),
+                                         "Origin: https://www.youtube.com",
+                                         "Referer: https://www.youtube.com/"},
+                                        streamStatus)) {
+                            if (hasHdFormats(*parsed)) {
+                                return parsed;
+                            }
+                            saveFallback(std::move(*parsed), !poToken.streamToken.empty(),
+                                         "SAFARI(" + nStat + potTag + ")");
+                        } else {
+                            webFailures += "SAFARI: stream HTTP " + std::to_string(streamStatus) +
+                                           " (" + nStat + potTag + "); ";
+                        }
+                    } else {
+                        webFailures += "SAFARI: " + parsed.error().message + "; ";
+                    }
+                }
+            } else {
+                webFailures += "SAFARI: HTTP ";
+                webFailures += resp ? std::to_string(resp->status) : resp.error().message;
+                webFailures += "; ";
+            }
+        }
+
         // Try WEB_EMBEDDED_PLAYER (non-SABR HD formats + Web cookies + PoToken).
         if (!youtubeCookies.empty()) {
             auto body = openBody();
@@ -3357,7 +3456,9 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
         }
         if (bestFallback) {
-            bestFallback->details.debugInfo = "fb[" + bestFallbackTag + "]: " + failures;
+            auto pos = failures.find("WEB_AUTH:");
+            std::string tail = (pos != std::string::npos) ? failures.substr(pos) : failures;
+            bestFallback->details.debugInfo = "fb[" + bestFallbackTag + "]: " + webFailures + tail;
             return std::move(*bestFallback);
         }
     }
