@@ -233,6 +233,7 @@ struct Player {
     std::string watchtimeTrackingUrl;
     std::string atrUrl;
     std::string cpn;
+    std::string debugInfo;
 };
 
 struct PlaybackTracking {
