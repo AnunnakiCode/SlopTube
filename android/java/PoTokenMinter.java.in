@@ -18,6 +18,7 @@ import android.webkit.WebViewClient;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.json.JSONTokener;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -25,7 +26,11 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -585,4 +590,229 @@ public final class PoTokenMinter {
             + "  return result;\n"
             + "}\n"
             + "</script></head><body></body></html>";
+
+    private static final Object PLAYER_JS_LOCK = new Object();
+    private static WebView sPlayerJsWebView;
+    private static String sBootstrappedPlayerUrl;
+    private static final Pattern PJS_ASSIGN_PATTERN = Pattern.compile(
+            "(?:^|[,;\\n}])([A-Za-z_$][\\w$]*)\\s*=\\s*(?:async\\s+)?(?:function\\b|class\\b)");
+    private static final Pattern PJS_DECL_PATTERN = Pattern.compile(
+            "(?:^|[;\\n}])function\\s+([A-Za-z_$][\\w$]*)\\s*\\(");
+    private static final String DISCOVER_RESOLVE_FN_JS =
+            ";(function(){"
+            + "var fns=globalThis.__closureFns||{};"
+            + "var dummy='https://rr1---sn-nx57ynsk.googlevideo.com/videoplayback?expire=1799999999&n=ABCDEFGHIJKLMNOP&ratebypass=yes';"
+            + "var preferred=[],others=[];"
+            + "for(var k in fns){"
+            + "var src;try{src=Function.prototype.toString.call(fns[k]);}catch(e){continue;}"
+            + "if(src.indexOf('"alr"')===-1||src.indexOf('"yes"')===-1)continue;"
+            + "(src.indexOf('new g.iO(')!==-1?preferred:others).push([k,fns[k]]);"
+            + "}"
+            + "globalThis.__kmepResolveFn=null;"
+            + "globalThis.__kmepMethodName=null;"
+            + "var pool=preferred.concat(others);"
+            + "for(var i=0;i<pool.length;i++){"
+            + "try{"
+            + "var obj=pool[i][1](dummy,'','');"
+            + "if(!obj)continue;"
+            + "var method=null,out=null;"
+            + "if(typeof obj.KW==='function'){"
+            + "var s=String(obj.KW());"
+            + "if(s.indexOf('alr=yes')!==-1&&s.indexOf('n=ABCDEFGHIJKLMNOP')===-1){method='KW';out=s;}"
+            + "}"
+            + "if(!method){"
+            + "for(var m in obj){"
+            + "try{if(typeof obj[m]==='function'&&obj[m].length===0){"
+            + "var s2=String(obj[m]());"
+            + "if(s2.indexOf('https://')===0&&s2.indexOf('alr=yes')!==-1&&s2.indexOf('n=ABCDEFGHIJKLMNOP')===-1){method=m;out=s2;break;}"
+            + "}}catch(e2){}"
+            + "}"
+            + "}"
+            + "if(method&&out){globalThis.__kmepResolveFn=pool[i][1];globalThis.__kmepMethodName=method;return 'OK:'+pool[i][0]+'.'+method;}"
+            + "}catch(e){}"
+            + "}"
+            + "return 'NONE';"
+            + "})();";
+
+    private static String unquoteJsResult(String raw) {
+        if (raw == null || raw.isEmpty() || "null".equals(raw)) {
+            return "";
+        }
+        try {
+            Object val = new JSONTokener(raw).nextValue();
+            return val instanceof String ? (String) val : "";
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static String preparePlayerJsForEval(String rawPlayerJs) {
+        if (rawPlayerJs == null) {
+            return null;
+        }
+        String patched = rawPlayerJs.replaceAll("\\bwindow=this\\b", "window=globalThis.window");
+        int tailIdx = patched.lastIndexOf("})(_yt_player);");
+        if (tailIdx < 0) {
+            return null;
+        }
+        Set<String> names = new LinkedHashSet<>();
+        Matcher m1 = PJS_ASSIGN_PATTERN.matcher(patched);
+        while (m1.find()) {
+            names.add(m1.group(1));
+        }
+        Matcher m2 = PJS_DECL_PATTERN.matcher(patched);
+        while (m2.find()) {
+            names.add(m2.group(1));
+        }
+        JSONArray arr = new JSONArray();
+        for (String name : names) {
+            arr.put(name);
+        }
+        String collector = ";(function(){var o={};var names=" + arr.toString()
+                + ";for(var i=0;i<names.length;i++){try{var v=eval(names[i]);"
+                + "if(typeof v==='function')o[names[i]]=v}catch(e){}}"
+                + "globalThis.__closureFns=o;})();\n";
+        return patched.substring(0, tailIdx) + collector + patched.substring(tailIdx);
+    }
+
+    public static String decodePlayerParam(
+            String playerUrl, String playerJs, String paramType, String value) {
+        if (sAppContext == null
+                || sWebViewBad
+                || playerUrl == null
+                || playerUrl.isEmpty()
+                || playerJs == null
+                || playerJs.isEmpty()
+                || paramType == null
+                || value == null
+                || value.isEmpty()) {
+            return "";
+        }
+        synchronized (PLAYER_JS_LOCK) {
+            try {
+                if (sPlayerJsWebView == null || !playerUrl.equals(sBootstrappedPlayerUrl)) {
+                    String prepared = preparePlayerJsForEval(playerJs);
+                    if (prepared == null) {
+                        Log.w(TAG, "player.js missing )(_yt_player); tail");
+                        return "";
+                    }
+                    CompletableFuture<Void> pageReady = new CompletableFuture<>();
+                    MAIN_HANDLER.post(() -> {
+                        try {
+                            if (sPlayerJsWebView != null) {
+                                sPlayerJsWebView.destroy();
+                                sPlayerJsWebView = null;
+                            }
+                            WebView wv = new WebView(sAppContext);
+                            WebSettings ws = wv.getSettings();
+                            ws.setJavaScriptEnabled(true);
+                            ws.setBlockNetworkLoads(true);
+                            ws.setUserAgentString(USER_AGENT);
+                            wv.setWebViewClient(new WebViewClient() {
+                                @Override
+                                public void onPageFinished(WebView view, String url) {
+                                    pageReady.complete(null);
+                                }
+
+                                @Override
+                                public boolean onRenderProcessGone(
+                                        WebView view, RenderProcessGoneDetail detail) {
+                                    sPlayerJsWebView = null;
+                                    sBootstrappedPlayerUrl = null;
+                                    pageReady.completeExceptionally(
+                                            new RuntimeException("PlayerJS WebView died"));
+                                    return true;
+                                }
+                            });
+                            sPlayerJsWebView = wv;
+                            wv.loadDataWithBaseURL(
+                                    "https://www.youtube.com/",
+                                    "<!DOCTYPE html><html><head><script>"
+                                            + "Object.defineProperty(document,'referrer',{get:function(){return 'https://www.youtube.com/';},configurable:true});"
+                                            + "window.__pjsChunks=[];"
+                                            + "</script></head><body></body></html>",
+                                    "text/html",
+                                    "UTF-8",
+                                    null);
+                        } catch (Throwable t) {
+                            pageReady.completeExceptionally(t);
+                        }
+                    });
+                    pageReady.get(6, TimeUnit.SECONDS);
+
+                    final int chunkSize = 200_000;
+                    for (int i = 0; i < prepared.length(); i += chunkSize) {
+                        String chunk = prepared.substring(
+                                i, Math.min(prepared.length(), i + chunkSize));
+                        String pushJs = "window.__pjsChunks.push(" + JSONObject.quote(chunk) + ");";
+                        MAIN_HANDLER.post(() -> {
+                            if (sPlayerJsWebView != null) {
+                                sPlayerJsWebView.evaluateJavascript(pushJs, null);
+                            }
+                        });
+                    }
+                    CompletableFuture<String> discoverFuture = new CompletableFuture<>();
+                    MAIN_HANDLER.post(() -> {
+                        if (sPlayerJsWebView == null) {
+                            discoverFuture.complete("NONE");
+                            return;
+                        }
+                        sPlayerJsWebView.evaluateJavascript(
+                                "(0,eval)(window.__pjsChunks.join(''));window.__pjsChunks=[];", null);
+                        sPlayerJsWebView.evaluateJavascript(
+                                DISCOVER_RESOLVE_FN_JS,
+                                raw -> discoverFuture.complete(unquoteJsResult(raw)));
+                    });
+                    String disc = discoverFuture.get(15, TimeUnit.SECONDS);
+                    if (disc == null || !disc.startsWith("OK:")) {
+                        Log.w(TAG, "PlayerJS discover failed: " + disc);
+                        sBootstrappedPlayerUrl = null;
+                        return "";
+                    }
+                    sBootstrappedPlayerUrl = playerUrl;
+                    Log.i(TAG, "PlayerJS bootstrapped: " + disc);
+                }
+
+                String quotedVal = JSONObject.quote(value);
+                String evalJs;
+                if ("n".equals(paramType)) {
+                    evalJs = "(function(){var f=globalThis.__kmepResolveFn;var m=globalThis.__kmepMethodName||'KW';"
+                            + "if(!f)return '';"
+                            + "var u='https://rr1---sn-nx57ynsk.googlevideo.com/videoplayback?expire=1799999999&n='+encodeURIComponent("
+                            + quotedVal
+                            + ")+'&ratebypass=yes';"
+                            + "var o=f(u,'','');if(!o||typeof o[m]!=='function')return '';"
+                            + "var out=String(o[m]());var i=out.indexOf('n=');if(i===-1)return '';"
+                            + "var s=out.substring(i+2);var a=s.indexOf('&');"
+                            + "return decodeURIComponent(a===-1?s:s.substring(0,a));})()";
+                } else if ("sig".equals(paramType)) {
+                    evalJs = "(function(){var f=globalThis.__kmepResolveFn;var m=globalThis.__kmepMethodName||'KW';"
+                            + "if(!f)return '';"
+                            + "var u='https://rr1---sn-nx57ynsk.googlevideo.com/videoplayback?expire=1799999999';"
+                            + "var o=f(u,'sig',"
+                            + quotedVal
+                            + ");if(!o||typeof o[m]!=='function')return '';"
+                            + "var out=String(o[m]());var i=out.indexOf('sig=');if(i===-1)return '';"
+                            + "var s=out.substring(i+4);var a=s.indexOf('&');"
+                            + "return decodeURIComponent(a===-1?s:s.substring(0,a));})()";
+                } else {
+                    return "";
+                }
+                CompletableFuture<String> decodeFuture = new CompletableFuture<>();
+                MAIN_HANDLER.post(() -> {
+                    if (sPlayerJsWebView == null) {
+                        decodeFuture.complete("");
+                        return;
+                    }
+                    sPlayerJsWebView.evaluateJavascript(
+                            evalJs, raw -> decodeFuture.complete(unquoteJsResult(raw)));
+                });
+                String result = decodeFuture.get(5, TimeUnit.SECONDS);
+                return result != null ? result : "";
+            } catch (Throwable t) {
+                Log.w(TAG, "decodePlayerParam failed: " + t.getMessage());
+                return "";
+            }
+        }
+    }
 }
