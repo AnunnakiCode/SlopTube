@@ -2603,10 +2603,12 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
 
     // Keep failures concise in debugInfo when all mobile/VR clients only said LOGIN_REQUIRED.
     std::string webFailures;
-    // Fallback 2: TV_SAMSUNG (TVHTML5 5.20260707 Tizen) + TVHTML5 OAuth with signatureTimestamp.
+    // Fallback 2: TV_SAMSUNG (Playlet/BlueTube TV_DOWNGRADED 5.20260114 + LIVING_ROOM_PO_TOKEN_ID).
     {
         std::string sessionVisitor;
-        {
+        std::string livingRoomPotId;
+        ensureTvSessionData(sessionVisitor, livingRoomPotId);
+        if (sessionVisitor.empty()) {
             const std::scoped_lock lock(m_visitorMutex);
             sessionVisitor = !m_visitorData.empty() ? m_visitorData : m_visionOsVisitorData;
         }
@@ -2617,11 +2619,14 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 m_visitorData = sessionVisitor;
             }
         }
+        const std::string poTokenIdentity = !livingRoomPotId.empty() ? livingRoomPotId : sessionVisitor;
         PoTokenPair poToken;
-        if (m_poTokenProvider) {
-            poToken = m_poTokenProvider(sessionVisitor, videoId);
+        if (m_poTokenProvider && !poTokenIdentity.empty()) {
+            poToken = m_poTokenProvider(poTokenIdentity, videoId);
         }
-        const std::string potTag = poToken.streamToken.empty() ? ",no-pot" : ",pot";
+        const std::string potTag =
+            (poToken.streamToken.empty() ? ",no-pot" : ",pot") +
+            std::string(livingRoomPotId.empty() ? ",no-lr" : ",lr");
         auto manifest = ensureCipherManifest(videoId);
         if (manifest.signatureTimestamp.empty()) {
             if (auto tvSts = tvSignatureTimestamp(m_http)) {
@@ -2714,15 +2719,26 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .beginObject("context")
                 .beginObject("client")
                 .field("clientName", "TVHTML5")
-                .field("clientVersion", "5.20260707")
+                .field("clientVersion", "5.20260114")
                 .field("deviceMake", "Samsung")
-                .field("deviceModel", "UKS9800")
+                .field("deviceModel", "SmartTV")
                 .field("osName", "Tizen")
-                .field("osVersion", "2.4.0")
+                .field("osVersion", "4.0.0.2")
+                .field("platform", "TV")
+                .field("originalUrl", "https://www.youtube.com/tv")
+                .field("theme", "CLASSIC")
+                .field("playerType", "UNIPLAYER")
+                .field("browserName", "SamsungBrowser")
+                .field("browserVersion", "9.2")
                 .field("utcOffsetMinutes", std::int64_t{0})
                 .field("timeZone", "UTC")
                 .field("hl", m_locale.language)
                 .field("gl", m_locale.region);
+            if (!livingRoomPotId.empty()) {
+                body.beginObject("tvAppInfo")
+                    .field("livingRoomPoTokenId", livingRoomPotId)
+                    .endObject();
+            }
             if (!sessionVisitor.empty()) {
                 body.field("visitorData", sessionVisitor);
             }
@@ -2737,10 +2753,10 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
 
             std::vector<std::string> headers{
                 std::string(http::kJsonContentType),
-                "User-Agent: Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 "
-                "(KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+                "User-Agent: Mozilla/5.0(SMART-TV; Linux; Tizen 4.0.0.2) AppleWebkit/605.1.15 "
+                "(KHTML, like Gecko) SamsungBrowser/9.2 TV Safari/605.1.15",
                 "X-YouTube-Client-Name: 7",
-                "X-YouTube-Client-Version: 5.20260707",
+                "X-YouTube-Client-Version: 5.20260114",
                 "Origin: https://www.youtube.com",
                 "Referer: https://www.youtube.com/tv",
             };
@@ -2760,7 +2776,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
             http::Request req{
                 .method = http::Method::Post,
-                .url = "https://m.youtube.com/youtubei/v1/player" + std::string(kQuery),
+                .url = "https://www.youtube.com/youtubei/v1/player" + std::string(kQuery),
                 .headers = std::move(headers),
                 .body = body.take(),
                 .retryOnStall = true,
@@ -2791,8 +2807,8 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             parsed->cpn = cpn;
             const std::string nStat = deobfuscateN(*parsed);
             const std::vector<std::string> tvStreamHeaders{
-                "User-Agent: Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) "
-                "AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+                "User-Agent: Mozilla/5.0(SMART-TV; Linux; Tizen 4.0.0.2) AppleWebkit/605.1.15 "
+                "(KHTML, like Gecko) SamsungBrowser/9.2 TV Safari/605.1.15",
                 "Origin: https://www.youtube.com",
                 "Referer: https://www.youtube.com/tv",
             };
@@ -3954,6 +3970,63 @@ std::string Api::fetchSwJsVisitorData() {
         return {};
     }
     return std::string(json::string(*swRoot, "/0/2/0/0/13"));
+}
+
+void Api::ensureTvSessionData(std::string& visitorOut, std::string& livingRoomPotIdOut) {
+    const auto now = std::chrono::steady_clock::now();
+    {
+        const std::scoped_lock lock(m_visitorMutex);
+        if (!m_livingRoomPoTokenId.empty() &&
+            (now - m_tvSessionAt) < std::chrono::hours(6)) {
+            visitorOut = m_tvVisitorData;
+            livingRoomPotIdOut = m_livingRoomPoTokenId;
+            return;
+        }
+    }
+    http::Request req{
+        .method = http::Method::Get,
+        .url = "https://www.youtube.com/tv",
+        .headers =
+            {
+                "Accept: */*",
+                "Accept-Language: *",
+                "User-Agent: Mozilla/5.0(SMART-TV; Linux; Tizen 4.0.0.2) AppleWebkit/605.1.15 "
+                "(KHTML, like Gecko) SamsungBrowser/9.2 TV Safari/605.1.15",
+                "Referer: https://www.youtube.com/tv",
+            },
+        .retryOnStall = true,
+    };
+    auto resp = m_http.send(req);
+    if (!resp || !resp->ok()) {
+        return;
+    }
+    const auto extractJsonField = [&](std::string_view key) -> std::string {
+        const std::string needle = "\"" + std::string(key) + "\":\"";
+        const auto pos = resp->body.find(needle);
+        if (pos == std::string::npos) {
+            return {};
+        }
+        const auto start = pos + needle.size();
+        const auto end = resp->body.find('"', start);
+        if (end == std::string::npos || end <= start) {
+            return {};
+        }
+        return resp->body.substr(start, end - start);
+    };
+    const std::string lr = extractJsonField("LIVING_ROOM_PO_TOKEN_ID");
+    const std::string vd = extractJsonField("visitorData");
+    {
+        const std::scoped_lock lock(m_visitorMutex);
+        if (!lr.empty()) {
+            m_livingRoomPoTokenId = lr;
+        }
+        if (!vd.empty()) {
+            m_tvVisitorData = vd;
+        }
+        m_tvSessionAt = now;
+        visitorOut = m_tvVisitorData;
+        livingRoomPotIdOut = m_livingRoomPoTokenId;
+    }
 }
 
 Result<json::Element> Api::post(Endpoint endpoint, ClientKind client, json::Writer body,
