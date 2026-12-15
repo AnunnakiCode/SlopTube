@@ -233,13 +233,20 @@ bool HttpSource::fetch(std::int64_t index, Block& out) const {
         const auto start = std::chrono::steady_clock::now();
         auto response = m_http.send(
             {.url = url, .headers = headers, .retryOnStall = true, .cancelled = &m_cancelled});
+        m_stats.m_lastBlockIndex = index;
+        m_stats.m_lastStatus = response ? response->status : -1;
         if (response && response->ok()) {
             out = std::move(response->body);
+            const auto elapsed = std::chrono::steady_clock::now() - start;
+            const double sec = std::chrono::duration<double>(elapsed).count();
+            if (sec > 0.0) {
+                m_stats.m_lastKbps = static_cast<std::int64_t>(
+                    static_cast<double>(out.size()) / 1024.0 / sec);
+            }
             // Short blocks measure latency, and local files are not the network.
             if (static_cast<std::int64_t>(out.size()) == kBlockSize &&
                 !m_url.starts_with(http::kFileScheme)) {
-                m_stats.addTransfer(static_cast<std::int64_t>(out.size()),
-                                    std::chrono::steady_clock::now() - start);
+                m_stats.addTransfer(static_cast<std::int64_t>(out.size()), elapsed);
             }
             return true;
         }
