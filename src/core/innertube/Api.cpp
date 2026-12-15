@@ -533,7 +533,7 @@ Api::Api(const http::Client& http, auth::Session& session, Locale locale)
 Result<Page> Api::feed(Feed feed, std::string_view youtubeCookies) {
     if ((feed == Feed::Subscriptions || feed == Feed::Home) && !youtubeCookies.empty()) {
         // BilaiTube's exact WEB desktop InnerTube request for FEsubscriptions.
-        constexpr std::string_view kWebVersion = "2.20250122.04.00";
+        constexpr std::string_view kWebVersion = "2.20260708.00.00";
         auto body = openBody();
         body.beginObject("context")
             .beginObject("client")
@@ -2387,6 +2387,13 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
 
     std::string failures;
     std::optional<Player> bestFallback;
+    bool bestFallbackHasPot = false;
+    const auto saveFallback = [&](Player&& p, bool hasPot) {
+        if (!bestFallback || (hasPot && !bestFallbackHasPot)) {
+            bestFallback = std::move(p);
+            bestFallbackHasPot = hasPot;
+        }
+    };
     const auto hasHdFormats = [](const Player& p) -> bool {
         return p.formats.size() > 2 ||
                std::ranges::any_of(p.formats, [](const Format& f) { return f.height > 360; });
@@ -2476,9 +2483,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 if (hasHdFormats(*parsed)) {
                     return parsed;
                 }
-                if (!bestFallback) {
-                    bestFallback = std::move(*parsed);
-                }
+                saveFallback(std::move(*parsed), false);
                 failures += clientProfile(client).name;
                 failures += ": 360p-only; ";
             } else {
@@ -2570,9 +2575,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             if (hasHdFormats(*parsed)) {
                                 return parsed;
                             }
-                            if (!bestFallback) {
-                                bestFallback = std::move(*parsed);
-                            }
+                            saveFallback(std::move(*parsed), false);
                             failures += "ANDROID_REEL: 360p-only; ";
                         }
                         failures += "ANDROID_REEL: stream HTTP " + std::to_string(streamStatus) + "; ";
@@ -2898,9 +2901,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             if (hasHd) {
                                 return parsed;
                             }
-                            if (!bestFallback) {
-                                bestFallback = std::move(*parsed);
-                            }
+                            saveFallback(std::move(*parsed), !poToken.streamToken.empty());
                         }
                         failures += "MWEB: stream HTTP " + std::to_string(streamStatus) + " (" + nStat + potTag + "); ";
                     } else {
@@ -3028,9 +3029,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             if (hasHd) {
                                 return parsed;
                             }
-                            if (!bestFallback) {
-                                bestFallback = std::move(*parsed);
-                            }
+                            saveFallback(std::move(*parsed), !poToken.streamToken.empty());
                         }
                         failures += "WEB_AUTH: stream HTTP " + std::to_string(streamStatus) +
                                     " (" + nStat + potTag + "); ";
@@ -3054,6 +3053,90 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
         }
 
+        // Try TVHTML5 Cobalt (kmep-main 7.20260707.07.00 on www.youtube.com) first, then Tizen.
+        {
+            auto body = openBody();
+            body.field("videoId", videoId)
+                .field("cpn", cpn)
+                .field("contentCheckOk", true)
+                .field("racyCheckOk", true)
+                .beginObject("playbackContext")
+                .beginObject("contentPlaybackContext")
+                .field("html5Preference", "HTML5_PREF_WANTS");
+            if (!manifest.signatureTimestamp.empty()) {
+                body.field("signatureTimestamp", std::stoll(manifest.signatureTimestamp));
+            }
+            body.endObject()
+                .endObject()
+                .beginObject("context")
+                .beginObject("client")
+                .field("clientName", "TVHTML5")
+                .field("clientVersion", "7.20260707.07.00")
+                .field("hl", m_locale.language)
+                .field("gl", m_locale.region);
+            if (!sessionVisitor.empty()) {
+                body.field("visitorData", sessionVisitor);
+            }
+            body.endObject()
+                .endObject();
+            if (!poToken.playerToken.empty()) {
+                body.beginObject("serviceIntegrityDimensions")
+                    .field("poToken", poToken.playerToken)
+                    .endObject();
+            }
+            body.endObject();
+
+            std::vector<std::string> headers{
+                std::string(http::kJsonContentType),
+                "User-Agent: Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold "
+                "(unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)",
+                "X-YouTube-Client-Name: 7",
+                "X-YouTube-Client-Version: 7.20260707.07.00",
+                "Origin: https://www.youtube.com",
+                "Referer: https://www.youtube.com/tv",
+            };
+            if (!sessionVisitor.empty()) {
+                headers.push_back("X-Goog-Visitor-Id: " + sessionVisitor);
+            }
+            http::Request req{
+                .method = http::Method::Post,
+                .url = "https://www.youtube.com/youtubei/v1/player" + std::string(kQuery),
+                .headers = std::move(headers),
+                .body = body.take(),
+                .retryOnStall = true,
+            };
+            if (auto resp = m_http.send(req); resp && resp->ok()) {
+                if (auto root = json::parse(resp->body)) {
+                    if (auto parsed = parser::player(*root, decipher)) {
+                        parsed->cpn = cpn;
+                        const std::string nStat = deobfuscateN(*parsed);
+                        for (auto& fmt : parsed->formats) {
+                            appendPoTokenParam(fmt.url, poToken.streamToken);
+                        }
+                        long streamStatus = 0;
+                        if (probeStream(*parsed,
+                                        {"User-Agent: Mozilla/5.0 (ChromiumStylePlatform) "
+                                         "Cobalt/25.lts.30.1034943-gold (unlike Gecko), "
+                                         "Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)"},
+                                        streamStatus)) {
+                            if (hasHdFormats(*parsed)) {
+                                return parsed;
+                            }
+                            saveFallback(std::move(*parsed), !poToken.streamToken.empty());
+                        } else {
+                            failures += "TV_COBALT: stream HTTP " + std::to_string(streamStatus) +
+                                        " (" + nStat + potTag + "); ";
+                        }
+                    } else {
+                        failures += "TV_COBALT: " + parsed.error().message + "; ";
+                    }
+                }
+            } else {
+                failures += "TV_COBALT: HTTP ";
+                failures += resp ? std::to_string(resp->status) : resp.error().message;
+                failures += "; ";
+            }
+        }
         if (auto p = tryTvSamsung(false, "TV_SAMSUNG")) {
             return p;
         }
