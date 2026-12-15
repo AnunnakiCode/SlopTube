@@ -155,10 +155,10 @@ float App::drawWatchHeader(Frame& frame, ImVec2 origin, float width) {
     if (info && frame.touch.tapped({origin.x, top}, {origin.x + width, y})) {
         openSheet(Sheet::Description);
     }
-    if (m_watch.player && !m_watch.player->debugInfo.empty()) {
+    if (m_watch.details && !m_watch.details->debugInfo.empty()) {
         y += 4.0f;
-        y += c.paragraph({left, y}, textWidth, theme::kCaptionSize,
-                         theme::kTextSecondary, m_watch.player->debugInfo, 6);
+        y += c.paragraph({origin.x + gutter, y}, textWidth, theme::kCaptionSize,
+                         theme::kTextSecondary, m_watch.details->debugInfo, 6);
     }
     y += c.dp(kActionsTop);
 
