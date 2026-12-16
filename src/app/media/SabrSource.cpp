@@ -80,6 +80,8 @@ SabrSource::SabrSource(const http::Client& http, const innertube::Player& player
     m_stats.m_sabrSegLen = 0;
     m_stats.m_sabrErr = 0;
     m_stats.m_sabrDemux = -1;
+    m_stats.m_sabrGotItag = 0;
+    m_stats.m_sabrGotInit = -1;
     m_fetcher = std::thread([this] {
         if (!guarded("sabr source", [this] { fetchLoop(); })) {
             {
@@ -324,10 +326,21 @@ void SabrSource::fetchLoop() {
 
             int added = 0;
             for (auto& seg : parsed.segments) {
+                if (m_stats.m_sabrGotItag == 0) {
+                    m_stats.m_sabrGotItag = seg.itag;
+                    m_stats.m_sabrGotInit = seg.initSegment ? 1 : 0;
+                }
                 if (seg.itag != m_format.itag) {
                     continue;
                 }
-                if (seg.initSegment) {
+                const bool looksLikeInit =
+                    (seg.data.size() >= 8 && seg.data.substr(4, 4) == "ftyp") ||
+                    (seg.data.size() >= 4 &&
+                     static_cast<unsigned char>(seg.data[0]) == 0x1Au &&
+                     static_cast<unsigned char>(seg.data[1]) == 0x45u &&
+                     static_cast<unsigned char>(seg.data[2]) == 0xDFu &&
+                     static_cast<unsigned char>(seg.data[3]) == 0xA3u);
+                if (seg.initSegment || (m_initSegment.empty() && looksLikeInit)) {
                     m_initSegment = std::move(seg.data);
                     m_stats.m_sabrInitLen = static_cast<int>(m_initSegment.size());
                     continue;

@@ -973,7 +973,9 @@ std::string Player::networkDebug() const {
                ",err=" + std::to_string(m_network.sabrErr()) +
                ",dx=" + std::to_string(m_network.sabrDemux()) +
                ",pot=" + std::to_string(m_network.sabrPotLen()) +
-               ",cfg=" + std::to_string(m_network.sabrCfgLen()) + "]";
+               ",cfg=" + std::to_string(m_network.sabrCfgLen()) +
+               ",got=" + std::to_string(m_network.sabrGotItag()) +
+               ",gi=" + std::to_string(m_network.sabrGotInit()) + "]";
     }
     return out;
 }
