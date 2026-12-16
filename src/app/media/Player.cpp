@@ -534,6 +534,12 @@ struct Player::Session {
     std::atomic<int> dbgVideoPending = -1;
     std::atomic<int> dbgVideoInFull = 0;
     std::atomic<int> dbgAudioDrained = 0;
+    std::atomic<std::int64_t> dbgVideoSeq = -1;
+    std::atomic<std::int64_t> dbgVideoPtsMs = -1;
+    std::atomic<int> dbgVideoRendered = 0;
+    std::atomic<int> dbgVideoDropped = 0;
+    std::atomic<int> dbgVideoSkipped = 0;
+    std::atomic<int> dbgVideoOutRes = -99;
 
     // Live: the segment audio is demuxed from, and its start: where a quality switch begins.
     void setLivePosition(std::int64_t sequence, std::int64_t startUs) {
@@ -665,7 +671,7 @@ bool Player::Input::advance(std::span<Track* const> tracks, bool wait) {
     auto file = std::make_unique<SegmentFile>(std::move(next->data));
     if (!file->open()) {
         if (sabr && !tracks.empty() && tracks[0] && tracks[0]->extractor == demuxer()) {
-            // Note: track 0 is video when main is advancing.
+            ++session.dbgVideoSkipped;
         }
         __android_log_print(ANDROID_LOG_WARN, kLogTag, "%s: cannot demux segment %lld",
                             live ? "live" : "sabr", static_cast<long long>(next->sequence));
@@ -977,7 +983,13 @@ std::string Player::networkDebug() const {
                ",ap=" + std::to_string(m_session->dbgAudioPending.load()) +
                ",vp=" + std::to_string(m_session->dbgVideoPending.load()) +
                ",pr=" + std::to_string(m_session->dbgVideoInFull.load()) +
-               ",ad=" + std::to_string(m_session->dbgAudioDrained.load());
+               ",ad=" + std::to_string(m_session->dbgAudioDrained.load()) +
+               ",vsq=" + std::to_string(m_session->dbgVideoSeq.load()) +
+               ",vpt=" + std::to_string(m_session->dbgVideoPtsMs.load()) +
+               ",vfr=" + std::to_string(m_session->dbgVideoRendered.load()) +
+               ",vdr=" + std::to_string(m_session->dbgVideoDropped.load()) +
+               ",vsk=" + std::to_string(m_session->dbgVideoSkipped.load()) +
+               ",vou=" + std::to_string(m_session->dbgVideoOutRes.load());
     }
     out += "]";
     if (m_network.sabrItag() > 0) {
@@ -1493,6 +1505,7 @@ void Player::decodeLoop(Session& session) {
         if (video.active() && video.pending.index < 0 && !video.outputEnded) {
             AMediaCodecBufferInfo info{};
             const ssize_t index = AMediaCodec_dequeueOutputBuffer(videoCodec, &info, 0);
+            session.dbgVideoOutRes = static_cast<int>(index);
             if (index >= 0) {
                 if ((info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) != 0) {
                     video.outputEnded = true;
@@ -1513,10 +1526,12 @@ void Player::decodeLoop(Session& session) {
             const auto index = static_cast<std::size_t>(video.pending.index);
             if (video.pending.presentationUs < videoDiscardUs) {
                 video.drop();
+                ++session.dbgVideoDropped;
                 progressed = true;
             } else if (!firstFrameShown) {
                 AMediaCodec_releaseOutputBuffer(videoCodec, index, !m_videoHidden); // Poster.
                 video.pending.index = -1;
+                ++session.dbgVideoRendered;
                 firstFrameShown = true;
             } else if (session.clockBaseUs >= 0) {
                 const std::int64_t clock = session.clockUs();
@@ -1550,6 +1565,11 @@ void Player::decodeLoop(Session& session) {
                 } else if (video.pending.presentationUs <= clock + kRenderAheadUs) {
                     const bool late = video.pending.presentationUs < clock - kLateDropUs;
                     AMediaCodec_releaseOutputBuffer(videoCodec, index, !late && !m_videoHidden);
+                    if (late) {
+                        ++session.dbgVideoDropped;
+                    } else {
+                        ++session.dbgVideoRendered;
+                    }
                     video.pending.index = -1;
                     progressed = true;
                 } else if (!audioInput && session.audio.drained() && !audio.inputEnded &&
@@ -1578,6 +1598,10 @@ void Player::decodeLoop(Session& session) {
         session.dbgVideoPending = static_cast<int>(video.pending.index);
         session.dbgVideoInFull = progressed ? 1 : 0;
         session.dbgAudioDrained = session.audio.drained() ? 1 : 0;
+        if (main) {
+            session.dbgVideoSeq = main->sequence;
+            session.dbgVideoPtsMs = AMediaExtractor_getSampleTime(main->demuxer()) / 1000;
+        }
         if (ended) {
             const bool sourceFailed =
                 (main && main->source && main->source->failed()) ||
