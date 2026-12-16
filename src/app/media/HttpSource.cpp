@@ -85,6 +85,7 @@ void HttpSource::cancel() {
     {
         const std::scoped_lock lock(m_mutex); // Pairs with waiters so the wake-up is not lost.
         m_cancelled = true;
+        m_fetchAbort = true;
     }
     m_changed.notify_all();
 }
@@ -120,6 +121,11 @@ const HttpSource::Block* HttpSource::waitForBlock(std::int64_t index,
     if (index != m_readBlock) {
         m_readBlock = index;
         m_stats.m_readBlockStat = index;
+        if (m_fetchingIndex >= 0 &&
+            (m_fetchingIndex < index - kKeepBehindBlocks ||
+             m_fetchingIndex > index + readAheadBlocks())) {
+            m_fetchAbort = true;
+        }
         m_changed.notify_all();
     }
     while (true) {
@@ -155,17 +161,26 @@ void HttpSource::prefetchLoop() {
                 }
                 return false;
             });
+            if (wanted >= 0) {
+                m_fetchingIndex = wanted;
+                m_fetchAbort = m_cancelled.load();
+            }
         }
         if (wanted < 0) {
             continue;
         }
 
+        m_stats.m_fetchingBlockStat = wanted;
         Block block;
         const bool ok = fetch(wanted, block);
         {
             const std::scoped_lock lock(m_mutex);
+            m_fetchingIndex = -1;
+            const bool aborted = m_fetchAbort.exchange(false);
             if (!ok) {
-                m_failed = true;
+                if (!aborted && !m_cancelled) {
+                    m_failed = true;
+                }
             } else {
                 if (static_cast<std::int64_t>(block.size()) < kBlockSize) {
                     m_lastBlock = wanted;
@@ -230,10 +245,10 @@ bool HttpSource::fetch(std::int64_t index, Block& out) const {
     url += std::to_string(first + kBlockSize - 1);
     const auto headers = streamHeadersForUrl(m_url);
 
-    for (int attempt = 0; attempt < kFetchAttempts && !m_cancelled; ++attempt) {
+    for (int attempt = 0; attempt < kFetchAttempts && !m_cancelled && !m_fetchAbort; ++attempt) {
         const auto start = std::chrono::steady_clock::now();
         auto response = m_http.send(
-            {.url = url, .headers = headers, .retryOnStall = true, .cancelled = &m_cancelled});
+            {.url = url, .headers = headers, .retryOnStall = true, .cancelled = &m_fetchAbort});
         m_stats.m_lastBlockIndex = index;
         m_stats.m_lastStatus = response ? response->status : -1;
         if (response && response->ok()) {
