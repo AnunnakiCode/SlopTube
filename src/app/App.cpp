@@ -202,6 +202,11 @@ App::App(android_app* native)
         auto [playerTok, streamTok] = mintPoToken(sessionId, videoId);
         return innertube::Api::PoTokenPair{std::move(playerTok), std::move(streamTok)};
     });
+    auto sabrPotRefresher = [](std::string_view videoId, bool force) {
+        return mintPoToken(force ? "!force:" : "", videoId).second;
+    };
+    m_player.setPoTokenRefresher(sabrPotRefresher);
+    m_previewPlayer.setPoTokenRefresher(sabrPotRefresher);
     m_api.setJsCipherDecoder([](std::string_view playerUrl, std::string_view playerJs,
                                 std::string_view paramType, std::string_view value) {
         return decodePlayerParam(playerUrl, playerJs, paramType, value);
