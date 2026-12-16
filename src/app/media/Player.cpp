@@ -664,6 +664,9 @@ bool Player::Input::advance(std::span<Track* const> tracks, bool wait) {
     }
     auto file = std::make_unique<SegmentFile>(std::move(next->data));
     if (!file->open()) {
+        if (sabr && !tracks.empty() && tracks[0] && tracks[0]->extractor == demuxer()) {
+            // Note: track 0 is video when main is advancing.
+        }
         __android_log_print(ANDROID_LOG_WARN, kLogTag, "%s: cannot demux segment %lld",
                             live ? "live" : "sabr", static_cast<long long>(next->sequence));
         return true; // Skipped; the next one follows.
@@ -671,8 +674,21 @@ bool Player::Input::advance(std::span<Track* const> tracks, bool wait) {
     AMediaExtractor* previous = demuxer();
     for (Track* track : tracks) {
         if (track->extractor == previous && track->active()) {
-            AMediaExtractor_selectTrack(file->extractor.get(),
-                                        static_cast<std::size_t>(track->index));
+            std::int32_t selIndex = track->index;
+            const auto trackCount = static_cast<std::int32_t>(
+                AMediaExtractor_getTrackCount(file->extractor.get()));
+            if (selIndex < 0 || selIndex >= trackCount) {
+                if (const auto found = findTrack(file->extractor.get(), "video/")) {
+                    selIndex = *found;
+                } else if (const auto foundA = findTrack(file->extractor.get(), "audio/")) {
+                    selIndex = *foundA;
+                }
+            }
+            if (selIndex >= 0 && selIndex < trackCount) {
+                AMediaExtractor_selectTrack(file->extractor.get(),
+                                            static_cast<std::size_t>(selIndex));
+                track->index = selIndex;
+            }
             track->extractor = file->extractor.get();
         }
     }
@@ -976,7 +992,11 @@ std::string Player::networkDebug() const {
                ",cfg=" + std::to_string(m_network.sabrCfgLen()) +
                ",got=" + std::to_string(m_network.sabrGotItag()) +
                ",gi=" + std::to_string(m_network.sabrGotInit()) +
-               ",g2=" + std::to_string(m_network.sabrGotItag2()) + "]";
+               ",g2=" + std::to_string(m_network.sabrGotItag2()) +
+               ",vs=" + std::to_string(m_network.sabrVSeq()) +
+               ",vr=" + std::to_string(m_network.sabrVReady()) +
+               ",vt=" + std::to_string(m_network.sabrVEndSec()) +
+               ",ve=" + std::to_string(m_network.sabrVEnded()) + "]";
     }
     return out;
 }

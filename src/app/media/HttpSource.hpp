@@ -45,6 +45,11 @@ public:
     [[nodiscard]] int sabrGotItag() const { return m_sabrGotItag.load(); }
     [[nodiscard]] int sabrGotInit() const { return m_sabrGotInit.load(); }
     [[nodiscard]] int sabrGotItag2() const { return m_sabrGotItag2.load(); }
+    [[nodiscard]] int sabrVSeq() const { return m_sabrVSeq.load(); }
+    [[nodiscard]] int sabrVReady() const { return m_sabrVReady.load(); }
+    [[nodiscard]] int sabrVEndSec() const { return m_sabrVEndSec.load(); }
+    [[nodiscard]] int sabrVEnded() const { return m_sabrVEnded.load(); }
+    [[nodiscard]] int sabrVDemux() const { return m_sabrVDemux.load(); }
 
 private:
     friend class HttpSource;
@@ -70,6 +75,11 @@ private:
     std::atomic<int> m_sabrGotItag = 0;
     std::atomic<int> m_sabrGotInit = -1;
     std::atomic<int> m_sabrGotItag2 = 0;
+    std::atomic<int> m_sabrVSeq = -1;
+    std::atomic<int> m_sabrVReady = 0;
+    std::atomic<int> m_sabrVEndSec = 0;
+    std::atomic<int> m_sabrVEnded = 0;
+    std::atomic<int> m_sabrVDemux = -1;
 };
 
 // A download feeding a demuxer, cancelled when the session it belongs to stops.

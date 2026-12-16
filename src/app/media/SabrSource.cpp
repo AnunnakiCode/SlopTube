@@ -83,6 +83,13 @@ SabrSource::SabrSource(const http::Client& http, const innertube::Player& player
     m_stats.m_sabrGotItag = 0;
     m_stats.m_sabrGotInit = -1;
     m_stats.m_sabrGotItag2 = 0;
+    if (!m_format.isAudio) {
+        m_stats.m_sabrVSeq = -1;
+        m_stats.m_sabrVReady = 0;
+        m_stats.m_sabrVEndSec = 0;
+        m_stats.m_sabrVEnded = 0;
+        m_stats.m_sabrVDemux = -1;
+    }
     m_allowedItags.insert(m_format.itag);
     for (const auto& f : player.formats) {
         if (!f.sabr) {
@@ -172,6 +179,9 @@ std::optional<Segment> SabrSource::take(bool wait) {
     }
     Segment seg = std::move(m_ready.front());
     m_ready.pop_front();
+    if (!m_format.isAudio) {
+        m_stats.m_sabrVReady = static_cast<int>(m_ready.size());
+    }
     lock.unlock();
     m_changed.notify_all();
     return seg;
@@ -387,12 +397,19 @@ void SabrSource::fetchLoop() {
                 combined.append(seg.data);
                 m_stats.m_sabrSegLen = static_cast<int>(seg.data.size());
                 m_ready.push_back(Segment{.sequence = seg.sequenceNumber, .data = std::move(combined)});
+                if (!m_format.isAudio) {
+                    m_stats.m_sabrVSeq = static_cast<int>(seg.sequenceNumber);
+                    m_stats.m_sabrVReady = static_cast<int>(m_ready.size());
+                }
                 m_writtenSeqs.insert(seg.sequenceNumber);
                 if (m_firstSeq == 0 || seg.sequenceNumber < m_firstSeq) {
                     m_firstSeq = seg.sequenceNumber;
                 }
                 m_lastSeq = std::max(m_lastSeq, seg.sequenceNumber);
                 m_lastEndMs = std::max(m_lastEndMs, seg.startMs + seg.durationMs);
+                if (!m_format.isAudio) {
+                    m_stats.m_sabrVEndSec = static_cast<int>(m_lastEndMs / 1000);
+                }
                 m_stats.m_lastBlockIndex = seg.sequenceNumber;
                 ++added;
             }
@@ -420,6 +437,9 @@ void SabrSource::fetchLoop() {
                 }
             }
             backoffMs = std::min<std::int64_t>(parsed.backoffMs, 5000);
+        }
+        if (!m_format.isAudio) {
+            m_stats.m_sabrVEnded = m_ended ? 1 : 0;
         }
         m_changed.notify_all();
 
