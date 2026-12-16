@@ -14,6 +14,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -120,6 +121,7 @@ public:
     [[nodiscard]] const innertube::VideoDetails* details() const;
 
     [[nodiscard]] std::int64_t bandwidthBps() const { return m_network.bandwidthBps(); }
+    [[nodiscard]] std::string networkDebug() const;
 
 private:
     struct Input;
