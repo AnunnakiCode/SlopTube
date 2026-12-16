@@ -18,7 +18,7 @@ using namespace std::chrono_literals;
 
 constexpr std::size_t kReadAheadSegments = 4;
 constexpr std::size_t kBriefReadAheadSegments = 1;
-constexpr int kMaxIdleRequests = 4;
+constexpr int kMaxIdleRequests = 8;
 constexpr int kMaxRedirects = 3;
 
 std::string stripQueryParam(std::string_view url, std::string_view name) {
@@ -226,7 +226,7 @@ void SabrSource::fetchLoop() {
             params.format = m_format;
             params.hasInitSegment = !m_initSegment.empty();
             params.playerTimeMs = m_lastEndMs > 0 ? m_lastEndMs : m_playerTimeMs;
-            params.bandwidthEstimate = m_stats.bandwidthBps();
+            params.bandwidthEstimate = m_format.bitrate > 0 ? m_format.bitrate * 2 : 0;
             if (m_lastEndMs > m_bufferedStartMs && m_lastSeq > 0) {
                 params.hasBufferedRange = true;
                 params.bufferedStartMs = m_bufferedStartMs;
@@ -358,7 +358,7 @@ void SabrSource::fetchLoop() {
                 if (!m_allowedItags.contains(seg.itag)) {
                     continue;
                 }
-                if (m_activeItag == 0) {
+                if (m_activeItag == 0 || (seg.initSegment && seg.itag != m_activeItag)) {
                     m_activeItag = seg.itag;
                 } else if (seg.itag != m_activeItag) {
                     continue;
