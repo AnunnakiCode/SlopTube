@@ -30,6 +30,7 @@ public:
     [[nodiscard]] long lastStatus() const { return m_lastStatus.load(); }
     [[nodiscard]] std::int64_t lastKbps() const { return m_lastKbps.load(); }
     [[nodiscard]] std::int64_t lastBlockIndex() const { return m_lastBlockIndex.load(); }
+    [[nodiscard]] std::int64_t readBlock() const { return m_readBlockStat.load(); }
     [[nodiscard]] int waitingReads() const { return m_waitingReads.load(); }
 
 private:
@@ -40,6 +41,7 @@ private:
     std::atomic<long> m_lastStatus = 0;
     std::atomic<std::int64_t> m_lastKbps = 0;
     std::atomic<std::int64_t> m_lastBlockIndex = -1;
+    std::atomic<std::int64_t> m_readBlockStat = 0;
 };
 
 // A download feeding a demuxer, cancelled when the session it belongs to stops.
