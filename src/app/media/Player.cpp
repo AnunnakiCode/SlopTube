@@ -680,11 +680,6 @@ bool Player::Input::advance(std::span<Track* const> tracks, bool wait) {
                             live ? "live" : "sabr", static_cast<long long>(next->sequence));
         return true; // Skipped; the next one follows.
     }
-    const std::int64_t rawStartUs = AMediaExtractor_getSampleTime(file->extractor.get());
-    std::int64_t offsetUs = 0;
-    if (sabr && next->startUs > 0 && rawStartUs >= 0 && rawStartUs < next->startUs / 2) {
-        offsetUs = next->startUs;
-    }
     AMediaExtractor* previous = demuxer();
     for (Track* track : tracks) {
         if (track->extractor == previous && track->active()) {
@@ -704,6 +699,15 @@ bool Player::Input::advance(std::span<Track* const> tracks, bool wait) {
                 track->index = selIndex;
             }
             track->extractor = file->extractor.get();
+        }
+    }
+    const std::int64_t rawStartUs = AMediaExtractor_getSampleTime(file->extractor.get());
+    std::int64_t offsetUs = 0;
+    if (sabr && next->startUs > 0 && rawStartUs >= 0 && rawStartUs < next->startUs / 2) {
+        offsetUs = next->startUs;
+    }
+    for (Track* track : tracks) {
+        if (track->extractor == file->extractor.get() && track->active()) {
             track->ptsOffsetUs = offsetUs;
         }
     }
