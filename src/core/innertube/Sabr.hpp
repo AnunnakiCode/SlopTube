@@ -25,6 +25,7 @@ struct SabrRequestParams {
     std::string ustreamerConfigBytes; // Raw decoded bytes from videoPlaybackUstreamerConfig.
     SabrFormatSpec format;
     std::int64_t playerTimeMs = 0;
+    std::int64_t elapsedMs = 0;
     float playbackRate = 1.0f;
     std::int64_t bandwidthEstimate = 0;
     bool hasInitSegment = false;

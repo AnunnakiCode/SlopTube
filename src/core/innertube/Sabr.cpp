@@ -255,9 +255,12 @@ std::string decodeBase64(std::string_view input) {
 std::string buildSabrPlaybackRequest(const SabrRequestParams& params) {
     PbWriter state;
     if (!params.format.isAudio) {
+        const auto targetH = static_cast<std::uint64_t>(std::max(params.format.height, 360));
+        state.writeUint(16, targetH);
         state.writeUint(18, static_cast<std::uint64_t>(std::max(params.format.width, 640)));
-        state.writeUint(19, static_cast<std::uint64_t>(std::max(params.format.height, 360)));
-        state.writeUint(21, static_cast<std::uint64_t>(std::max(params.format.height, 360)));
+        state.writeUint(19, targetH);
+        state.writeUint(21, targetH);
+        state.writeUint(26, 2);
         const std::int64_t est = params.bandwidthEstimate > 0 ? params.bandwidthEstimate
                                                               : params.format.bitrate * 2;
         if (est > 0) {
@@ -266,9 +269,13 @@ std::string buildSabrPlaybackRequest(const SabrRequestParams& params) {
     } else if (params.bandwidthEstimate > 0) {
         state.writeUint(23, static_cast<std::uint64_t>(params.bandwidthEstimate));
     }
+    const auto elapsedU = static_cast<std::uint64_t>(std::max<std::int64_t>(params.elapsedMs, 0));
     state.writeUint(28, static_cast<std::uint64_t>(std::max<std::int64_t>(params.playerTimeMs, 0)));
-    state.writeUint(34, 1);
+    state.writeUint(29, elapsedU);
+    state.writeUint(34, 2);
     state.writeFloat32(35, params.playbackRate > 0.0f ? params.playbackRate : 1.0f);
+    state.writeUint(36, elapsedU);
+    state.writeUint(39, elapsedU);
     state.writeUint(40, params.format.isAudio ? 1u : 2u);
     if (params.format.isAudio && params.format.isDrc) {
         state.writeUint(46, 1);
@@ -298,7 +305,6 @@ std::string buildSabrPlaybackRequest(const SabrRequestParams& params) {
         rng.writeMessage(6, tr);
         req.writeMessage(3, rng);
     }
-    req.writeUint(4, static_cast<std::uint64_t>(std::max<std::int64_t>(params.playerTimeMs, 0)));
     if (!params.ustreamerConfigBytes.empty()) {
         req.writeBytes(5, params.ustreamerConfigBytes);
     }
