@@ -18,7 +18,7 @@ using namespace std::chrono_literals;
 
 constexpr std::size_t kReadAheadSegments = 4;
 constexpr std::size_t kBriefReadAheadSegments = 1;
-constexpr int kMaxIdleRequests = 8;
+constexpr int kMaxIdleRequests = 24;
 constexpr int kMaxRedirects = 3;
 
 std::string stripQueryParam(std::string_view url, std::string_view name) {
@@ -210,6 +210,7 @@ std::string SabrSource::buildPostUrl(std::int64_t rn) const {
 }
 
 void SabrSource::fetchLoop() {
+    const auto sessionStart = std::chrono::steady_clock::now();
     int idleCount = 0;
     int redirects = 0;
     int transportFailures = 0;
@@ -234,8 +235,16 @@ void SabrSource::fetchLoop() {
             postUrl = buildPostUrl(m_rn++);
             params.ustreamerConfigBytes = m_ustreamerConfigBytes;
             params.format = m_format;
+            if (m_activeItag > 0 && m_activeItag != params.format.itag) {
+                params.format.itag = m_activeItag;
+                params.format.lastModified = 0;
+                params.format.xtags.clear();
+            }
             params.hasInitSegment = !m_initSegment.empty();
             params.playerTimeMs = m_lastEndMs > 0 ? m_lastEndMs : m_playerTimeMs;
+            params.elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now() - sessionStart)
+                                   .count();
             params.bandwidthEstimate = m_format.bitrate > 0 ? m_format.bitrate * 2 : 0;
             if (m_lastEndMs > m_bufferedStartMs && m_lastSeq > 0) {
                 params.hasBufferedRange = true;
@@ -425,20 +434,21 @@ void SabrSource::fetchLoop() {
                                     parsed.reloadRequested ? 1 : 0);
                 m_ended = true;
                 m_failed = true;
-            } else if (parsed.endOfTrack) {
-                m_ended = true;
             } else if (added > 0) {
                 idleCount = 0;
             } else {
                 ++idleCount;
                 if (idleCount >= kMaxIdleRequests && parsed.redirectUrl.empty()) {
                     __android_log_print(ANDROID_LOG_WARN, kLogTag,
-                                        "sabr itag %d stalled after %d empty responses",
-                                        m_format.itag, idleCount);
+                                        "sabr itag %d stalled after %d empty responses (eot=%d)",
+                                        m_format.itag, idleCount, parsed.endOfTrack ? 1 : 0);
                     m_ended = true;
                 }
             }
             backoffMs = std::min<std::int64_t>(parsed.backoffMs, 5000);
+            if (added == 0 && backoffMs == 0 && !m_ended && parsed.redirectUrl.empty()) {
+                backoffMs = 300;
+            }
         }
         if (!m_format.isAudio) {
             m_stats.m_sabrVEnded = m_ended ? 1 : 0;
