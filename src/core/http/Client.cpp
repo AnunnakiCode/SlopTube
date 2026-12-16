@@ -134,7 +134,7 @@ Result<Response> Client::send(const Request& request) const {
     // Requests fall back to IPv6 when there is no IPv4 route.
     curl_easy_setopt(curl, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, kConnectTimeoutMs);
-    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, request.retryOnStall ? 4096L : kLowSpeedLimitBytes);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, request.retryOnStall ? 32768L : kLowSpeedLimitBytes);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME,
                      request.retryOnStall ? kStallSeconds : kLowSpeedTimeSeconds);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, &appendBody);
