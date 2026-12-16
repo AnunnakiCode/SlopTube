@@ -157,8 +157,9 @@ float App::drawWatchHeader(Frame& frame, ImVec2 origin, float width) {
     }
     if (m_watch.details && !m_watch.details->debugInfo.empty()) {
         y += 4.0f;
+        const std::string diag = m_player.networkDebug() + " " + m_watch.details->debugInfo;
         y += c.paragraph({origin.x + gutter, y}, textWidth, theme::kCaptionSize,
-                         theme::kTextSecondary, m_watch.details->debugInfo, 10);
+                         theme::kTextSecondary, diag, 10);
     }
     y += c.dp(kActionsTop);
 
