@@ -39,6 +39,7 @@ struct SabrRequestParams {
     std::string poTokenBytes; // Raw decoded bytes from streamToken.
     std::string playbackCookie;
     std::vector<std::pair<int, std::string>> sabrContexts;
+    std::vector<int> unsentSabrContexts;
 };
 
 struct SabrMediaSegment {

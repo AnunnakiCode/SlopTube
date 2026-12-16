@@ -330,6 +330,9 @@ std::string buildSabrPlaybackRequest(const SabrRequestParams& params) {
         sc.writeBytes(2, ctxValue);
         ctx.writeMessage(5, sc);
     }
+    for (const int unsentType : params.unsentSabrContexts) {
+        ctx.writeUint(6, static_cast<std::uint64_t>(unsentType));
+    }
     req.writeMessage(19, ctx);
     return req.take();
 }
