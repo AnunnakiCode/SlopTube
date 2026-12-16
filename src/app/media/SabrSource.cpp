@@ -71,6 +71,15 @@ SabrSource::SabrSource(const http::Client& http, const innertube::Player& player
     , m_url(player.serverAbrStreamingUrl)
     , m_playerTimeMs(std::max<std::int64_t>(startMs, 0))
     , m_bufferedStartMs(std::max<std::int64_t>(startMs, 0)) {
+    m_stats.m_sabrItag = m_format.itag;
+    m_stats.m_sabrPotLen = static_cast<int>(m_poTokenBytes.size());
+    m_stats.m_sabrCfgLen = static_cast<int>(m_ustreamerConfigBytes.size());
+    m_stats.m_sabrStatus = 0;
+    m_stats.m_sabrParts = 0;
+    m_stats.m_sabrInitLen = 0;
+    m_stats.m_sabrSegLen = 0;
+    m_stats.m_sabrErr = 0;
+    m_stats.m_sabrDemux = -1;
     m_fetcher = std::thread([this] {
         if (!guarded("sabr source", [this] { fetchLoop(); })) {
             {
@@ -232,6 +241,7 @@ void SabrSource::fetchLoop() {
         });
 
         m_stats.m_lastStatus = response ? response->status : -1;
+        m_stats.m_sabrStatus = static_cast<int>(m_stats.m_lastStatus.load());
         if (!response || !response->ok()) {
             bool needRetrySleep = false;
             {
@@ -271,6 +281,7 @@ void SabrSource::fetchLoop() {
         }
 
         innertube::SabrResponse parsed = innertube::parseSabrUmpResponse(response->body);
+        m_stats.m_sabrParts = static_cast<int>(parsed.segments.size());
 
         std::int64_t backoffMs = 0;
         {
@@ -318,6 +329,7 @@ void SabrSource::fetchLoop() {
                 }
                 if (seg.initSegment) {
                     m_initSegment = std::move(seg.data);
+                    m_stats.m_sabrInitLen = static_cast<int>(m_initSegment.size());
                     continue;
                 }
                 if (m_writtenSeqs.contains(seg.sequenceNumber)) {
@@ -330,6 +342,7 @@ void SabrSource::fetchLoop() {
                 combined.reserve(m_initSegment.size() + seg.data.size());
                 combined.append(m_initSegment);
                 combined.append(seg.data);
+                m_stats.m_sabrSegLen = static_cast<int>(seg.data.size());
                 m_ready.push_back(Segment{.sequence = seg.sequenceNumber, .data = std::move(combined)});
                 m_writtenSeqs.insert(seg.sequenceNumber);
                 if (m_firstSeq == 0 || seg.sequenceNumber < m_firstSeq) {
@@ -342,6 +355,7 @@ void SabrSource::fetchLoop() {
             }
 
             if (parsed.hasError || parsed.reloadRequested) {
+                m_stats.m_sabrErr = parsed.hasError ? static_cast<int>(parsed.errorCode != 0 ? parsed.errorCode : -3) : -2;
                 __android_log_print(ANDROID_LOG_ERROR, kLogTag,
                                     "sabr itag %d error=%s code=%lld reload=%d", m_format.itag,
                                     parsed.errorType.c_str(),

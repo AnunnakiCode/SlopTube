@@ -964,6 +964,17 @@ std::string Player::networkDebug() const {
                ",ad=" + std::to_string(m_session->dbgAudioDrained.load());
     }
     out += "]";
+    if (m_network.sabrItag() > 0) {
+        out += " sabr[i=" + std::to_string(m_network.sabrItag()) +
+               ",st=" + std::to_string(m_network.sabrStatus()) +
+               ",p=" + std::to_string(m_network.sabrParts()) +
+               ",in=" + std::to_string(m_network.sabrInitLen()) +
+               ",sg=" + std::to_string(m_network.sabrSegLen()) +
+               ",err=" + std::to_string(m_network.sabrErr()) +
+               ",dx=" + std::to_string(m_network.sabrDemux()) +
+               ",pot=" + std::to_string(m_network.sabrPotLen()) +
+               ",cfg=" + std::to_string(m_network.sabrCfgLen()) + "]";
+    }
     return out;
 }
 
@@ -1022,8 +1033,14 @@ std::unique_ptr<Player::Input> Player::openInput(const innertube::Format& format
                                                   format.bitrate, m_network));
     }
     if (!input->open()) {
+        if (format.sabr) {
+            m_network.m_sabrDemux = 0;
+        }
         __android_log_print(ANDROID_LOG_ERROR, kLogTag, "cannot demux itag %d", format.itag);
         return nullptr;
+    }
+    if (format.sabr) {
+        m_network.m_sabrDemux = 1;
     }
     return input;
 }

@@ -33,10 +33,20 @@ public:
     [[nodiscard]] std::int64_t readBlock() const { return m_readBlockStat.load(); }
     [[nodiscard]] std::int64_t fetchingBlock() const { return m_fetchingBlockStat.load(); }
     [[nodiscard]] int waitingReads() const { return m_waitingReads.load(); }
+    [[nodiscard]] int sabrItag() const { return m_sabrItag.load(); }
+    [[nodiscard]] int sabrStatus() const { return m_sabrStatus.load(); }
+    [[nodiscard]] int sabrParts() const { return m_sabrParts.load(); }
+    [[nodiscard]] int sabrInitLen() const { return m_sabrInitLen.load(); }
+    [[nodiscard]] int sabrSegLen() const { return m_sabrSegLen.load(); }
+    [[nodiscard]] int sabrErr() const { return m_sabrErr.load(); }
+    [[nodiscard]] int sabrDemux() const { return m_sabrDemux.load(); }
+    [[nodiscard]] int sabrPotLen() const { return m_sabrPotLen.load(); }
+    [[nodiscard]] int sabrCfgLen() const { return m_sabrCfgLen.load(); }
 
 private:
     friend class HttpSource;
     friend class SabrSource;
+    friend class Player;
 
     std::atomic<std::int64_t> m_bandwidthBps = 0;
     std::atomic<int> m_waitingReads = 0;
@@ -45,6 +55,15 @@ private:
     std::atomic<std::int64_t> m_lastBlockIndex = -1;
     std::atomic<std::int64_t> m_readBlockStat = 0;
     std::atomic<std::int64_t> m_fetchingBlockStat = -1;
+    std::atomic<int> m_sabrItag = 0;
+    std::atomic<int> m_sabrStatus = 0;
+    std::atomic<int> m_sabrParts = 0;
+    std::atomic<int> m_sabrInitLen = 0;
+    std::atomic<int> m_sabrSegLen = 0;
+    std::atomic<int> m_sabrErr = 0;
+    std::atomic<int> m_sabrDemux = -1;
+    std::atomic<int> m_sabrPotLen = 0;
+    std::atomic<int> m_sabrCfgLen = 0;
 };
 
 // A download feeding a demuxer, cancelled when the session it belongs to stops.
