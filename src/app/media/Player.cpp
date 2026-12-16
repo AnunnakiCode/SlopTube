@@ -939,6 +939,7 @@ std::string Player::networkDebug() const {
     std::string out = "net[st=" + std::to_string(m_network.lastStatus()) +
                       ",kbps=" + std::to_string(m_network.lastKbps()) +
                       ",blk=" + std::to_string(m_network.lastBlockIndex()) +
+                      ",fbk=" + std::to_string(m_network.fetchingBlock()) +
                       ",rb=" + std::to_string(m_network.readBlock()) +
                       ",wait=" + std::to_string(m_network.waitingReads());
     if (m_session) {
