@@ -224,6 +224,7 @@ void SabrSource::fetchLoop() {
             postUrl = buildPostUrl(m_rn++);
             params.ustreamerConfigBytes = m_ustreamerConfigBytes;
             params.format = m_format;
+            params.hasInitSegment = !m_initSegment.empty();
             params.playerTimeMs = m_lastEndMs > 0 ? m_lastEndMs : m_playerTimeMs;
             params.bandwidthEstimate = m_stats.bandwidthBps();
             if (m_lastEndMs > m_bufferedStartMs && m_lastSeq > 0) {
