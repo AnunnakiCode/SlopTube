@@ -365,7 +365,7 @@ std::string decipherFormatUrl(std::string_view cipherText,
 }
 
 void appendFormats(Element streamingData, std::string_view key, std::vector<Format>& formats,
-                   const std::function<std::string(std::string_view)>& decipher) {
+                   const std::function<std::string(std::string_view)>& decipher, bool allowSabr) {
     simdjson::dom::array list;
     if (streamingData[key].get_array().get(list)) {
         return;
@@ -379,8 +379,16 @@ void appendFormats(Element streamingData, std::string_view key, std::vector<Form
             }
             resolvedUrl = decipherFormatUrl(cipher, decipher);
         }
-        if (resolvedUrl.empty()) {
+        const bool isSabr = resolvedUrl.empty() && allowSabr;
+        if (resolvedUrl.empty() && !isSabr) {
             continue; // Ciphered (without decipher) or SABR-only formats are not directly fetchable.
+        }
+        std::int64_t lastMod = json::integer(entry, "/lastModified");
+        if (lastMod == 0) {
+            const auto lastModStr = json::string(entry, "/lastModified");
+            if (!lastModStr.empty()) {
+                std::from_chars(lastModStr.data(), lastModStr.data() + lastModStr.size(), lastMod);
+            }
         }
         formats.push_back(Format{
             .itag = static_cast<int>(json::integer(entry, "/itag")),
@@ -399,6 +407,9 @@ void appendFormats(Element streamingData, std::string_view key, std::vector<Form
             .audioTrackName = std::string(json::string(entry, "/audioTrack/displayName")),
             .segmentSeconds = static_cast<int>(json::integer(entry, "/targetDurationSec")),
             .dvrSeconds = static_cast<int>(json::integer(entry, "/maxDvrDurationSec")),
+            .sabr = isSabr,
+            .lastModified = lastMod,
+            .xtags = std::string(json::string(entry, "/xtags")),
         });
     }
 }
@@ -642,10 +653,16 @@ Result<Player> player(Element root, const std::function<std::string(std::string_
         };
     }
 
+    result.videoPlaybackUstreamerConfig = std::string(json::string(
+        root, "/playerConfig/mediaCommonConfig/mediaUstreamerRequestConfig/videoPlaybackUstreamerConfig"));
     Element streamingData;
     if (!root["streamingData"].get(streamingData)) {
-        appendFormats(streamingData, "formats", result.formats, decipher);
-        appendFormats(streamingData, "adaptiveFormats", result.formats, decipher);
+        result.serverAbrStreamingUrl = std::string(json::string(streamingData, "/serverAbrStreamingUrl"));
+        const bool allowSabr = !result.details.live &&
+                               !result.serverAbrStreamingUrl.empty() &&
+                               !result.videoPlaybackUstreamerConfig.empty();
+        appendFormats(streamingData, "formats", result.formats, decipher, false);
+        appendFormats(streamingData, "adaptiveFormats", result.formats, decipher, allowSabr);
     }
     if (result.formats.empty()) {
         return fail("player: no directly playable formats");

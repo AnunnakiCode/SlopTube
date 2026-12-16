@@ -2407,7 +2407,14 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             statusOut = 0;
             return false;
         }
-        const auto& firstFmt = p.formats.front();
+        const auto directIt = std::ranges::find_if(p.formats, [](const Format& f) {
+            return !f.url.empty();
+        });
+        if (directIt == p.formats.end()) {
+            statusOut = 0;
+            return false;
+        }
+        const auto& firstFmt = *directIt;
         const std::string_view probeRange =
             firstFmt.contentLength > 2097152
                 ? "2097152-2097153"
@@ -2679,10 +2686,10 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             std::string cachedNewN;
             int totalN = 0;
             int replacedN = 0;
-            for (auto& fmt : p.formats) {
-                const auto rawOldN = extractNParam(fmt.url);
+            auto transformN = [&](std::string& url) {
+                const auto rawOldN = extractNParam(url);
                 if (rawOldN.empty()) {
-                    continue;
+                    return;
                 }
                 ++totalN;
                 const auto decodedInput = urlDecodeSimple(rawOldN);
@@ -2694,9 +2701,15 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                     }
                 }
                 if (!cachedNewN.empty() && cachedNewN != decodedInput) {
-                    replaceNParam(fmt.url, rawOldN, cachedNewN);
+                    replaceNParam(url, rawOldN, cachedNewN);
                     ++replacedN;
                 }
+            };
+            if (!p.serverAbrStreamingUrl.empty()) {
+                transformN(p.serverAbrStreamingUrl);
+            }
+            for (auto& fmt : p.formats) {
+                transformN(fmt.url);
             }
             if (replacedN == 0 && totalN > 0) {
                 const std::scoped_lock lock(m_cipherMutex);
@@ -2925,14 +2938,22 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 if (auto root = json::parse(resp->body)) {
                     if (auto parsed = parser::player(*root, decipher)) {
                         parsed->cpn = cpn;
+                        parsed->poToken = mwebPoToken.streamToken;
+                        parsed->sabrClientVersion = std::string(mweb.version);
+                        parsed->sabrClientId = 2;
                         const std::string nStat = deobfuscateN(*parsed);
                         for (auto& fmt : parsed->formats) {
-                            appendPoTokenParam(fmt.url, mwebPoToken.streamToken);
+                            if (!fmt.url.empty()) {
+                                appendPoTokenParam(fmt.url, mwebPoToken.streamToken);
+                            }
                         }
                         long streamStatus = 0;
                         bool streamOk = false;
-                        if (!parsed->formats.empty()) {
-                            const auto& firstFmt = parsed->formats.front();
+                        const auto directIt = std::ranges::find_if(parsed->formats, [](const Format& f) {
+                            return !f.url.empty();
+                        });
+                        if (directIt != parsed->formats.end()) {
+                            const auto& firstFmt = *directIt;
                             const std::string_view probeRange =
                                 firstFmt.contentLength > 2097152 ? "2097152-2097153" : (firstFmt.contentLength > 1048576 ? "1048576-1048577" : "0-1");
                             std::string probeUrl = firstFmt.url;
@@ -2945,11 +2966,22 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                                 streamStatus = probe->status;
                                 streamOk = probe->ok();
                             }
+                        } else if (!parsed->serverAbrStreamingUrl.empty() &&
+                                   !parsed->videoPlaybackUstreamerConfig.empty() &&
+                                   !mwebPoToken.streamToken.empty()) {
+                            streamStatus = 200;
+                            streamOk = true;
                         }
                         if (streamOk) {
-                            const bool hasHd = parsed->formats.size() > 2 ||
-                                std::ranges::any_of(parsed->formats, [](const Format& f) { return f.height > 360; });
-                            if (hasHd) {
+                            const bool hasSabrHd = !parsed->serverAbrStreamingUrl.empty() &&
+                                                   !parsed->videoPlaybackUstreamerConfig.empty() &&
+                                                   std::ranges::any_of(parsed->formats, [](const Format& f) {
+                                                       return f.sabr && f.height > 360;
+                                                   });
+                            const bool hasDirectHd = std::ranges::any_of(parsed->formats, [](const Format& f) {
+                                return !f.url.empty() && f.height > 360;
+                            });
+                            if (hasSabrHd || hasDirectHd) {
                                 return parsed;
                             }
                             saveFallback(std::move(*parsed), !mwebPoToken.streamToken.empty(), nStat + (mwebPoToken.streamToken.empty() ? ",no-pot" : ",pot"));

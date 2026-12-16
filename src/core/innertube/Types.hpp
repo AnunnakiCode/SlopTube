@@ -188,6 +188,9 @@ struct Format {
     // Live streams: media time of one segment, fetched with "&sq=<number>"; 0 for files.
     int segmentSeconds = 0;
     int dvrSeconds = 0; // Live: how far behind the edge segments can be played.
+    bool sabr = false;
+    std::int64_t lastModified = 0;
+    std::string xtags;
 
     [[nodiscard]] bool hasVideo() const { return width > 0; }
 
@@ -234,6 +237,11 @@ struct Player {
     std::string watchtimeTrackingUrl;
     std::string atrUrl;
     std::string cpn;
+    std::string serverAbrStreamingUrl;
+    std::string videoPlaybackUstreamerConfig;
+    std::string poToken;
+    std::string sabrClientVersion;
+    int sabrClientId = 2;
 };
 
 struct PlaybackTracking {

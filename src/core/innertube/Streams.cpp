@@ -46,7 +46,7 @@ int codecRank(const Format& format, const CodecRanks& codecs) {
 
 // Files must have a known size; live segments have none.
 bool fetchable(const Format& format) {
-    return !format.url.empty() && (format.contentLength > 0 || format.segmented());
+    return format.sabr || (!format.url.empty() && (format.contentLength > 0 || format.segmented()));
 }
 
 // The server's label ("1080p60", or "480p" for a 1080x608 frame); synthesised when absent.
@@ -67,8 +67,8 @@ int leadingNumber(std::string_view text) {
     return value;
 }
 
-std::vector<AudioTrack> audioTracksOf(const std::vector<Format>& formats) {
-    std::vector<AudioTrack> result;
+std::optional<std::size_t> bestAudio(const std::vector<Format>& formats) {
+    std::optional<std::size_t> best;
     const auto key = [&](const Format& f) {
         // Smaller is better: original track, uncompressed dynamics, codec, then stereo bitrates
         // from high to low before surround ones.
@@ -82,33 +82,11 @@ std::vector<AudioTrack> audioTracksOf(const std::vector<Format>& formats) {
             codecRank(format, kAudioCodecs) == kUnsupported) {
             continue;
         }
-        const std::string trackId = format.audioTrackId;
-        const std::string trackLabel =
-            format.audioTrackName.empty() ? std::string("Default") : format.audioTrackName;
-        const auto same = std::ranges::find_if(result, [&](const AudioTrack& track) {
-            return !trackId.empty() ? track.id == trackId : track.label == trackLabel;
-        });
-        if (same == result.end()) {
-            result.push_back(AudioTrack{
-                .id = trackId,
-                .label = trackLabel,
-                .audio = i,
-                .isDefault = format.defaultAudio,
-            });
-        } else {
-            if (key(format) < key(formats[same->audio])) {
-                same->audio = i;
-            }
-            same->isDefault = same->isDefault || format.defaultAudio;
+        if (!best || key(format) < key(formats[*best])) {
+            best = i;
         }
     }
-    std::ranges::sort(result, [](const AudioTrack& a, const AudioTrack& b) {
-        if (a.isDefault != b.isDefault) {
-            return a.isDefault;
-        }
-        return a.label < b.label;
-    });
-    return result;
+    return best;
 }
 
 // One quality per label among formats accepted by `eligible`.
@@ -151,16 +129,14 @@ std::vector<Quality> qualities(const std::vector<Format>& formats, Eligible elig
 
 Streams selectStreams(const Player& player, StreamLimits limits) {
     Streams streams;
-    streams.audioTracks = audioTracksOf(player.formats);
-    if (!streams.audioTracks.empty()) {
-        streams.audio = streams.audioTracks.front().audio;
+    streams.audio = bestAudio(player.formats);
+    if (streams.audio) {
         streams.qualities = qualities(player.formats, [](const Format& f) {
             return !f.hasAudio() && codecRank(f, kVideoCodecs) != kUnsupported;
         });
     }
     if (streams.qualities.empty()) {
         streams.audio.reset();
-        streams.audioTracks.clear();
         streams.qualities = qualities(player.formats, [](const Format& f) { return f.hasAudio(); });
     }
     if (limits.maxLines > 0 && streams.qualities.size() > 1) {
