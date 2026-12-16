@@ -1022,7 +1022,10 @@ std::string Player::networkDebug() const {
                ",vs=" + std::to_string(m_network.sabrVSeq()) +
                ",vr=" + std::to_string(m_network.sabrVReady()) +
                ",vt=" + std::to_string(m_network.sabrVEndSec()) +
-               ",ve=" + std::to_string(m_network.sabrVEnded()) + "]";
+               ",ve=" + std::to_string(m_network.sabrVEnded()) +
+               ",prot=" + std::to_string(m_network.sabrProt()) +
+               ",eot=" + std::to_string(m_network.sabrEot()) +
+               ",bo=" + std::to_string(m_network.sabrBo()) + "]";
     }
     return out;
 }

@@ -257,9 +257,11 @@ void SabrSource::fetchLoop() {
             params.clientVersion = m_clientVersion;
             params.poTokenBytes = m_poTokenBytes;
             params.playbackCookie = m_playbackCookie;
-            for (const int ctxType : m_activeContexts) {
-                if (const auto it = m_sabrContexts.find(ctxType); it != m_sabrContexts.end()) {
-                    params.sabrContexts.emplace_back(ctxType, it->second);
+            for (const auto& [ctxType, ctxVal] : m_sabrContexts) {
+                if (m_activeContexts.contains(ctxType)) {
+                    params.sabrContexts.emplace_back(ctxType, ctxVal);
+                } else {
+                    params.unsentSabrContexts.push_back(ctxType);
                 }
             }
         }
@@ -452,6 +454,13 @@ void SabrSource::fetchLoop() {
         }
         if (!m_format.isAudio) {
             m_stats.m_sabrVEnded = m_ended ? 1 : 0;
+            if (parsed.protectionStatus >= 0) {
+                m_stats.m_sabrProt = parsed.protectionStatus;
+            }
+            if (parsed.endOfTrack) {
+                m_stats.m_sabrEot = 1;
+            }
+            m_stats.m_sabrBo = static_cast<int>(parsed.backoffMs);
         }
         m_changed.notify_all();
 

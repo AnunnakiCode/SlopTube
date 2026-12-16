@@ -49,6 +49,9 @@ public:
     [[nodiscard]] int sabrVReady() const { return m_sabrVReady.load(); }
     [[nodiscard]] int sabrVEndSec() const { return m_sabrVEndSec.load(); }
     [[nodiscard]] int sabrVEnded() const { return m_sabrVEnded.load(); }
+    [[nodiscard]] int sabrProt() const { return m_sabrProt.load(); }
+    [[nodiscard]] int sabrEot() const { return m_sabrEot.load(); }
+    [[nodiscard]] int sabrBo() const { return m_sabrBo.load(); }
     [[nodiscard]] int sabrVDemux() const { return m_sabrVDemux.load(); }
 
 private:
@@ -79,6 +82,9 @@ private:
     std::atomic<int> m_sabrVReady = 0;
     std::atomic<int> m_sabrVEndSec = 0;
     std::atomic<int> m_sabrVEnded = 0;
+    std::atomic<int> m_sabrProt = -1;
+    std::atomic<int> m_sabrEot = 0;
+    std::atomic<int> m_sabrBo = 0;
     std::atomic<int> m_sabrVDemux = -1;
 };
 
