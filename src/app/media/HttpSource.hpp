@@ -31,6 +31,7 @@ public:
     [[nodiscard]] std::int64_t lastKbps() const { return m_lastKbps.load(); }
     [[nodiscard]] std::int64_t lastBlockIndex() const { return m_lastBlockIndex.load(); }
     [[nodiscard]] std::int64_t readBlock() const { return m_readBlockStat.load(); }
+    [[nodiscard]] std::int64_t fetchingBlock() const { return m_fetchingBlockStat.load(); }
     [[nodiscard]] int waitingReads() const { return m_waitingReads.load(); }
 
 private:
@@ -42,6 +43,7 @@ private:
     std::atomic<std::int64_t> m_lastKbps = 0;
     std::atomic<std::int64_t> m_lastBlockIndex = -1;
     std::atomic<std::int64_t> m_readBlockStat = 0;
+    std::atomic<std::int64_t> m_fetchingBlockStat = -1;
 };
 
 // A download feeding a demuxer, cancelled when the session it belongs to stops.
@@ -97,6 +99,8 @@ private:
     std::int64_t m_readBlock = 0;          // Block most recently requested by the extractor.
     std::int64_t m_lastBlock = -1;         // Index of the final block once known, else -1.
     std::atomic<bool> m_cancelled = false; // Also stops the prefetcher.
+    std::atomic<bool> m_fetchAbort = false;
+    std::int64_t m_fetchingIndex = -1;
     std::atomic<bool> m_failed = false;
     bool m_brief = false;
     std::thread m_prefetcher;
