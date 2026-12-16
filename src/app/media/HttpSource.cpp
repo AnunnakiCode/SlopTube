@@ -14,9 +14,9 @@ namespace {
 constexpr std::int64_t kBlockSize = 2 * 1024 * 1024;
 // Media time buffered ahead of the read position, bounded in blocks to cap memory use.
 constexpr std::int64_t kReadAheadSeconds = 30;
-constexpr std::int64_t kMinReadAheadBlocks = 2;
+constexpr std::int64_t kMinReadAheadBlocks = 3;
 constexpr std::int64_t kMaxReadAheadBlocks = 8;
-constexpr std::int64_t kKeepBehindBlocks = 2;
+constexpr std::int64_t kKeepBehindBlocks = 6;
 constexpr int kFetchAttempts = 3;
 // Weight of the newest sample in the smoothed bandwidth.
 constexpr double kBandwidthSmoothing = 0.3;
@@ -119,6 +119,7 @@ const HttpSource::Block* HttpSource::waitForBlock(std::int64_t index,
                                                   std::unique_lock<std::mutex>& lock) {
     if (index != m_readBlock) {
         m_readBlock = index;
+        m_stats.m_readBlockStat = index;
         m_changed.notify_all();
     }
     while (true) {
