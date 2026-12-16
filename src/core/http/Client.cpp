@@ -165,7 +165,7 @@ Result<Response> Client::send(const Request& request) const {
     if (code == CURLE_OPERATION_TIMEDOUT && request.retryOnStall) {
         response = {};
         curl_easy_setopt(curl, CURLOPT_FRESH_CONNECT, 1L);
-        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, kLowSpeedTimeSeconds);
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, kStallSeconds);
         code = curl_easy_perform(curl);
     }
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response.status);
