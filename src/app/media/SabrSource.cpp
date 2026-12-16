@@ -396,7 +396,9 @@ void SabrSource::fetchLoop() {
                 combined.append(m_initSegment);
                 combined.append(seg.data);
                 m_stats.m_sabrSegLen = static_cast<int>(seg.data.size());
-                m_ready.push_back(Segment{.sequence = seg.sequenceNumber, .data = std::move(combined)});
+                m_ready.push_back(Segment{.sequence = seg.sequenceNumber,
+                                          .data = std::move(combined),
+                                          .startUs = seg.startMs * 1000});
                 if (!m_format.isAudio) {
                     m_stats.m_sabrVSeq = static_cast<int>(seg.sequenceNumber);
                     m_stats.m_sabrVReady = static_cast<int>(m_ready.size());

@@ -281,6 +281,7 @@ struct Track {
     CodecPtr codec;
     AMediaExtractor* extractor = nullptr;
     std::int32_t index = -1;
+    std::int64_t ptsOffsetUs = 0;
     bool inputEnded = false; // End-of-stream queued to the codec.
     bool outputEnded = false;
     Pending pending;
@@ -369,7 +370,8 @@ bool feed(AMediaExtractor* extractor, std::span<Track* const> tracks) {
     std::uint8_t* buffer =
         AMediaCodec_getInputBuffer(codec, static_cast<std::size_t>(slot), &capacity);
     const ssize_t size = AMediaExtractor_readSampleData(extractor, buffer, capacity);
-    const std::int64_t time = AMediaExtractor_getSampleTime(extractor);
+    const std::int64_t rawTime = AMediaExtractor_getSampleTime(extractor);
+    const std::int64_t time = rawTime >= 0 ? rawTime + (*owner)->ptsOffsetUs : 0;
     AMediaCodec_queueInputBuffer(codec, static_cast<std::size_t>(slot), 0,
                                  static_cast<std::size_t>(std::max<ssize_t>(size, 0)),
                                  static_cast<std::uint64_t>(std::max<std::int64_t>(time, 0)), 0);
@@ -433,6 +435,7 @@ struct Player::Input {
     std::unique_ptr<SegmentFile> segment;          // Live: the segment being demuxed.
     std::int64_t sequence = -1;                    // Live: number of `segment`.
     std::int64_t startUs = -1;                     // Live: first sample time of `segment`.
+    std::int64_t ptsOffsetUs = 0;                  // SABR: segment start offset when extractor resets to 0.
 };
 
 struct Player::Session {
@@ -677,6 +680,11 @@ bool Player::Input::advance(std::span<Track* const> tracks, bool wait) {
                             live ? "live" : "sabr", static_cast<long long>(next->sequence));
         return true; // Skipped; the next one follows.
     }
+    const std::int64_t rawStartUs = AMediaExtractor_getSampleTime(file->extractor.get());
+    std::int64_t offsetUs = 0;
+    if (sabr && next->startUs > 0 && rawStartUs >= 0 && rawStartUs < next->startUs / 2) {
+        offsetUs = next->startUs;
+    }
     AMediaExtractor* previous = demuxer();
     for (Track* track : tracks) {
         if (track->extractor == previous && track->active()) {
@@ -696,11 +704,13 @@ bool Player::Input::advance(std::span<Track* const> tracks, bool wait) {
                 track->index = selIndex;
             }
             track->extractor = file->extractor.get();
+            track->ptsOffsetUs = offsetUs;
         }
     }
     segment = std::move(file);
     sequence = next->sequence;
-    startUs = AMediaExtractor_getSampleTime(segment->extractor.get());
+    ptsOffsetUs = offsetUs;
+    startUs = (rawStartUs >= 0 ? rawStartUs : 0) + offsetUs;
     return true;
 }
 
@@ -1200,11 +1210,13 @@ void Player::decodeLoop(Session& session) {
             ANativeWindow* window = nullptr;
             AImageReader_getWindow(reader, &window);
             startDecoder(video, main->demuxer(), *track, window);
+            video.ptsOffsetUs = main->ptsOffsetUs;
             duration = trackDuration(main->demuxer(), *track);
         }
     }
     if (const auto track = findTrack(audioExtractor, "audio/");
         track && startDecoder(audio, audioExtractor, *track, nullptr)) {
+        audio.ptsOffsetUs = audioInput ? audioInput->ptsOffsetUs : 0;
         const FormatPtr format(
             AMediaExtractor_getTrackFormat(audioExtractor, static_cast<std::size_t>(*track)));
         session.audio.open(formatInt(format.get(), AMEDIAFORMAT_KEY_SAMPLE_RATE),
@@ -1326,9 +1338,14 @@ void Player::decodeLoop(Session& session) {
                     audioInput->sabr->seek(target / 1000);
                     audioInput->advance(tracks, true);
                 }
-                AMediaExtractor_seekTo(main->demuxer(), target, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
+                const std::int64_t localVideoTarget =
+                    std::max<std::int64_t>(0, target - main->ptsOffsetUs);
+                AMediaExtractor_seekTo(main->demuxer(), localVideoTarget,
+                                       AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
                 if (audioInput) {
-                    AMediaExtractor_seekTo(audioInput->demuxer(), target,
+                    const std::int64_t localAudioTarget =
+                        std::max<std::int64_t>(0, target - audioInput->ptsOffsetUs);
+                    AMediaExtractor_seekTo(audioInput->demuxer(), localAudioTarget,
                                            AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
                 }
             }
@@ -1366,10 +1383,13 @@ void Player::decodeLoop(Session& session) {
                 AMediaExtractor* aex = newAudio->demuxer();
                 if (const auto atrack = findTrack(aex, "audio/")) {
                     const std::int64_t nowUs = session.clockUs();
-                    AMediaExtractor_seekTo(aex, nowUs, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
+                    AMediaExtractor_seekTo(
+                        aex, std::max<std::int64_t>(0, nowUs - newAudio->ptsOffsetUs),
+                        AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
                     audio.drop();
                     audio.codec.reset();
                     if (startDecoder(audio, aex, *atrack, nullptr)) {
+                        audio.ptsOffsetUs = newAudio->ptsOffsetUs;
                         const std::scoped_lock lock(session.switchMutex);
                         session.retired.push_back(std::move(audioInput));
                         audioInput = std::move(newAudio);
@@ -1404,8 +1424,11 @@ void Player::decodeLoop(Session& session) {
             video.drop();
             video.codec.reset(); // Releases the window for the new decoder.
             if (track && startDecoder(video, extractor, *track, window)) {
+                video.ptsOffsetUs = prepared->ptsOffsetUs;
                 if (std::abs(nowUs - preparedAtUs) > kSwitchResyncUs) {
-                    AMediaExtractor_seekTo(extractor, nowUs, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
+                    AMediaExtractor_seekTo(
+                        extractor, std::max<std::int64_t>(0, nowUs - prepared->ptsOffsetUs),
+                        AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
                 }
                 videoDiscardUs = prepared->live ? 0 : nowUs;
                 firstFrameShown = false;
@@ -1600,7 +1623,8 @@ void Player::decodeLoop(Session& session) {
         session.dbgAudioDrained = session.audio.drained() ? 1 : 0;
         if (main) {
             session.dbgVideoSeq = main->sequence;
-            session.dbgVideoPtsMs = AMediaExtractor_getSampleTime(main->demuxer()) / 1000;
+            const std::int64_t rawPts = AMediaExtractor_getSampleTime(main->demuxer());
+            session.dbgVideoPtsMs = rawPts >= 0 ? (rawPts + main->ptsOffsetUs) / 1000 : -1;
         }
         if (ended) {
             const bool sourceFailed =

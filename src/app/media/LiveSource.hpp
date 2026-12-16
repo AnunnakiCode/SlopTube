@@ -31,6 +31,7 @@ inline constexpr int kLiveSeekMisses = 2;
 struct Segment {
     std::int64_t sequence = 0;
     std::string data;
+    std::int64_t startUs = 0;
 };
 
 // The segments of a live stream ("&sq=<n>" URLs), fetched in order by background threads a few
