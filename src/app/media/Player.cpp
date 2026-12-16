@@ -524,6 +524,13 @@ struct Player::Session {
     std::int64_t dvrUs = 0;     // Live: how far behind the edge playback can go.
     // Bumped by every live seek, so a quality switch prepared before it is not swapped in.
     std::atomic<std::uint64_t> seekGeneration = 0;
+    std::atomic<std::int32_t> dbgSampleTrack = -9;
+    std::atomic<int> dbgAudioInEnd = 0;
+    std::atomic<int> dbgAudioOutEnd = 0;
+    std::atomic<int> dbgAudioPending = -1;
+    std::atomic<int> dbgVideoPending = -1;
+    std::atomic<int> dbgVideoInFull = 0;
+    std::atomic<int> dbgAudioDrained = 0;
 
     // Live: the segment audio is demuxed from, and its start: where a quality switch begins.
     void setLivePosition(std::int64_t sequence, std::int64_t startUs) {
@@ -929,10 +936,22 @@ bool Player::buffering() const {
 }
 
 std::string Player::networkDebug() const {
-    return "net[st=" + std::to_string(m_network.lastStatus()) +
-           ",kbps=" + std::to_string(m_network.lastKbps()) +
-           ",blk=" + std::to_string(m_network.lastBlockIndex()) +
-           ",wait=" + std::to_string(m_network.waitingReads()) + "]";
+    std::string out = "net[st=" + std::to_string(m_network.lastStatus()) +
+                      ",kbps=" + std::to_string(m_network.lastKbps()) +
+                      ",blk=" + std::to_string(m_network.lastBlockIndex()) +
+                      ",rb=" + std::to_string(m_network.readBlock()) +
+                      ",wait=" + std::to_string(m_network.waitingReads());
+    if (m_session) {
+        out += ",trk=" + std::to_string(m_session->dbgSampleTrack.load()) +
+               ",ai=" + std::to_string(m_session->dbgAudioInEnd.load()) +
+               ",ao=" + std::to_string(m_session->dbgAudioOutEnd.load()) +
+               ",ap=" + std::to_string(m_session->dbgAudioPending.load()) +
+               ",vp=" + std::to_string(m_session->dbgVideoPending.load()) +
+               ",pr=" + std::to_string(m_session->dbgVideoInFull.load()) +
+               ",ad=" + std::to_string(m_session->dbgAudioDrained.load());
+    }
+    out += "]";
+    return out;
 }
 
 std::int64_t Player::positionUs() const {
@@ -1475,6 +1494,15 @@ void Player::decodeLoop(Session& session) {
         const bool ended =
             audio.outputEnded && audio.pending.index < 0 && session.audio.drained() && videoDone;
         session.buffering = !paused && !ended && !audio.inputEnded && session.audio.drained();
+        session.dbgSampleTrack =
+            main ? static_cast<std::int32_t>(AMediaExtractor_getSampleTrackIndex(main->demuxer()))
+                 : -9;
+        session.dbgAudioInEnd = audio.inputEnded ? 1 : 0;
+        session.dbgAudioOutEnd = audio.outputEnded ? 1 : 0;
+        session.dbgAudioPending = static_cast<int>(audio.pending.index);
+        session.dbgVideoPending = static_cast<int>(video.pending.index);
+        session.dbgVideoInFull = progressed ? 1 : 0;
+        session.dbgAudioDrained = session.audio.drained() ? 1 : 0;
         if (ended) {
             const bool sourceFailed =
                 (main && main->source && main->source->failed()) ||
