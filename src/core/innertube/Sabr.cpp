@@ -311,10 +311,11 @@ std::string buildSabrPlaybackRequest(const SabrRequestParams& params) {
     req.writeMessage(params.format.isAudio ? 16 : 17, fmtId);
 
     PbWriter ci;
+    ci.writeString(1, "en");
     ci.writeUint(16, static_cast<std::uint64_t>(params.clientId));
     ci.writeString(17, params.clientVersion);
-    ci.writeString(21, "en-US");
-    ci.writeString(22, "US");
+    ci.writeString(18, "Android");
+    ci.writeString(19, "15");
 
     PbWriter ctx;
     ctx.writeMessage(1, ci);
