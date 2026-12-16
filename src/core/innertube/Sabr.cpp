@@ -281,7 +281,9 @@ std::string buildSabrPlaybackRequest(const SabrRequestParams& params) {
 
     PbWriter req;
     req.writeMessage(1, state);
-    req.writeMessage(2, fmtId);
+    if (params.hasInitSegment) {
+        req.writeMessage(2, fmtId);
+    }
     if (params.hasBufferedRange && params.bufferedEndSeq > 0 && params.bufferedDurationMs > 0) {
         PbWriter rng;
         rng.writeMessage(1, fmtId);

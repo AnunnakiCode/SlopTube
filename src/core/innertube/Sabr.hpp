@@ -27,6 +27,7 @@ struct SabrRequestParams {
     std::int64_t playerTimeMs = 0;
     float playbackRate = 1.0f;
     std::int64_t bandwidthEstimate = 0;
+    bool hasInitSegment = false;
     bool hasBufferedRange = false;
     std::int64_t bufferedStartMs = 0;
     std::int64_t bufferedDurationMs = 0;
