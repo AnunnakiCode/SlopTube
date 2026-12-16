@@ -139,7 +139,7 @@ private:
     // gives up quickly on segments that are gone (`seeking`).
     [[nodiscard]] std::unique_ptr<Input> openInput(const innertube::Format& format,
                                                    Session& session, std::int64_t firstSegment = -1,
-                                                   bool seeking = false);
+                                                   bool seeking = false, std::int64_t startMs = 0);
 
     const http::Client& m_http;
     std::function<void()> m_onFrame;

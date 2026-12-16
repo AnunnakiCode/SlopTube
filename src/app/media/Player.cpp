@@ -1,6 +1,7 @@
 #include "app/media/Player.hpp"
 
 #include "app/media/LiveSource.hpp"
+#include "app/media/SabrSource.hpp"
 #include "app/media/Log.hpp"
 #include "app/media/TimeStretch.hpp"
 #include "app/util/Guard.hpp"
@@ -402,6 +403,7 @@ std::int64_t trackDuration(AMediaExtractor* extractor, std::int32_t track) {
 struct Player::Input {
     Input(Session& owner, std::unique_ptr<HttpSource> data);
     Input(Session& owner, std::unique_ptr<LiveSource> data);
+    Input(Session& owner, std::unique_ptr<SabrSource> data);
     ~Input();
 
     Input(const Input&) = delete;
@@ -418,14 +420,15 @@ struct Player::Input {
         return segment ? segment->extractor.get() : extractor.get();
     }
 
-    // Live: every sample of the current segment has been read.
+    // Segmented (live or SABR): every sample of the current segment has been read.
     [[nodiscard]] bool exhausted() const {
-        return live && AMediaExtractor_getSampleTrackIndex(demuxer()) < 0;
+        return (live || sabr) && AMediaExtractor_getSampleTrackIndex(demuxer()) < 0;
     }
 
     Session& session;
     std::unique_ptr<HttpSource> source;
     std::unique_ptr<LiveSource> live;
+    std::unique_ptr<SabrSource> sabr;
     ExtractorPtr extractor{AMediaExtractor_new()}; // Of `source`.
     std::unique_ptr<SegmentFile> segment;          // Live: the segment being demuxed.
     std::int64_t sequence = -1;                    // Live: number of `segment`.
@@ -632,28 +635,37 @@ Player::Input::Input(Session& owner, std::unique_ptr<LiveSource> data)
     session.track(live.get());
 }
 
+Player::Input::Input(Session& owner, std::unique_ptr<SabrSource> data)
+    : session(owner)
+    , sabr(std::move(data)) {
+    session.track(sabr.get());
+}
+
 Player::Input::~Input() {
     extractor.reset(); // Stops using the source before it goes.
     segment.reset();
-    session.untrack(source ? static_cast<Source*>(source.get()) : live.get());
+    Source* activeSource = source ? static_cast<Source*>(source.get())
+                         : live   ? static_cast<Source*>(live.get())
+                                  : static_cast<Source*>(sabr.get());
+    session.untrack(activeSource);
 }
 
 bool Player::Input::open() {
-    if (live) {
+    if (live || sabr) {
         return advance({}, true) && segment;
     }
     return AMediaExtractor_setDataSourceCustom(extractor.get(), source->dataSource()) == AMEDIA_OK;
 }
 
 bool Player::Input::advance(std::span<Track* const> tracks, bool wait) {
-    auto next = live->take(wait);
+    auto next = live ? live->take(wait) : sabr->take(wait);
     if (!next) {
         return false;
     }
     auto file = std::make_unique<SegmentFile>(std::move(next->data));
     if (!file->open()) {
-        __android_log_print(ANDROID_LOG_WARN, kLogTag, "live: cannot demux segment %lld",
-                            static_cast<long long>(next->sequence));
+        __android_log_print(ANDROID_LOG_WARN, kLogTag, "%s: cannot demux segment %lld",
+                            live ? "live" : "sabr", static_cast<long long>(next->sequence));
         return true; // Skipped; the next one follows.
     }
     AMediaExtractor* previous = demuxer();
@@ -993,15 +1005,22 @@ void Player::setVideoHidden(bool hidden) {
 }
 
 std::unique_ptr<Player::Input> Player::openInput(const innertube::Format& format, Session& session,
-                                                 std::int64_t firstSegment, bool seeking) {
-    auto input =
-        format.segmented()
-            ? std::make_unique<Input>(
-                  session, std::make_unique<LiveSource>(m_http, format.url, firstSegment,
-                                                        seeking ? kLiveSeekMisses : kLiveMaxMisses))
-            : std::make_unique<Input>(
-                  session, std::make_unique<HttpSource>(m_http, format.url, format.contentLength,
-                                                        format.bitrate, m_network));
+                                                 std::int64_t firstSegment, bool seeking,
+                                                 std::int64_t startMs) {
+    std::unique_ptr<Input> input;
+    if (format.segmented()) {
+        input = std::make_unique<Input>(
+            session, std::make_unique<LiveSource>(m_http, format.url, firstSegment,
+                                                  seeking ? kLiveSeekMisses : kLiveMaxMisses));
+    } else if (format.sabr) {
+        input = std::make_unique<Input>(
+            session, std::make_unique<SabrSource>(m_http, session.info, format, startMs,
+                                                  m_network));
+    } else {
+        input = std::make_unique<Input>(
+            session, std::make_unique<HttpSource>(m_http, format.url, format.contentLength,
+                                                  format.bitrate, m_network));
+    }
     if (!input->open()) {
         __android_log_print(ANDROID_LOG_ERROR, kLogTag, "cannot demux itag %d", format.itag);
         return nullptr;
@@ -1040,7 +1059,7 @@ void Player::loaderLoop(Session& session) {
             const auto [sequence, startUs] = session.livePosition();
             firstSegment = sequence >= 0 && positionUs < startUs ? sequence - 1 : sequence;
         }
-        auto input = openInput(format, session, firstSegment);
+        auto input = openInput(format, session, firstSegment, false, positionUs / 1000);
         const auto track =
             input ? findTrack(input->demuxer(), "video/") : std::optional<std::int32_t>{};
         if (!track) {
@@ -1215,15 +1234,18 @@ void Player::decodeLoop(Session& session) {
     const auto pump = [&](Input& input) {
         if (input.exhausted()) {
             if (input.advance(tracks)) {
-                if (&input == audioInput.get()) {
+                if (input.live && &input == audioInput.get()) {
                     session.setLivePosition(input.sequence, input.startUs);
                 }
                 return true;
             }
-            if (!input.live->ended()) {
+            const bool sourceEnded = input.live ? input.live->ended() : input.sabr->ended();
+            if (!sourceEnded) {
                 return false; // The next segment is still downloading.
             }
-            session.freezeEdge();
+            if (input.live) {
+                session.freezeEdge();
+            }
         }
         return feed(input.demuxer(), tracks);
     };
@@ -1244,6 +1266,14 @@ void Player::decodeLoop(Session& session) {
                     continue; // Unreachable segment: playback goes on where it was.
                 }
             } else {
+                if (main->sabr) {
+                    main->sabr->seek(target / 1000);
+                    main->advance(tracks, true);
+                }
+                if (audioInput && audioInput->sabr) {
+                    audioInput->sabr->seek(target / 1000);
+                    audioInput->advance(tracks, true);
+                }
                 AMediaExtractor_seekTo(main->demuxer(), target, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
                 if (audioInput) {
                     AMediaExtractor_seekTo(audioInput->demuxer(), target,
@@ -1280,7 +1310,7 @@ void Player::decodeLoop(Session& session) {
         if (reqAudio && *reqAudio < session.streams.audioTracks.size() && audioInput &&
             !session.info.details.live) {
             const auto& afmt = session.info.formats[session.streams.audioTracks[*reqAudio].audio];
-            if (auto newAudio = openInput(afmt, session)) {
+            if (auto newAudio = openInput(afmt, session, -1, false, session.clockUs() / 1000)) {
                 AMediaExtractor* aex = newAudio->demuxer();
                 if (const auto atrack = findTrack(aex, "audio/")) {
                     const std::int64_t nowUs = session.clockUs();
@@ -1310,6 +1340,11 @@ void Player::decodeLoop(Session& session) {
             }
         }
         if (prepared && video.active()) {
+            const std::int64_t nowUs = session.clockUs();
+            if (prepared->sabr && std::abs(nowUs - preparedAtUs) > kSwitchResyncUs) {
+                prepared->sabr->seek(nowUs / 1000);
+                prepared->advance({}, true);
+            }
             AMediaExtractor* extractor = prepared->demuxer();
             const auto track = findTrack(extractor, "video/");
             ANativeWindow* window = nullptr;
@@ -1317,7 +1352,6 @@ void Player::decodeLoop(Session& session) {
             video.drop();
             video.codec.reset(); // Releases the window for the new decoder.
             if (track && startDecoder(video, extractor, *track, window)) {
-                const std::int64_t nowUs = session.clockUs();
                 if (std::abs(nowUs - preparedAtUs) > kSwitchResyncUs) {
                     AMediaExtractor_seekTo(extractor, nowUs, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
                 }
@@ -1507,7 +1541,9 @@ void Player::decodeLoop(Session& session) {
         if (ended) {
             const bool sourceFailed =
                 (main && main->source && main->source->failed()) ||
-                (audioInput && audioInput->source && audioInput->source->failed());
+                (main && main->sabr && main->sabr->failed()) ||
+                (audioInput && audioInput->source && audioInput->source->failed()) ||
+                (audioInput && audioInput->sabr && audioInput->sabr->failed());
             session.state = sourceFailed ? PlayerState::Failed : PlayerState::Ended;
         } else if (session.clockBaseUs >= 0) {
             session.state = paused ? PlayerState::Paused : PlayerState::Playing;

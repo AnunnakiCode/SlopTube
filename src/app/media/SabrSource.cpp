@@ -1,0 +1,376 @@
+#include "app/media/SabrSource.hpp"
+
+#include "app/media/Log.hpp"
+#include "app/util/Guard.hpp"
+#include "core/http/Client.hpp"
+#include "core/innertube/ClientProfile.hpp"
+
+#include <android/log.h>
+
+#include <algorithm>
+#include <chrono>
+#include <string_view>
+
+namespace sloptube::app::media {
+namespace {
+
+using namespace std::chrono_literals;
+
+constexpr std::size_t kReadAheadSegments = 4;
+constexpr std::size_t kBriefReadAheadSegments = 1;
+constexpr int kMaxIdleRequests = 4;
+constexpr int kMaxRedirects = 3;
+
+std::string stripQueryParam(std::string_view url, std::string_view name) {
+    std::string out(url);
+    const std::string key = std::string(name) + "=";
+    std::size_t pos = 0;
+    while ((pos = out.find(key, pos)) != std::string::npos) {
+        if (pos > 0 && (out[pos - 1] == '?' || out[pos - 1] == '&')) {
+            const char sep = out[pos - 1];
+            const std::size_t end = out.find('&', pos);
+            if (end == std::string::npos) {
+                out.erase(pos - 1);
+                break;
+            }
+            if (sep == '?') {
+                out.erase(pos, end - pos + 1);
+            } else {
+                out.erase(pos - 1, end - (pos - 1));
+            }
+        } else {
+            pos += key.size();
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+SabrSource::SabrSource(const http::Client& http, const innertube::Player& player,
+                       const innertube::Format& format, std::int64_t startMs, NetworkStats& stats)
+    : m_http(http)
+    , m_stats(stats)
+    , m_format{
+          .itag = format.itag,
+          .lastModified = format.lastModified,
+          .xtags = format.xtags,
+          .width = format.width,
+          .height = format.height,
+          .bitrate = format.bitrate,
+          .isAudio = !format.hasVideo(),
+          .isDrc = format.drc,
+          .audioTrackId = format.audioTrackId,
+      }
+    , m_ustreamerConfigBytes(innertube::decodeBase64(player.videoPlaybackUstreamerConfig))
+    , m_poTokenBytes(innertube::decodeBase64(player.poToken))
+    , m_cpn(player.cpn)
+    , m_clientVersion(player.sabrClientVersion.empty() ? "2.20261020.00.00"
+                                                       : player.sabrClientVersion)
+    , m_clientId(player.sabrClientId > 0 ? player.sabrClientId : 2)
+    , m_url(player.serverAbrStreamingUrl)
+    , m_playerTimeMs(std::max<std::int64_t>(startMs, 0))
+    , m_bufferedStartMs(std::max<std::int64_t>(startMs, 0)) {
+    m_hostCandidates.push_back(m_url);
+    m_fetcher = std::thread([this] {
+        if (!guarded("sabr source", [this] { fetchLoop(); })) {
+            {
+                const std::scoped_lock lock(m_mutex);
+                m_ended = true;
+                m_failed = true;
+            }
+            m_changed.notify_all();
+        }
+    });
+}
+
+SabrSource::~SabrSource() {
+    cancel();
+    if (m_fetcher.joinable()) {
+        m_fetcher.join();
+    }
+}
+
+void SabrSource::cancel() {
+    {
+        const std::scoped_lock lock(m_mutex);
+        m_cancelled = true;
+        m_fetchAbort = true;
+    }
+    m_changed.notify_all();
+}
+
+void SabrSource::setBriefReadAhead(bool brief) {
+    {
+        const std::scoped_lock lock(m_mutex);
+        m_brief = brief;
+    }
+    m_changed.notify_all();
+}
+
+void SabrSource::seek(std::int64_t targetMs) {
+    {
+        const std::scoped_lock lock(m_mutex);
+        ++m_seekGen;
+        m_fetchAbort = true;
+        m_ready.clear();
+        m_writtenSeqs.clear();
+        m_playerTimeMs = std::max<std::int64_t>(targetMs, 0);
+        m_bufferedStartMs = m_playerTimeMs;
+        m_lastEndMs = 0;
+        m_firstSeq = 0;
+        m_lastSeq = 0;
+        m_ended = false;
+        m_failed = false;
+    }
+    m_changed.notify_all();
+}
+
+std::optional<Segment> SabrSource::take(bool wait) {
+    std::unique_lock lock(m_mutex);
+    if (wait) {
+        ++m_stats.m_waitingReads;
+        m_changed.wait(lock, [&] {
+            return m_cancelled || m_ended || !m_ready.empty();
+        });
+        --m_stats.m_waitingReads;
+    }
+    if (m_cancelled || m_ready.empty()) {
+        return std::nullopt;
+    }
+    Segment seg = std::move(m_ready.front());
+    m_ready.pop_front();
+    lock.unlock();
+    m_changed.notify_all();
+    return seg;
+}
+
+bool SabrSource::ended() const {
+    const std::scoped_lock lock(m_mutex);
+    return m_ended && m_ready.empty();
+}
+
+std::size_t SabrSource::readAheadSegments() const {
+    return m_brief ? kBriefReadAheadSegments : kReadAheadSegments;
+}
+
+std::string SabrSource::buildPostUrl(std::int64_t rn) const {
+    std::string url = stripQueryParam(m_url, "cpn");
+    url = stripQueryParam(url, "rn");
+    if (url.find("alr=") == std::string::npos) {
+        url += (url.find('?') == std::string::npos) ? "?alr=yes" : "&alr=yes";
+    }
+    url += (url.find('?') == std::string::npos) ? "?cpn=" : "&cpn=";
+    url += m_cpn;
+    url += "&rn=";
+    url += std::to_string(rn);
+    return url;
+}
+
+void SabrSource::fetchLoop() {
+    int idleCount = 0;
+    int redirects = 0;
+    int transportFailures = 0;
+
+    while (!m_cancelled) {
+        innertube::SabrRequestParams params;
+        std::string postUrl;
+        std::uint64_t seekGen = 0;
+        {
+            std::unique_lock lock(m_mutex);
+            m_changed.wait(lock, [&] {
+                return m_cancelled || (!m_ended && m_ready.size() < readAheadSegments());
+            });
+            if (m_cancelled) {
+                break;
+            }
+            if (m_ended) {
+                continue;
+            }
+            m_fetchAbort = false;
+            seekGen = m_seekGen;
+            postUrl = buildPostUrl(m_rn++);
+            params.ustreamerConfigBytes = m_ustreamerConfigBytes;
+            params.format = m_format;
+            params.playerTimeMs = m_lastEndMs > 0 ? m_lastEndMs : m_playerTimeMs;
+            params.bandwidthEstimate = m_stats.bandwidthBps();
+            if (m_lastEndMs > m_bufferedStartMs && m_lastSeq > 0) {
+                params.hasBufferedRange = true;
+                params.bufferedStartMs = m_bufferedStartMs;
+                params.bufferedDurationMs = m_lastEndMs - m_bufferedStartMs;
+                params.bufferedStartSeq = std::max<std::int64_t>(m_firstSeq, 1);
+                params.bufferedEndSeq = m_lastSeq;
+            }
+            params.clientId = m_clientId;
+            params.clientVersion = m_clientVersion;
+            params.poTokenBytes = m_poTokenBytes;
+            params.playbackCookie = m_playbackCookie;
+            for (const int ctxType : m_activeContexts) {
+                if (const auto it = m_sabrContexts.find(ctxType); it != m_sabrContexts.end()) {
+                    params.sabrContexts.emplace_back(ctxType, it->second);
+                }
+            }
+        }
+
+        const std::string body = innertube::buildSabrPlaybackRequest(params);
+        const std::vector<std::string> headers{
+            "Content-Type: application/x-protobuf",
+            "Accept: application/vnd.yt-ump",
+            "Accept-Encoding: identity",
+            "User-Agent: " + innertube::userAgent(innertube::ClientKind::Mweb),
+            "Origin: https://www.youtube.com",
+            "Referer: https://www.youtube.com/",
+        };
+
+        const auto start = std::chrono::steady_clock::now();
+        auto response = m_http.send({
+            .method = http::Method::Post,
+            .url = postUrl,
+            .headers = headers,
+            .body = body,
+            .retryOnStall = true,
+            .cancelled = &m_fetchAbort,
+        });
+
+        m_stats.m_lastStatus = response ? response->status : -1;
+        if (!response || !response->ok()) {
+            bool needRetrySleep = false;
+            {
+                const std::scoped_lock lock(m_mutex);
+                if (m_cancelled) {
+                    break;
+                }
+                if (seekGen != m_seekGen) {
+                    idleCount = 0;
+                    continue;
+                }
+                ++transportFailures;
+                if (transportFailures >= 4) {
+                    __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                                        "sabr itag %d HTTP failed status=%ld", m_format.itag,
+                                        m_stats.m_lastStatus.load());
+                    m_ended = true;
+                    m_failed = true;
+                    m_changed.notify_all();
+                    continue;
+                }
+                needRetrySleep = true;
+            }
+            if (needRetrySleep) {
+                std::this_thread::sleep_for(500ms);
+            }
+            continue;
+        }
+        transportFailures = 0;
+
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        const double sec = std::chrono::duration<double>(elapsed).count();
+        if (sec > 0.0 && !response->body.empty()) {
+            m_stats.m_lastKbps = static_cast<std::int64_t>(
+                static_cast<double>(response->body.size()) / 1024.0 / sec);
+            m_stats.addTransfer(static_cast<std::int64_t>(response->body.size()), elapsed);
+        }
+
+        innertube::SabrResponse parsed = innertube::parseSabrUmpResponse(response->body);
+
+        std::int64_t backoffMs = 0;
+        {
+            const std::scoped_lock lock(m_mutex);
+            if (m_cancelled) {
+                break;
+            }
+            if (seekGen != m_seekGen) {
+                // Seek happened while this POST was in flight; discard old segments.
+                idleCount = 0;
+                continue;
+            }
+            if (parsed.playbackCookie) {
+                m_playbackCookie = std::move(*parsed.playbackCookie);
+            }
+            for (const auto& upd : parsed.contextUpdates) {
+                if (!(upd.writePolicy == 2 && m_sabrContexts.contains(upd.type))) {
+                    m_sabrContexts[upd.type] = upd.value;
+                    if (upd.sendByDefault) {
+                        m_activeContexts.insert(upd.type);
+                    }
+                }
+            }
+            for (const int t : parsed.startSendingContexts) {
+                m_activeContexts.insert(t);
+            }
+            for (const int t : parsed.stopSendingContexts) {
+                m_activeContexts.erase(t);
+            }
+            for (const int t : parsed.discardContexts) {
+                m_activeContexts.erase(t);
+                m_sabrContexts.erase(t);
+            }
+            if (!parsed.redirectUrl.empty()) {
+                ++redirects;
+                if (redirects <= kMaxRedirects) {
+                    m_url = std::move(parsed.redirectUrl);
+                }
+            }
+
+            int added = 0;
+            for (auto& seg : parsed.segments) {
+                if (seg.itag != m_format.itag) {
+                    continue;
+                }
+                if (seg.initSegment) {
+                    m_initSegment = std::move(seg.data);
+                    continue;
+                }
+                if (m_writtenSeqs.contains(seg.sequenceNumber)) {
+                    continue;
+                }
+                if (m_initSegment.empty()) {
+                    continue;
+                }
+                std::string combined;
+                combined.reserve(m_initSegment.size() + seg.data.size());
+                combined.append(m_initSegment);
+                combined.append(seg.data);
+                m_ready.push_back(Segment{.sequence = seg.sequenceNumber, .data = std::move(combined)});
+                m_writtenSeqs.insert(seg.sequenceNumber);
+                if (m_firstSeq == 0 || seg.sequenceNumber < m_firstSeq) {
+                    m_firstSeq = seg.sequenceNumber;
+                }
+                m_lastSeq = std::max(m_lastSeq, seg.sequenceNumber);
+                m_lastEndMs = std::max(m_lastEndMs, seg.startMs + seg.durationMs);
+                m_stats.m_lastBlockIndex = seg.sequenceNumber;
+                ++added;
+            }
+
+            if (parsed.hasError || parsed.reloadRequested) {
+                __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                                    "sabr itag %d error=%s code=%lld reload=%d", m_format.itag,
+                                    parsed.errorType.c_str(),
+                                    static_cast<long long>(parsed.errorCode),
+                                    parsed.reloadRequested ? 1 : 0);
+                m_ended = true;
+                m_failed = true;
+            } else if (parsed.endOfTrack) {
+                m_ended = true;
+            } else if (added > 0) {
+                idleCount = 0;
+            } else {
+                ++idleCount;
+                if (idleCount >= kMaxIdleRequests && parsed.redirectUrl.empty()) {
+                    __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                                        "sabr itag %d stalled after %d empty responses",
+                                        m_format.itag, idleCount);
+                    m_ended = true;
+                }
+            }
+            backoffMs = std::min<std::int64_t>(parsed.backoffMs, 5000);
+        }
+        m_changed.notify_all();
+
+        if (backoffMs > 0 && !m_cancelled && !m_fetchAbort) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(backoffMs));
+        }
+    }
+}
+
+} // namespace sloptube::app::media
