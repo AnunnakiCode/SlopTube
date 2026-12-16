@@ -9,6 +9,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -28,8 +29,11 @@ namespace sloptube::app::media {
 // Segment is a standalone container for AMediaExtractor.
 class SabrSource : public Source {
 public:
+    using PoTokenRefresher = std::function<std::string(std::string_view videoId, bool force)>;
+
     SabrSource(const http::Client& http, const innertube::Player& player,
-               const innertube::Format& format, std::int64_t startMs, NetworkStats& stats);
+               const innertube::Format& format, std::int64_t startMs, NetworkStats& stats,
+               PoTokenRefresher poTokenRefresher = {});
     ~SabrSource() override;
 
     SabrSource(const SabrSource&) = delete;
@@ -54,6 +58,8 @@ private:
     std::set<int> m_allowedItags;
     int m_activeItag = 0;
     std::string m_ustreamerConfigBytes;
+    std::string m_videoId;
+    PoTokenRefresher m_poTokenRefresher;
     std::string m_poTokenBytes;
     std::string m_cpn;
     std::string m_clientVersion;

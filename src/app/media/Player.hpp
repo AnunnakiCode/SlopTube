@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/media/HttpSource.hpp"
+#include "app/media/SabrSource.hpp"
 #include "core/innertube/Streams.hpp"
 #include "core/innertube/Types.hpp"
 
@@ -122,6 +123,9 @@ public:
 
     [[nodiscard]] std::int64_t bandwidthBps() const { return m_network.bandwidthBps(); }
     [[nodiscard]] std::string networkDebug() const;
+    void setPoTokenRefresher(SabrSource::PoTokenRefresher refresher) {
+        m_poTokenRefresher = std::move(refresher);
+    }
 
 private:
     struct Input;
@@ -142,6 +146,7 @@ private:
                                                    bool seeking = false, std::int64_t startMs = 0);
 
     const http::Client& m_http;
+    SabrSource::PoTokenRefresher m_poTokenRefresher;
     std::function<void()> m_onFrame;
     NetworkStats m_network; // Outlives sessions so Auto benefits from earlier measurements.
 

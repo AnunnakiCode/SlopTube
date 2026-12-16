@@ -48,7 +48,8 @@ std::string stripQueryParam(std::string_view url, std::string_view name) {
 } // namespace
 
 SabrSource::SabrSource(const http::Client& http, const innertube::Player& player,
-                       const innertube::Format& format, std::int64_t startMs, NetworkStats& stats)
+                       const innertube::Format& format, std::int64_t startMs, NetworkStats& stats,
+                       PoTokenRefresher poTokenRefresher)
     : m_http(http)
     , m_stats(stats)
     , m_format{
@@ -63,6 +64,8 @@ SabrSource::SabrSource(const http::Client& http, const innertube::Player& player
           .audioTrackId = format.audioTrackId,
       }
     , m_ustreamerConfigBytes(innertube::decodeBase64(player.videoPlaybackUstreamerConfig))
+    , m_videoId(player.details.id)
+    , m_poTokenRefresher(std::move(poTokenRefresher))
     , m_poTokenBytes(innertube::decodeBase64(player.poToken))
     , m_cpn(player.cpn)
     , m_clientVersion(player.sabrClientVersion.empty() ? "2.20261020.00.00"
@@ -214,6 +217,7 @@ void SabrSource::fetchLoop() {
     int idleCount = 0;
     int redirects = 0;
     int transportFailures = 0;
+    int potRefreshes = 0;
 
     while (!m_cancelled) {
         innertube::SabrRequestParams params;
@@ -461,6 +465,21 @@ void SabrSource::fetchLoop() {
                 m_stats.m_sabrEot = 1;
             }
             m_stats.m_sabrBo = static_cast<int>(parsed.backoffMs);
+        }
+        if ((parsed.protectionStatus == 2 || parsed.protectionStatus == 3) &&
+            m_poTokenRefresher && !m_videoId.empty() && potRefreshes < 3 && !m_cancelled) {
+            const bool force = (parsed.protectionStatus == 3 || potRefreshes > 0);
+            const std::string refreshed = m_poTokenRefresher(m_videoId, force);
+            std::string decoded = innertube::decodeBase64(refreshed);
+            if (!decoded.empty()) {
+                const std::scoped_lock lock(m_mutex);
+                m_poTokenBytes = std::move(decoded);
+                m_stats.m_sabrPotLen = static_cast<int>(m_poTokenBytes.size());
+                ++potRefreshes;
+                if (parsed.backoffMs == 0) {
+                    backoffMs = 0;
+                }
+            }
         }
         m_changed.notify_all();
 

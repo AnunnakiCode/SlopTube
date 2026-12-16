@@ -1078,7 +1078,7 @@ std::unique_ptr<Player::Input> Player::openInput(const innertube::Format& format
     } else if (format.sabr) {
         input = std::make_unique<Input>(
             session, std::make_unique<SabrSource>(m_http, session.info, format, startMs,
-                                                  m_network));
+                                                  m_network, m_poTokenRefresher));
     } else {
         input = std::make_unique<Input>(
             session, std::make_unique<HttpSource>(m_http, format.url, format.contentLength,
