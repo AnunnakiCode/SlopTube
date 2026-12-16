@@ -60,8 +60,6 @@ private:
     mutable std::mutex m_mutex;
     std::condition_variable m_changed;
     std::string m_url;
-    std::vector<std::string> m_hostCandidates;
-    std::size_t m_hostIndex = 0;
     std::string m_playbackCookie;
     std::map<int, std::string> m_sabrContexts;
     std::set<int> m_activeContexts;

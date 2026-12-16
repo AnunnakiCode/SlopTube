@@ -71,7 +71,6 @@ SabrSource::SabrSource(const http::Client& http, const innertube::Player& player
     , m_url(player.serverAbrStreamingUrl)
     , m_playerTimeMs(std::max<std::int64_t>(startMs, 0))
     , m_bufferedStartMs(std::max<std::int64_t>(startMs, 0)) {
-    m_hostCandidates.push_back(m_url);
     m_fetcher = std::thread([this] {
         if (!guarded("sabr source", [this] { fetchLoop(); })) {
             {

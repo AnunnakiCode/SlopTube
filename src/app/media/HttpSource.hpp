@@ -36,6 +36,7 @@ public:
 
 private:
     friend class HttpSource;
+    friend class SabrSource;
 
     std::atomic<std::int64_t> m_bandwidthBps = 0;
     std::atomic<int> m_waitingReads = 0;
