@@ -51,6 +51,8 @@ private:
     const http::Client& m_http;
     NetworkStats& m_stats;
     innertube::SabrFormatSpec m_format;
+    std::set<int> m_allowedItags;
+    int m_activeItag = 0;
     std::string m_ustreamerConfigBytes;
     std::string m_poTokenBytes;
     std::string m_cpn;

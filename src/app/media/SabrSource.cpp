@@ -82,6 +82,28 @@ SabrSource::SabrSource(const http::Client& http, const innertube::Player& player
     m_stats.m_sabrDemux = -1;
     m_stats.m_sabrGotItag = 0;
     m_stats.m_sabrGotInit = -1;
+    m_stats.m_sabrGotItag2 = 0;
+    m_allowedItags.insert(m_format.itag);
+    for (const auto& f : player.formats) {
+        if (!f.sabr) {
+            continue;
+        }
+        const bool sameKind = m_format.isAudio ? (!f.hasVideo() && f.hasAudio())
+                                               : (f.hasVideo() && !f.hasAudio());
+        if (!sameKind) {
+            continue;
+        }
+        const bool codecOk = m_format.isAudio
+            ? (f.mimeType.find("mp4a.40.2") != std::string::npos ||
+               f.mimeType.find("opus") != std::string::npos ||
+               f.mimeType.find("mp4a.40.5") != std::string::npos)
+            : (f.mimeType.find("avc1") != std::string::npos ||
+               f.mimeType.find("vp9") != std::string::npos ||
+               f.mimeType.find("vp09") != std::string::npos);
+        if (codecOk) {
+            m_allowedItags.insert(f.itag);
+        }
+    }
     m_fetcher = std::thread([this] {
         if (!guarded("sabr source", [this] { fetchLoop(); })) {
             {
@@ -329,8 +351,15 @@ void SabrSource::fetchLoop() {
                 if (m_stats.m_sabrGotItag == 0) {
                     m_stats.m_sabrGotItag = seg.itag;
                     m_stats.m_sabrGotInit = seg.initSegment ? 1 : 0;
+                } else if (m_stats.m_sabrGotItag2 == 0 && seg.itag != m_stats.m_sabrGotItag) {
+                    m_stats.m_sabrGotItag2 = seg.itag;
                 }
-                if (seg.itag != m_format.itag) {
+                if (!m_allowedItags.contains(seg.itag)) {
+                    continue;
+                }
+                if (m_activeItag == 0) {
+                    m_activeItag = seg.itag;
+                } else if (seg.itag != m_activeItag) {
                     continue;
                 }
                 const bool looksLikeInit =

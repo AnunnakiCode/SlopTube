@@ -44,6 +44,7 @@ public:
     [[nodiscard]] int sabrCfgLen() const { return m_sabrCfgLen.load(); }
     [[nodiscard]] int sabrGotItag() const { return m_sabrGotItag.load(); }
     [[nodiscard]] int sabrGotInit() const { return m_sabrGotInit.load(); }
+    [[nodiscard]] int sabrGotItag2() const { return m_sabrGotItag2.load(); }
 
 private:
     friend class HttpSource;
@@ -68,6 +69,7 @@ private:
     std::atomic<int> m_sabrCfgLen = 0;
     std::atomic<int> m_sabrGotItag = 0;
     std::atomic<int> m_sabrGotInit = -1;
+    std::atomic<int> m_sabrGotItag2 = 0;
 };
 
 // A download feeding a demuxer, cancelled when the session it belongs to stops.
