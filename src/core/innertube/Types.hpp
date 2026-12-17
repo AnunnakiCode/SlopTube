@@ -244,6 +244,7 @@ struct Player {
     int sabrClientId = 2;
     std::string sabrCookie;
     std::string sabrVisitorData;
+    int sabrMwebDiag = 0;
 };
 
 struct PlaybackTracking {

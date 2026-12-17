@@ -2875,6 +2875,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             return fail("tv");
         };
 
+        int mwebAnonDiag = 0;
         for (const bool withCookies : {false, true}) {
             if (withCookies && youtubeCookies.empty()) {
                 continue;
@@ -2948,6 +2949,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         parsed->sabrClientId = 2;
                         parsed->sabrCookie = withCookies ? std::string(youtubeCookies) : std::string();
                         parsed->sabrVisitorData = sessionVisitor;
+                        parsed->sabrMwebDiag = withCookies ? mwebAnonDiag : 5;
                         const std::string nStat = deobfuscateN(*parsed);
                         for (auto& fmt : parsed->formats) {
                             if (!fmt.url.empty()) {
@@ -2991,10 +2993,14 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             if (hasSabrHd || hasDirectHd) {
                                 return parsed;
                             }
+                            if (!withCookies) { mwebAnonDiag = 4; }
                             saveFallback(std::move(*parsed), !mwebPoToken.streamToken.empty(), nStat + (mwebPoToken.streamToken.empty() ? ",no-pot" : ",pot"));
+                        } else if (!withCookies) {
+                            mwebAnonDiag = 3;
                         }
                         failures += "MWEB: stream HTTP " + std::to_string(streamStatus) + " (" + nStat + (mwebPoToken.streamToken.empty() ? ",no-pot" : ",pot") + "); ";
                     } else {
+                        if (!withCookies) { mwebAnonDiag = 2; }
                         const auto errMsg = json::string(*root, "/error/message");
                         failures += "MWEB: ";
                         failures += !errMsg.empty() ? std::string(errMsg) : parsed.error().message;
@@ -3002,6 +3008,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                     }
                 }
             } else {
+                if (!withCookies) { mwebAnonDiag = 1; }
                 failures += "MWEB: HTTP ";
                 if (resp) {
                     failures += std::to_string(resp->status);
