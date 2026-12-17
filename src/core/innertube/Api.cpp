@@ -2967,10 +2967,11 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         }
                         parsed->sabrMwebDiag = withCookies ? mwebAnonDiag : 5;
                         if (withCookies && !mwebPoToken.streamToken.empty()) {
-                            // Keep content-bound (videoId) PoToken; datasyncId session tokens
-                            // are rejected by SABR with protectionStatus=3.
+                            // Diagnostic test: send SABR without session cookies (ck=0)
+                            // with content-bound (videoId) PoToken.
                             parsed->sabrPoTokenBinding.clear();
-                            parsed->sabrMwebDiag = 13;
+                            parsed->sabrCookie.clear();
+                            parsed->sabrMwebDiag = 15;
                         }
                         const std::string nStat = deobfuscateN(*parsed);
                         for (auto& fmt : parsed->formats) {
@@ -3158,10 +3159,11 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             if (const auto respVd = std::string(parser::visitorData(*wRoot)); !respVd.empty()) {
                                 parsed->sabrVisitorData = respVd;
                             }
-                            // Keep content-bound (videoId) PoToken; datasyncId session tokens
-                            // are rejected by SABR with protectionStatus=3.
+                            // Diagnostic test: send SABR without session cookies (ck=0)
+                            // with content-bound (videoId) PoToken.
                             parsed->sabrPoTokenBinding.clear();
-                            parsed->sabrMwebDiag = 14;
+                            parsed->sabrCookie.clear();
+                            parsed->sabrMwebDiag = 16;
                             streamStatus = 200;
                             streamOk = true;
                         }
