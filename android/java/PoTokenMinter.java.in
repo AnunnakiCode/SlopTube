@@ -82,7 +82,7 @@ public final class PoTokenMinter {
             @Override
             public boolean onConsoleMessage(ConsoleMessage m) {
                 String msg = m.message();
-                if (msg != null && msg.contains("Uncaught")) {
+                if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR && msg != null && msg.startsWith("Uncaught")) {
                     String detail = "\"" + msg + "\", source: " + m.sourceId() + " (" + m.lineNumber() + ")";
                     Log.e(TAG, "JS uncaught: " + detail);
                     if (initResumed.get()) {
@@ -115,6 +115,18 @@ public final class PoTokenMinter {
     public static void init(Context context) {
         if (context != null) {
             sAppContext = context.getApplicationContext();
+        }
+    }
+
+    public static void resetSession() {
+        synchronized (LOCK) {
+            if (sInstance != null) {
+                sInstance.close();
+                sInstance = null;
+            }
+            sSessionId = null;
+            sSessionPot = null;
+            sSkipHomepageOnce = false;
         }
     }
 
@@ -304,7 +316,8 @@ public final class PoTokenMinter {
                 // Prefer homepage ytcfg + ytAtN challenge (matches PipePipe/bgutils mint2.mjs),
                 // falling back to Waa/Create if homepage parsing or PMD minter init fails.
                 if (sSkipHomepageOnce) {
-                    Log.i(TAG, "Skipping homepage challenge (disabled after PMD error), using waa-fallback");
+                    sSkipHomepageOnce = false;
+                    Log.i(TAG, "Skipping homepage challenge once (after PMD error), using waa-fallback");
                 } else try {
                     String html = httpGetWithCookies("https://www.youtube.com/");
                     int cfgMarker = -1;
@@ -432,6 +445,20 @@ public final class PoTokenMinter {
                         "https://www.youtube.com/api/jnn/v1/Create",
                         "[\"" + REQUEST_KEY + "\"]");
                 String challengeJson = parseChallengeData(body);
+                JSONObject challengeObj = new JSONObject(challengeJson);
+                JSONObject interpObj = challengeObj.optJSONObject("interpreterJavascript");
+                String safeScriptVal = interpObj == null ? "" : interpObj.optString("privateDoNotAccessOrElseSafeScriptWrappedValue", "");
+                if ((safeScriptVal.isEmpty() || "null".equals(safeScriptVal)) && interpObj != null) {
+                    String interpUrlVal = interpObj.optString("privateDoNotAccessOrElseTrustedResourceUrlWrappedValue", "");
+                    if (!interpUrlVal.isEmpty() && !"null".equals(interpUrlVal)) {
+                        if (interpUrlVal.startsWith("//")) {
+                            interpUrlVal = "https:" + interpUrlVal;
+                        }
+                        String fetchedFallbackJs = httpGetWithCookies(interpUrlVal);
+                        interpObj.put("privateDoNotAccessOrElseSafeScriptWrappedValue", fetchedFallbackJs);
+                        challengeJson = challengeObj.toString();
+                    }
+                }
                 String js =
                         "try {"
                                 + " var data = " + challengeJson + ";"
@@ -492,6 +519,10 @@ public final class PoTokenMinter {
                 String s0 = arr.isNull(0) ? "" : arr.optString(0, "");
                 String s3 = arr.isNull(3) ? "" : arr.optString(3, "");
                 String tokenB64 = !s3.isEmpty() ? s3 : s0;
+                if (tokenB64.isEmpty()) {
+                    failInit(new RuntimeException("GenerateIT returned empty integrity token"));
+                    return;
+                }
                 long expiresSec = arr.optLong(1, 3600L);
                 Log.i(TAG, "GenerateIT arrLen=" + arr.length()
                         + " s0Len=" + s0.length() + " s3Len=" + s3.length()
@@ -762,7 +793,7 @@ public final class PoTokenMinter {
         for (int i = 0; i < parts.length; i++) {
             bytes[i] = (byte) (Integer.parseInt(parts[i].trim()) & 0xFF);
         }
-        return Base64.encodeToString(bytes, Base64.NO_WRAP | Base64.URL_SAFE);
+        return Base64.encodeToString(bytes, Base64.NO_WRAP | Base64.URL_SAFE | Base64.NO_PADDING);
     }
 
     private static final String PO_TOKEN_HTML =
