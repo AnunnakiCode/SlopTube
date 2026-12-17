@@ -232,7 +232,7 @@ std::string SabrSource::buildPostUrl(std::int64_t rn) const {
 }
 
 void SabrSource::fetchLoop() {
-    const auto sessionStart = std::chrono::steady_clock::now();
+    auto sessionStart = std::chrono::steady_clock::now();
     int idleCount = 0;
     int redirects = 0;
     int transportFailures = 0;
@@ -457,7 +457,7 @@ void SabrSource::fetchLoop() {
                 ++added;
             }
 
-            if (parsed.hasError || parsed.reloadRequested) {
+            if (parsed.hasError || (parsed.reloadRequested && (sessionRestarts >= 5 || m_lastEndMs <= 0 || parsed.endOfTrack))) {
                 m_stats.m_sabrErr = parsed.hasError ? static_cast<int>(parsed.errorCode != 0 ? parsed.errorCode : -3) : -2;
                 __android_log_print(ANDROID_LOG_ERROR, kLogTag,
                                     "sabr itag %d error=%s code=%lld reload=%d", m_format.itag,
@@ -466,13 +466,31 @@ void SabrSource::fetchLoop() {
                                     parsed.reloadRequested ? 1 : 0);
                 m_ended = true;
                 m_failed = true;
+            } else if (parsed.reloadRequested) {
+                // Rotate cleanly instead of failing immediately when the server asks to reload.
+                m_cpn = generateSabrCpn();
+                m_rn = 0;
+                m_playbackCookie.clear();
+                m_sabrContexts.clear();
+                m_activeContexts.clear();
+                m_writtenSeqs.clear();
+                m_playerTimeMs = m_lastEndMs;
+                m_bufferedStartMs = m_lastEndMs;
+                m_firstSeq = 0;
+                m_lastSeq = 0;
+                sessionStart = std::chrono::steady_clock::now();
+                potRefreshes = 0;
+                ++sessionRestarts;
+                idleCount = 0;
+                parsed.backoffMs = 0;
             } else if (added > 0) {
                 idleCount = 0;
                 sessionRestarts = 0;
+                potRefreshes = 0;
             } else {
                 ++idleCount;
                 if (parsed.protectionStatus == 3 && m_lastEndMs > 0 &&
-                    idleCount >= 2 && sessionRestarts < 2 && !parsed.endOfTrack) {
+                    idleCount >= 2 && sessionRestarts < 5 && !parsed.endOfTrack) {
                     // Rotate to a fresh SABR session (new cpn / rn / empty cookie)
                     // anchored at m_lastEndMs to continue past a per-session 60s cap.
                     m_cpn = generateSabrCpn();
@@ -480,10 +498,13 @@ void SabrSource::fetchLoop() {
                     m_playbackCookie.clear();
                     m_sabrContexts.clear();
                     m_activeContexts.clear();
+                    m_writtenSeqs.clear();
                     m_playerTimeMs = m_lastEndMs;
                     m_bufferedStartMs = m_lastEndMs;
                     m_firstSeq = 0;
                     m_lastSeq = 0;
+                    sessionStart = std::chrono::steady_clock::now();
+                    potRefreshes = 0;
                     ++sessionRestarts;
                     idleCount = 0;
                     parsed.backoffMs = 0;
@@ -510,8 +531,7 @@ void SabrSource::fetchLoop() {
             m_stats.m_sabrBo = static_cast<int>(parsed.backoffMs);
         }
         const bool shouldRefresh =
-            (parsed.protectionStatus == 2 && potRefreshes == 0) ||
-            (parsed.protectionStatus == 3 && potRefreshes < 3);
+            ((parsed.protectionStatus == 2 || parsed.protectionStatus == 3) && potRefreshes < 3);
         if (shouldRefresh && m_poTokenRefresher && !m_videoId.empty() && !m_cancelled) {
             const bool force = (parsed.protectionStatus == 3 || potRefreshes > 0);
             const std::string refreshed = m_poTokenRefresher(m_videoId, force);
