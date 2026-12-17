@@ -64,7 +64,7 @@ SabrSource::SabrSource(const http::Client& http, const innertube::Player& player
           .audioTrackId = format.audioTrackId,
       }
     , m_ustreamerConfigBytes(innertube::decodeBase64(player.videoPlaybackUstreamerConfig))
-    , m_videoId(player.details.id)
+    , m_videoId(player.sabrPoTokenBinding.empty() ? player.details.id : player.sabrPoTokenBinding)
     , m_poTokenRefresher(std::move(poTokenRefresher))
     , m_poTokenBytes(innertube::decodeBase64(player.poToken))
     , m_cpn(player.cpn)
