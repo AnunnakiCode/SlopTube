@@ -89,7 +89,7 @@ public final class PoTokenMinter {
                         failAllPending(new RuntimeException(detail));
                         close();
                     } else {
-                        failInit(new RuntimeException("BadWebView: " + detail));
+                        failInit(new RuntimeException(detail));
                     }
                 }
                 return super.onConsoleMessage(m);
@@ -301,8 +301,27 @@ public final class PoTokenMinter {
                 // falling back to Waa/Create if homepage parsing fails.
                 try {
                     String html = httpGetWithCookies("https://www.youtube.com/");
-                    int cfgMarker = html.indexOf("ytcfg.set({");
-                    int atnMarker = html.indexOf("window.ytAtN(");
+                    int cfgMarker = -1;
+                    int searchFrom = 0;
+                    while ((searchFrom = html.indexOf("ytcfg.set({", searchFrom)) >= 0) {
+                        String cand = extractBalancedBrace(html, searchFrom + "ytcfg.set(".length());
+                        if (cand != null && cand.contains("INNERTUBE_CONTEXT")) {
+                            cfgMarker = searchFrom;
+                            break;
+                        }
+                        searchFrom += 11;
+                    }
+                    int atnMarker = -1;
+                    searchFrom = 0;
+                    while ((searchFrom = html.indexOf("window.ytAtN(", searchFrom)) >= 0) {
+                        int openIdx = html.indexOf('{', searchFrom + "window.ytAtN(".length());
+                        String cand = extractBalancedBrace(html, openIdx);
+                        if (cand != null && cand.contains("bgChallenge")) {
+                            atnMarker = searchFrom;
+                            break;
+                        }
+                        searchFrom += 13;
+                    }
                     if (cfgMarker >= 0 && atnMarker >= 0) {
                         String ytcfgExpr = extractBalancedBrace(html, cfgMarker + "ytcfg.set(".length());
                         int atnOpen = html.indexOf('{', atnMarker + "window.ytAtN(".length());
@@ -312,8 +331,9 @@ public final class PoTokenMinter {
                             String prepJs =
                                     "(function(){"
                                             + "try{"
-                                            + " window.yt = { config_: (" + ytcfgExpr + ") };"
-                                            + " var att = (" + atnExpr + ");"
+                                            + " var cfg = (new Function('return (' + " + JSONObject.quote(ytcfgExpr) + " + ')'))();"
+                                            + " window.yt = { config_: cfg };"
+                                            + " var att = (new Function('return (' + " + JSONObject.quote(atnExpr) + " + ')'))();"
                                             + " var bg = att && att.R ? att.R.bgChallenge : null;"
                                             + " if (typeof bg === 'string') bg = JSON.parse(bg);"
                                             + " if (!bg || !bg.program || !bg.globalName) return 'ERR:no_bg';"
