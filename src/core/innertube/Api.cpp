@@ -2917,7 +2917,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 std::string(http::kJsonContentType),
                 "User-Agent: " + userAgent(ClientKind::Mweb),
                 "X-YouTube-Client-Name: " + std::to_string(mweb.id),
-                "X-YouTube-Client-Version: " + std::to_string(mweb.version),
+                "X-YouTube-Client-Version: " + std::string(mweb.version),
                 "Origin: https://www.youtube.com",
                 "X-Origin: https://www.youtube.com",
                 "Referer: https://www.youtube.com/",
@@ -3015,7 +3015,9 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 }
                 failures += "; ";
             }
+        }
 
+        if (!youtubeCookies.empty()) {
             // Fallback 4: WEB client with cookies + SAPISIDHASH (same headers as channelTab) + sig/n decode.
             constexpr std::string_view kWebVersion = "2.20250122.04.00";
             auto webBody = openBody();
