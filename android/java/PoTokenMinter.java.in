@@ -304,8 +304,7 @@ public final class PoTokenMinter {
                 // Prefer homepage ytcfg + ytAtN challenge (matches PipePipe/bgutils mint2.mjs),
                 // falling back to Waa/Create if homepage parsing or PMD minter init fails.
                 if (sSkipHomepageOnce) {
-                    sSkipHomepageOnce = false;
-                    Log.i(TAG, "Skipping homepage challenge after PMD error, using waa-fallback");
+                    Log.i(TAG, "Skipping homepage challenge (disabled after PMD error), using waa-fallback");
                 } else try {
                     String html = httpGetWithCookies("https://www.youtube.com/");
                     int cfgMarker = -1;
@@ -471,11 +470,15 @@ public final class PoTokenMinter {
                 String body;
                 try {
                     body = postBotguard(
+                            "https://www.youtube.com/api/jnn/v1/GenerateIT",
+                            payload);
+                    Log.i(TAG, "GenerateIT source=youtube.com");
+                } catch (Throwable t) {
+                    Log.w(TAG, "youtube.com GenerateIT failed, falling back to jnn-pa: " + t.getMessage());
+                    body = postBotguard(
                             "https://jnn-pa.googleapis.com/$rpc/google.internal.waa.v1.Waa/GenerateIT",
                             payload);
-                } catch (Throwable t) {
-                    Log.w(TAG, "jnn-pa GenerateIT failed, falling back to youtube.com: " + t.getMessage());
-                    body = postBotguard("https://www.youtube.com/api/jnn/v1/GenerateIT", payload);
+                    Log.i(TAG, "GenerateIT source=jnn-pa");
                 }
                 JSONArray arr = new JSONArray(body);
                 String s0 = arr.isNull(0) ? "" : arr.optString(0, "");
