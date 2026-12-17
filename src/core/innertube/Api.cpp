@@ -2950,6 +2950,25 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         parsed->sabrCookie = withCookies ? std::string(youtubeCookies) : std::string();
                         parsed->sabrVisitorData = sessionVisitor;
                         parsed->sabrMwebDiag = withCookies ? mwebAnonDiag : 5;
+                        if (withCookies && m_poTokenProvider) {
+                            std::string dsId = std::string(
+                                json::string(*root, "/responseContext/mainAppWebResponseContext/datasyncId"));
+                            if (const auto sep = dsId.find("||"); sep != std::string::npos) {
+                                dsId.resize(sep);
+                            }
+                            if (!dsId.empty()) {
+                                auto dsPair = m_poTokenProvider(sessionVisitor, dsId);
+                                if (!dsPair.streamToken.empty()) {
+                                    parsed->poToken = std::move(dsPair.streamToken);
+                                    parsed->sabrPoTokenBinding = std::move(dsId);
+                                    parsed->sabrMwebDiag = 9;
+                                } else {
+                                    parsed->sabrMwebDiag = 8;
+                                }
+                            } else {
+                                parsed->sabrMwebDiag = 7;
+                            }
+                        }
                         const std::string nStat = deobfuscateN(*parsed);
                         for (auto& fmt : parsed->formats) {
                             if (!fmt.url.empty()) {
