@@ -3151,7 +3151,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         } else if (!parsed->serverAbrStreamingUrl.empty() &&
                                    !parsed->videoPlaybackUstreamerConfig.empty() &&
                                    !mwebPoToken.streamToken.empty()) {
-                            parsed->mwebPoToken = mwebPoToken.streamToken;
+                            parsed->poToken = mwebPoToken.streamToken;
                             parsed->sabrClientVersion = std::string(kWebVersion);
                             parsed->sabrClientId = 1;
                             parsed->sabrCookie = std::string(youtubeCookies);
