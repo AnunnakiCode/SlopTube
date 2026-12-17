@@ -360,6 +360,8 @@ void SabrSource::fetchLoop() {
         m_stats.m_sabrParts = static_cast<int>(parsed.segments.size());
 
         std::int64_t backoffMs = 0;
+        const std::int64_t responseBackoffMs = parsed.backoffMs;
+        bool shouldRotateRefresh = false;
         {
             const std::scoped_lock lock(m_mutex);
             if (m_cancelled) {
@@ -489,10 +491,12 @@ void SabrSource::fetchLoop() {
                 potRefreshes = 0;
             } else {
                 ++idleCount;
-                if (parsed.protectionStatus == 3 && m_lastEndMs > 0 &&
+                const bool stalledResponse =
+                    (parsed.protectionStatus == 3) || (responseBackoffMs >= 3000);
+                if (stalledResponse && m_lastEndMs > 0 &&
                     idleCount >= 2 && sessionRestarts < 5 && !parsed.endOfTrack) {
                     // Rotate to a fresh SABR session (new cpn / rn / empty cookie)
-                    // anchored at m_lastEndMs to continue past a per-session 60s cap.
+                    // anchored at m_lastEndMs to continue past a stalled empty backoff window.
                     m_cpn = generateSabrCpn();
                     m_rn = 0;
                     m_playbackCookie.clear();
@@ -508,6 +512,7 @@ void SabrSource::fetchLoop() {
                     ++sessionRestarts;
                     idleCount = 0;
                     parsed.backoffMs = 0;
+                    shouldRotateRefresh = true;
                 } else if (idleCount >= kMaxIdleRequests && parsed.redirectUrl.empty()) {
                     __android_log_print(ANDROID_LOG_WARN, kLogTag,
                                         "sabr itag %d stalled after %d empty responses (eot=%d)",
@@ -528,12 +533,14 @@ void SabrSource::fetchLoop() {
             if (parsed.endOfTrack) {
                 m_stats.m_sabrEot = 1;
             }
-            m_stats.m_sabrBo = static_cast<int>(parsed.backoffMs);
+            m_stats.m_sabrBo = static_cast<int>(responseBackoffMs);
         }
         const bool shouldRefresh =
-            ((parsed.protectionStatus == 2 || parsed.protectionStatus == 3) && potRefreshes < 3);
+            (((parsed.protectionStatus == 2 || parsed.protectionStatus == 3) ||
+              shouldRotateRefresh) &&
+             potRefreshes < 3);
         if (shouldRefresh && m_poTokenRefresher && !m_videoId.empty() && !m_cancelled) {
-            const bool force = (parsed.protectionStatus == 3 || potRefreshes > 0);
+            const bool force = (parsed.protectionStatus == 3 || shouldRotateRefresh || potRefreshes > 0);
             const std::string refreshed = m_poTokenRefresher(m_videoId, force);
             std::string decoded = innertube::decodeBase64(refreshed);
             ++potRefreshes;
