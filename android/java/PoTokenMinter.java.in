@@ -145,9 +145,7 @@ public final class PoTokenMinter {
                     boolean needRecreate =
                             forceRecreate
                                     || sInstance == null
-                                    || sInstance.isUnavailable()
-                                    || !effSession.equals(sSessionId)
-                                    || sSessionPot == null;
+                                    || sInstance.isUnavailable();
 
                     if (needRecreate) {
                         if (sInstance != null) {
@@ -158,18 +156,23 @@ public final class PoTokenMinter {
                         sSessionPot = null;
 
                         PoTokenMinter created = createAndInit(sAppContext);
-                        String sessionPot = created.generatePoToken(effSession);
                         sInstance = created;
-                        sSessionId = effSession;
-                        sSessionPot = sessionPot;
                         forceRecreate = false;
-                        Log.i(TAG, "Minted session PoToken for session");
+                        Log.i(TAG, "Initialized PoTokenMinter WebView");
+                    }
+
+                    if (!effSession.equals(sSessionId) || sSessionPot == null) {
+                        sSessionPot = sInstance.generatePoToken(effSession);
+                        sSessionId = effSession;
+                        Log.i(TAG, "Minted session PoToken len=" + sSessionPot.length());
                     }
 
                     String videoPot =
                             (videoId == null || videoId.isEmpty() || videoId.equals(effSession))
                                     ? sSessionPot
                                     : sInstance.generatePoToken(videoId);
+                    Log.i(TAG, "Minted video PoToken len=" + videoPot.length()
+                            + " idLen=" + (videoId == null ? 0 : videoId.length()));
 
                     return new String[] {sSessionPot, videoPot};
                 } catch (Throwable t) {
@@ -277,11 +280,13 @@ public final class PoTokenMinter {
                     body = postBotguard("https://www.youtube.com/api/jnn/v1/GenerateIT", payload);
                 }
                 JSONArray arr = new JSONArray(body);
-                String tokenB64 = arr.optString(3, "");
-                if (tokenB64.isEmpty()) {
-                    tokenB64 = arr.getString(0);
-                }
-                long expiresSec = arr.getLong(1);
+                String s0 = arr.optString(0, "");
+                String s3 = arr.optString(3, "");
+                String tokenB64 = !s3.isEmpty() ? s3 : s0;
+                long expiresSec = arr.optLong(1, 3600L);
+                Log.i(TAG, "GenerateIT arrLen=" + arr.length()
+                        + " s0Len=" + s0.length() + " s3Len=" + s3.length()
+                        + " ttl=" + expiresSec);
                 String u8Expr = base64ToU8(tokenB64);
                 long marginSec = Math.max(60L, expiresSec - 600L);
                 expirationMs = System.currentTimeMillis() + marginSec * 1000L;
