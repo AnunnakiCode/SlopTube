@@ -2626,9 +2626,21 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 m_visitorData = sessionVisitor;
             }
         }
+        std::string webVisitor;
+        {
+            const std::scoped_lock lock(m_visitorMutex);
+            webVisitor = !m_visitorData.empty() ? m_visitorData : m_visionOsVisitorData;
+        }
+        if (webVisitor.empty()) {
+            webVisitor = fetchSwJsVisitorData();
+            if (!webVisitor.empty()) {
+                const std::scoped_lock lock(m_visitorMutex);
+                m_visitorData = webVisitor;
+            }
+        }
         PoTokenPair mwebPoToken;
-        if (m_poTokenProvider && !sessionVisitor.empty()) {
-            mwebPoToken = m_poTokenProvider(sessionVisitor, videoId);
+        if (m_poTokenProvider && !videoId.empty()) {
+            mwebPoToken = m_poTokenProvider(videoId, videoId);
         }
         PoTokenPair poToken = mwebPoToken;
         if (m_poTokenProvider && !livingRoomPotId.empty()) {
@@ -2902,8 +2914,8 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .field("platform", "MOBILE")
                 .field("hl", m_locale.language)
                 .field("gl", m_locale.region);
-            if (!sessionVisitor.empty()) {
-                body.field("visitorData", sessionVisitor);
+            if (!withCookies && !webVisitor.empty()) {
+                body.field("visitorData", webVisitor);
             }
             body.endObject()
                 .endObject();
@@ -2930,8 +2942,8 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                     headers.push_back("Authorization: " + auth);
                 }
             }
-            if (!sessionVisitor.empty()) {
-                headers.push_back("X-Goog-Visitor-Id: " + sessionVisitor);
+            if (!withCookies && !webVisitor.empty()) {
+                headers.push_back("X-Goog-Visitor-Id: " + webVisitor);
             }
             http::Request req{
                 .method = http::Method::Post,
@@ -2948,7 +2960,11 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         parsed->sabrClientVersion = std::string(mweb.version);
                         parsed->sabrClientId = 2;
                         parsed->sabrCookie = withCookies ? std::string(youtubeCookies) : std::string();
-                        parsed->sabrVisitorData = sessionVisitor;
+                        if (const auto respVd = std::string(parser::visitorData(*root)); !respVd.empty()) {
+                            parsed->sabrVisitorData = respVd;
+                        } else if (!withCookies) {
+                            parsed->sabrVisitorData = webVisitor;
+                        }
                         parsed->sabrMwebDiag = withCookies ? mwebAnonDiag : 5;
                         if (withCookies && m_poTokenProvider) {
                             std::string dsId = std::string(
@@ -2962,7 +2978,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                                 dsId.resize(sep);
                             }
                             if (!dsId.empty()) {
-                                auto dsPair = m_poTokenProvider(sessionVisitor, dsId);
+                                auto dsPair = m_poTokenProvider(dsId, dsId);
                                 if (!dsPair.streamToken.empty()) {
                                     parsed->poToken = std::move(dsPair.streamToken);
                                     parsed->sabrPoTokenBinding = std::move(dsId);
@@ -3078,9 +3094,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .field("originalUrl", "https://www.youtube.com")
                 .field("platform", "DESKTOP")
                 .field("utcOffsetMinutes", std::int64_t{0});
-            if (!sessionVisitor.empty()) {
-                webBody.field("visitorData", sessionVisitor);
-            }
+            // Do not send TV_SAMSUNG visitorData on logged-in WEB /player requests.
             webBody.endObject()
                 .beginObject("request")
                 .beginArray("internalExperimentFlags")
@@ -3110,9 +3124,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 "DNT: 1",
                 "Cookie: " + std::string(youtubeCookies),
             };
-            if (!sessionVisitor.empty()) {
-                webHeaders.push_back("X-Goog-Visitor-Id: " + sessionVisitor);
-            }
+            // Let logged-in cookies govern WEB /player identity rather than TV_SAMSUNG visitorData.
             if (const auto auth = sapisidAuthorization(youtubeCookies); !auth.empty()) {
                 webHeaders.push_back("Authorization: " + auth);
             }
@@ -3161,7 +3173,9 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             parsed->sabrClientVersion = std::string(kWebVersion);
                             parsed->sabrClientId = 1;
                             parsed->sabrCookie = std::string(youtubeCookies);
-                            parsed->sabrVisitorData = sessionVisitor;
+                            if (const auto respVd = std::string(parser::visitorData(*wRoot)); !respVd.empty()) {
+                                parsed->sabrVisitorData = respVd;
+                            }
                             parsed->sabrMwebDiag = 11;
                             std::string dsId = std::string(
                                 json::string(*wRoot, "/responseContext/mainAppWebResponseContext/datasyncId"));
@@ -3172,7 +3186,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                                 dsId.resize(sep);
                             }
                             if (!dsId.empty() && m_poTokenProvider) {
-                                auto dsPair = m_poTokenProvider(sessionVisitor, dsId);
+                                auto dsPair = m_poTokenProvider(dsId, dsId);
                                 if (!dsPair.streamToken.empty()) {
                                     parsed->poToken = std::move(dsPair.streamToken);
                                     parsed->sabrPoTokenBinding = std::move(dsId);
