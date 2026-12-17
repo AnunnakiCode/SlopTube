@@ -1025,7 +1025,9 @@ std::string Player::networkDebug() const {
                ",ve=" + std::to_string(m_network.sabrVEnded()) +
                ",prot=" + std::to_string(m_network.sabrProt()) +
                ",eot=" + std::to_string(m_network.sabrEot()) +
-               ",bo=" + std::to_string(m_network.sabrBo()) + "]";
+               ",bo=" + std::to_string(m_network.sabrBo()) +
+               ",pf=" + std::to_string(m_network.sabrPotRefreshes()) +
+               ",ck=" + std::to_string(m_network.sabrCookieSent()) + "]";
     }
     return out;
 }

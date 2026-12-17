@@ -71,11 +71,15 @@ SabrSource::SabrSource(const http::Client& http, const innertube::Player& player
     , m_clientVersion(player.sabrClientVersion.empty() ? "2.20261020.00.00"
                                                        : player.sabrClientVersion)
     , m_clientId(player.sabrClientId > 0 ? player.sabrClientId : 2)
+    , m_cookie(player.sabrCookie)
+    , m_visitorData(player.sabrVisitorData)
     , m_url(player.serverAbrStreamingUrl)
     , m_playerTimeMs(std::max<std::int64_t>(startMs, 0))
     , m_bufferedStartMs(std::max<std::int64_t>(startMs, 0)) {
     m_stats.m_sabrItag = m_format.itag;
     m_stats.m_sabrPotLen = static_cast<int>(m_poTokenBytes.size());
+    m_stats.m_sabrPotRefreshes = 0;
+    m_stats.m_sabrCookieSent = m_cookie.empty() ? 0 : 1;
     m_stats.m_sabrCfgLen = static_cast<int>(m_ustreamerConfigBytes.size());
     m_stats.m_sabrStatus = 0;
     m_stats.m_sabrParts = 0;
@@ -271,7 +275,7 @@ void SabrSource::fetchLoop() {
         }
 
         const std::string body = innertube::buildSabrPlaybackRequest(params);
-        const std::vector<std::string> headers{
+        std::vector<std::string> headers{
             "Content-Type: application/x-protobuf",
             "Accept: application/vnd.yt-ump",
             "Accept-Encoding: identity",
@@ -279,6 +283,12 @@ void SabrSource::fetchLoop() {
             "Origin: https://www.youtube.com",
             "Referer: https://www.youtube.com/",
         };
+        if (!m_cookie.empty()) {
+            headers.push_back("Cookie: " + m_cookie);
+        }
+        if (!m_visitorData.empty()) {
+            headers.push_back("X-Goog-Visitor-Id: " + m_visitorData);
+        }
 
         const auto start = std::chrono::steady_clock::now();
         auto response = m_http.send({
@@ -466,16 +476,19 @@ void SabrSource::fetchLoop() {
             }
             m_stats.m_sabrBo = static_cast<int>(parsed.backoffMs);
         }
-        if ((parsed.protectionStatus == 2 || parsed.protectionStatus == 3) &&
-            m_poTokenRefresher && !m_videoId.empty() && potRefreshes < 3 && !m_cancelled) {
+        const bool shouldRefresh =
+            (parsed.protectionStatus == 2 && potRefreshes == 0) ||
+            (parsed.protectionStatus == 3 && potRefreshes < 3);
+        if (shouldRefresh && m_poTokenRefresher && !m_videoId.empty() && !m_cancelled) {
             const bool force = (parsed.protectionStatus == 3 || potRefreshes > 0);
             const std::string refreshed = m_poTokenRefresher(m_videoId, force);
             std::string decoded = innertube::decodeBase64(refreshed);
+            ++potRefreshes;
+            m_stats.m_sabrPotRefreshes = potRefreshes;
             if (!decoded.empty()) {
                 const std::scoped_lock lock(m_mutex);
                 m_poTokenBytes = std::move(decoded);
                 m_stats.m_sabrPotLen = static_cast<int>(m_poTokenBytes.size());
-                ++potRefreshes;
                 if (parsed.backoffMs == 0) {
                     backoffMs = 0;
                 }

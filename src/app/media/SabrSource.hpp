@@ -64,6 +64,8 @@ private:
     std::string m_cpn;
     std::string m_clientVersion;
     int m_clientId = 2;
+    std::string m_cookie;
+    std::string m_visitorData;
 
     mutable std::mutex m_mutex;
     std::condition_variable m_changed;
