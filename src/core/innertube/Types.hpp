@@ -242,6 +242,8 @@ struct Player {
     std::string poToken;
     std::string sabrClientVersion;
     int sabrClientId = 2;
+    std::string sabrCookie;
+    std::string sabrVisitorData;
 };
 
 struct PlaybackTracking {

@@ -2941,6 +2941,8 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         parsed->poToken = mwebPoToken.streamToken;
                         parsed->sabrClientVersion = std::string(mweb.version);
                         parsed->sabrClientId = 2;
+                        parsed->sabrCookie = std::string(youtubeCookies);
+                        parsed->sabrVisitorData = sessionVisitor;
                         const std::string nStat = deobfuscateN(*parsed);
                         for (auto& fmt : parsed->formats) {
                             if (!fmt.url.empty()) {
