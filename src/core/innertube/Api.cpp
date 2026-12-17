@@ -2966,29 +2966,11 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             parsed->sabrVisitorData = webVisitor;
                         }
                         parsed->sabrMwebDiag = withCookies ? mwebAnonDiag : 5;
-                        if (withCookies && m_poTokenProvider) {
-                            std::string dsId = std::string(
-                                json::string(*root, "/responseContext/mainAppWebResponseContext/datasyncId"));
-                            bool fromHtml = false;
-                            if (dsId.empty()) {
-                                dsId = ensureWebDatasyncId(youtubeCookies);
-                                fromHtml = !dsId.empty();
-                            }
-                            if (const auto sep = dsId.find("||"); sep != std::string::npos) {
-                                dsId.resize(sep);
-                            }
-                            if (!dsId.empty()) {
-                                auto dsPair = m_poTokenProvider(dsId, dsId);
-                                if (!dsPair.streamToken.empty()) {
-                                    parsed->poToken = std::move(dsPair.streamToken);
-                                    parsed->sabrPoTokenBinding = std::move(dsId);
-                                    parsed->sabrMwebDiag = fromHtml ? 10 : 9;
-                                } else {
-                                    parsed->sabrMwebDiag = 8;
-                                }
-                            } else {
-                                parsed->sabrMwebDiag = 7;
-                            }
+                        if (withCookies && !mwebPoToken.streamToken.empty()) {
+                            // Keep content-bound (videoId) PoToken; datasyncId session tokens
+                            // are rejected by SABR with protectionStatus=3.
+                            parsed->sabrPoTokenBinding.clear();
+                            parsed->sabrMwebDiag = 13;
                         }
                         const std::string nStat = deobfuscateN(*parsed);
                         for (auto& fmt : parsed->formats) {
@@ -3176,23 +3158,10 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             if (const auto respVd = std::string(parser::visitorData(*wRoot)); !respVd.empty()) {
                                 parsed->sabrVisitorData = respVd;
                             }
-                            parsed->sabrMwebDiag = 11;
-                            std::string dsId = std::string(
-                                json::string(*wRoot, "/responseContext/mainAppWebResponseContext/datasyncId"));
-                            if (dsId.empty()) {
-                                dsId = ensureWebDatasyncId(youtubeCookies);
-                            }
-                            if (const auto sep = dsId.find("||"); sep != std::string::npos) {
-                                dsId.resize(sep);
-                            }
-                            if (!dsId.empty() && m_poTokenProvider) {
-                                auto dsPair = m_poTokenProvider(dsId, dsId);
-                                if (!dsPair.streamToken.empty()) {
-                                    parsed->poToken = std::move(dsPair.streamToken);
-                                    parsed->sabrPoTokenBinding = std::move(dsId);
-                                    parsed->sabrMwebDiag = 12;
-                                }
-                            }
+                            // Keep content-bound (videoId) PoToken; datasyncId session tokens
+                            // are rejected by SABR with protectionStatus=3.
+                            parsed->sabrPoTokenBinding.clear();
+                            parsed->sabrMwebDiag = 14;
                             streamStatus = 200;
                             streamOk = true;
                         }
