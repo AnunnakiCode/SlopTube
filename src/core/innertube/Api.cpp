@@ -3014,8 +3014,14 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             const bool hasDirectHd = std::ranges::any_of(parsed->formats, [](const Format& f) {
                                 return !f.url.empty() && f.height > 360;
                             });
-                            if (hasSabrHd || hasDirectHd) {
+                            if (hasDirectHd) {
                                 return parsed;
+                            }
+                            if (hasSabrHd) {
+                                // Prefer direct non-SABR HD from WEB/WEB_SAFARI/EMBEDDED/TV below;
+                                // keep MWEB SABR as fallback if none return a direct stream.
+                                saveFallback(std::move(*parsed), !parsed->poToken.empty(), "mweb_sabr");
+                                continue;
                             }
                             if (!withCookies) { mwebAnonDiag = 4; }
                             saveFallback(std::move(*parsed), !mwebPoToken.streamToken.empty(), nStat + (mwebPoToken.streamToken.empty() ? ",no-pot" : ",pot"));
