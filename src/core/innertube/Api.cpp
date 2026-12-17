@@ -2875,7 +2875,10 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             return fail("tv");
         };
 
-        if (!youtubeCookies.empty()) {
+        for (const bool withCookies : {false, true}) {
+            if (withCookies && youtubeCookies.empty()) {
+                continue;
+            }
             const auto& mweb = clientProfile(ClientKind::Mweb);
             auto body = openBody();
             body.field("videoId", videoId)
@@ -2903,7 +2906,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
             body.endObject()
                 .endObject();
-            if (!mwebPoToken.playerToken.empty()) {
+            if (withCookies && !mwebPoToken.playerToken.empty()) {
                 body.beginObject("serviceIntegrityDimensions")
                     .field("poToken", mwebPoToken.playerToken)
                     .endObject();
@@ -2914,18 +2917,20 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 std::string(http::kJsonContentType),
                 "User-Agent: " + userAgent(ClientKind::Mweb),
                 "X-YouTube-Client-Name: " + std::to_string(mweb.id),
-                "X-YouTube-Client-Version: " + std::string(mweb.version),
-                "Cookie: " + std::string(youtubeCookies),
+                "X-YouTube-Client-Version: " + std::to_string(mweb.version),
                 "Origin: https://www.youtube.com",
                 "X-Origin: https://www.youtube.com",
                 "Referer: https://www.youtube.com/",
             };
+            if (withCookies) {
+                headers.push_back("Cookie: " + std::string(youtubeCookies));
+                if (const auto auth = sapisidAuthorization(youtubeCookies, "https://www.youtube.com");
+                    !auth.empty()) {
+                    headers.push_back("Authorization: " + auth);
+                }
+            }
             if (!sessionVisitor.empty()) {
                 headers.push_back("X-Goog-Visitor-Id: " + sessionVisitor);
-            }
-            if (const auto auth = sapisidAuthorization(youtubeCookies, "https://www.youtube.com");
-                !auth.empty()) {
-                headers.push_back("Authorization: " + auth);
             }
             http::Request req{
                 .method = http::Method::Post,
@@ -2941,7 +2946,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         parsed->poToken = mwebPoToken.streamToken;
                         parsed->sabrClientVersion = std::string(mweb.version);
                         parsed->sabrClientId = 2;
-                        parsed->sabrCookie = std::string(youtubeCookies);
+                        parsed->sabrCookie = withCookies ? std::string(youtubeCookies) : std::string();
                         parsed->sabrVisitorData = sessionVisitor;
                         const std::string nStat = deobfuscateN(*parsed);
                         for (auto& fmt : parsed->formats) {
