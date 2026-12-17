@@ -2640,7 +2640,8 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
         }
         PoTokenPair mwebPoToken;
         if (m_poTokenProvider && !videoId.empty()) {
-            mwebPoToken = m_poTokenProvider(videoId, videoId);
+            const std::string_view sessionBinding = webVisitor.empty() ? videoId : std::string_view(webVisitor);
+            mwebPoToken = m_poTokenProvider(sessionBinding, videoId);
         }
         PoTokenPair poToken = mwebPoToken;
         if (m_poTokenProvider && !livingRoomPotId.empty()) {
@@ -3122,7 +3123,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         parsed->cpn = cpn;
                         const std::string nStat = deobfuscateN(*parsed);
                         for (auto& fmt : parsed->formats) {
-                            appendPoTokenParam(fmt.url, poToken.streamToken);
+                            appendPoTokenParam(fmt.url, mwebPoToken.streamToken);
                         }
                         long streamStatus = 0;
                         bool streamOk = false;
@@ -3226,9 +3227,9 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .field("lockedSafetyMode", false)
                 .endObject()
                 .endObject();
-            if (!poToken.playerToken.empty()) {
+            if (!mwebPoToken.playerToken.empty()) {
                 body.beginObject("serviceIntegrityDimensions")
-                    .field("poToken", poToken.playerToken)
+                    .field("poToken", mwebPoToken.playerToken)
                     .endObject();
             }
             body.endObject();
@@ -3262,7 +3263,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         parsed->cpn = cpn;
                         const std::string nStat = deobfuscateN(*parsed);
                         for (auto& fmt : parsed->formats) {
-                            appendPoTokenParam(fmt.url, poToken.streamToken);
+                            appendPoTokenParam(fmt.url, mwebPoToken.streamToken);
                         }
                         long streamStatus = 0;
                         if (probeStream(*parsed,
@@ -3273,7 +3274,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             if (hasHdFormats(*parsed)) {
                                 return parsed;
                             }
-                            saveFallback(std::move(*parsed), !poToken.streamToken.empty(),
+                            saveFallback(std::move(*parsed), !mwebPoToken.streamToken.empty(),
                                          "SAFARI(" + nStat + potTag + ")");
                         } else {
                             webFailures += "SAFARI: stream HTTP " + std::to_string(streamStatus) +
@@ -3322,9 +3323,9 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .field("lockedSafetyMode", false)
                 .endObject()
                 .endObject();
-            if (!poToken.playerToken.empty()) {
+            if (!mwebPoToken.playerToken.empty()) {
                 body.beginObject("serviceIntegrityDimensions")
-                    .field("poToken", poToken.playerToken)
+                    .field("poToken", mwebPoToken.playerToken)
                     .endObject();
             }
             body.endObject();
@@ -3359,7 +3360,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         parsed->cpn = cpn;
                         const std::string nStat = deobfuscateN(*parsed);
                         for (auto& fmt : parsed->formats) {
-                            appendPoTokenParam(fmt.url, poToken.streamToken);
+                            appendPoTokenParam(fmt.url, mwebPoToken.streamToken);
                         }
                         long streamStatus = 0;
                         if (probeStream(*parsed,
@@ -3372,7 +3373,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             if (hasHdFormats(*parsed)) {
                                 return parsed;
                             }
-                            saveFallback(std::move(*parsed), !poToken.streamToken.empty(),
+                            saveFallback(std::move(*parsed), !mwebPoToken.streamToken.empty(),
                                          "WEB_EMB(" + nStat + potTag + ")");
                         } else {
                             failures += "WEB_EMB: stream HTTP " + std::to_string(streamStatus) +
