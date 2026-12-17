@@ -3150,8 +3150,8 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             }
                         } else if (!parsed->serverAbrStreamingUrl.empty() &&
                                    !parsed->videoPlaybackUstreamerConfig.empty() &&
-                                   !poToken.streamToken.empty()) {
-                            parsed->poToken = poToken.streamToken;
+                                   !mwebPoToken.streamToken.empty()) {
+                            parsed->mwebPoToken = mwebPoToken.streamToken;
                             parsed->sabrClientVersion = std::string(kWebVersion);
                             parsed->sabrClientId = 1;
                             parsed->sabrCookie = std::string(youtubeCookies);
@@ -3165,12 +3165,13 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                             streamOk = true;
                         }
                         if (streamOk) {
-                            const bool hasHd = parsed->formats.size() > 2 ||
-                                std::ranges::any_of(parsed->formats, [](const Format& f) { return f.height > 360; });
-                            if (hasHd) {
+                            const bool hasDirectHd = std::ranges::any_of(parsed->formats, [](const Format& f) {
+                                return !f.url.empty() && f.height > 360;
+                            });
+                            if (hasDirectHd) {
                                 return parsed;
                             }
-                            saveFallback(std::move(*parsed), !poToken.streamToken.empty(), nStat + potTag);
+                            saveFallback(std::move(*parsed), !mwebPoToken.streamToken.empty(), "web_sabr");
                         }
                         failures += "WEB_AUTH: stream HTTP " + std::to_string(streamStatus) +
                                     " (" + nStat + potTag + "); ";
