@@ -207,11 +207,15 @@ private:
     [[nodiscard]] std::string fetchVisionOsVisitorData();
     [[nodiscard]] std::string fetchSwJsVisitorData();
     void ensureTvSessionData(std::string& visitorOut, std::string& livingRoomPotIdOut);
+    [[nodiscard]] std::string ensureWebDatasyncId(std::string_view youtubeCookies);
 
     std::string m_visitorData;
     std::string m_tvVisitorData;
     std::string m_livingRoomPoTokenId;
     std::chrono::steady_clock::time_point m_tvSessionAt{};
+    std::string m_webDatasyncId;
+    std::string m_webDatasyncCookie;
+    std::chrono::steady_clock::time_point m_webDatasyncAt{};
     std::string m_visionOsVisitorData;
     std::chrono::steady_clock::time_point m_visionOsVisitorAt{};
     PoTokenProvider m_poTokenProvider;

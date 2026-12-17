@@ -2953,6 +2953,11 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         if (withCookies && m_poTokenProvider) {
                             std::string dsId = std::string(
                                 json::string(*root, "/responseContext/mainAppWebResponseContext/datasyncId"));
+                            bool fromHtml = false;
+                            if (dsId.empty()) {
+                                dsId = ensureWebDatasyncId(youtubeCookies);
+                                fromHtml = !dsId.empty();
+                            }
                             if (const auto sep = dsId.find("||"); sep != std::string::npos) {
                                 dsId.resize(sep);
                             }
@@ -2961,7 +2966,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                                 if (!dsPair.streamToken.empty()) {
                                     parsed->poToken = std::move(dsPair.streamToken);
                                     parsed->sabrPoTokenBinding = std::move(dsId);
-                                    parsed->sabrMwebDiag = 9;
+                                    parsed->sabrMwebDiag = fromHtml ? 10 : 9;
                                 } else {
                                     parsed->sabrMwebDiag = 8;
                                 }
@@ -4008,6 +4013,63 @@ std::string Api::fetchVisionOsVisitorData() {
         }
     }
     return {};
+}
+
+std::string Api::ensureWebDatasyncId(std::string_view youtubeCookies) {
+    if (youtubeCookies.empty()) {
+        return {};
+    }
+    const auto now = std::chrono::steady_clock::now();
+    {
+        const std::scoped_lock lock(m_visitorMutex);
+        if (!m_webDatasyncId.empty() &&
+            m_webDatasyncCookie == youtubeCookies &&
+            (now - m_webDatasyncAt) < std::chrono::hours(6)) {
+            return m_webDatasyncId;
+        }
+    }
+    http::Request req{
+        .method = http::Method::Get,
+        .url = "https://m.youtube.com/",
+        .headers =
+            {
+                "Accept: text/html",
+                "User-Agent: " + userAgent(ClientKind::Mweb),
+                "Cookie: " + std::string(youtubeCookies),
+            },
+        .retryOnStall = true,
+    };
+    auto resp = m_http.send(req);
+    if (!resp || !resp->ok()) {
+        return {};
+    }
+    auto extract = [&](std::string_view key) -> std::string {
+        const std::string needle = "\"" + std::string(key) + "\":\"";
+        const auto pos = resp->body.find(needle);
+        if (pos == std::string::npos) {
+            return {};
+        }
+        const auto start = pos + needle.size();
+        const auto end = resp->body.find('"', start);
+        if (end == std::string::npos || end <= start) {
+            return {};
+        }
+        return resp->body.substr(start, end - start);
+    };
+    std::string dsId = extract("DATASYNC_ID");
+    if (dsId.empty()) {
+        dsId = extract("datasyncId");
+    }
+    if (const auto sep = dsId.find("||"); sep != std::string::npos) {
+        dsId.resize(sep);
+    }
+    if (!dsId.empty()) {
+        const std::scoped_lock lock(m_visitorMutex);
+        m_webDatasyncId = dsId;
+        m_webDatasyncCookie = std::string(youtubeCookies);
+        m_webDatasyncAt = now;
+    }
+    return dsId;
 }
 
 std::string Api::fetchSwJsVisitorData() {
