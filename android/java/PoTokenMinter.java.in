@@ -417,6 +417,13 @@ public final class PoTokenMinter {
         conn.setRequestProperty("Origin", "https://www.youtube.com");
         conn.setRequestProperty("Referer", "https://www.youtube.com/");
         conn.setRequestProperty("Accept", "application/json");
+        try {
+            String cookies = CookieManager.getInstance().getCookie("https://www.youtube.com");
+            if (cookies != null && !cookies.isEmpty()) {
+                conn.setRequestProperty("Cookie", cookies);
+            }
+        } catch (Throwable ignored) {
+        }
         conn.setRequestProperty("Content-Type", "application/json+protobuf");
         conn.setRequestProperty("x-goog-api-key", GOOGLE_API_KEY);
         conn.setRequestProperty("x-user-agent", "grpc-web-javascript/0.1");
