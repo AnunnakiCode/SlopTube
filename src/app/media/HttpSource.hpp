@@ -54,6 +54,7 @@ public:
     [[nodiscard]] int sabrBo() const { return m_sabrBo.load(); }
     [[nodiscard]] int sabrPotRefreshes() const { return m_sabrPotRefreshes.load(); }
     [[nodiscard]] int sabrCookieSent() const { return m_sabrCookieSent.load(); }
+    [[nodiscard]] int sabrMwebDiag() const { return m_sabrMwebDiag.load(); }
     [[nodiscard]] int sabrVDemux() const { return m_sabrVDemux.load(); }
 
 private:
@@ -89,6 +90,7 @@ private:
     std::atomic<int> m_sabrBo = 0;
     std::atomic<int> m_sabrPotRefreshes = 0;
     std::atomic<int> m_sabrCookieSent = 0;
+    std::atomic<int> m_sabrMwebDiag = 0;
     std::atomic<int> m_sabrVDemux = -1;
 };
 

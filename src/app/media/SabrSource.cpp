@@ -80,6 +80,7 @@ SabrSource::SabrSource(const http::Client& http, const innertube::Player& player
     m_stats.m_sabrPotLen = static_cast<int>(m_poTokenBytes.size());
     m_stats.m_sabrPotRefreshes = 0;
     m_stats.m_sabrCookieSent = m_cookie.empty() ? 0 : 1;
+    m_stats.m_sabrMwebDiag = player.sabrMwebDiag;
     m_stats.m_sabrCfgLen = static_cast<int>(m_ustreamerConfigBytes.size());
     m_stats.m_sabrStatus = 0;
     m_stats.m_sabrParts = 0;
@@ -484,7 +485,9 @@ void SabrSource::fetchLoop() {
             const std::string refreshed = m_poTokenRefresher(m_videoId, force);
             std::string decoded = innertube::decodeBase64(refreshed);
             ++potRefreshes;
-            m_stats.m_sabrPotRefreshes = potRefreshes;
+            if (!m_format.isAudio) {
+                m_stats.m_sabrPotRefreshes = potRefreshes;
+            }
             if (!decoded.empty()) {
                 const std::scoped_lock lock(m_mutex);
                 m_poTokenBytes = std::move(decoded);
