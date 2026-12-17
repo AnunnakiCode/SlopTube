@@ -56,6 +56,7 @@ public final class PoTokenMinter {
 
     private static Context sAppContext;
     private static boolean sWebViewBad;
+    private static volatile boolean sSkipHomepageOnce;
     private static PoTokenMinter sInstance;
     private static String sSessionId;
     private static String sSessionPot;
@@ -183,6 +184,9 @@ public final class PoTokenMinter {
                     }
                     sSessionId = null;
                     sSessionPot = null;
+                    if (t.getMessage() != null && t.getMessage().contains("PMD:")) {
+                        sSkipHomepageOnce = true;
+                    }
                     if (t.getMessage() != null && t.getMessage().contains("BadWebView")) {
                         sWebViewBad = true;
                         return null;
@@ -298,8 +302,11 @@ public final class PoTokenMinter {
         NETWORK_EXEC.execute(() -> {
             try {
                 // Prefer homepage ytcfg + ytAtN challenge (matches PipePipe/bgutils mint2.mjs),
-                // falling back to Waa/Create if homepage parsing fails.
-                try {
+                // falling back to Waa/Create if homepage parsing or PMD minter init fails.
+                if (sSkipHomepageOnce) {
+                    sSkipHomepageOnce = false;
+                    Log.i(TAG, "Skipping homepage challenge after PMD error, using waa-fallback");
+                } else try {
                     String html = httpGetWithCookies("https://www.youtube.com/");
                     int cfgMarker = -1;
                     int searchFrom = 0;
@@ -471,8 +478,8 @@ public final class PoTokenMinter {
                     body = postBotguard("https://www.youtube.com/api/jnn/v1/GenerateIT", payload);
                 }
                 JSONArray arr = new JSONArray(body);
-                String s0 = arr.optString(0, "");
-                String s3 = arr.optString(3, "");
+                String s0 = arr.isNull(0) ? "" : arr.optString(0, "");
+                String s3 = arr.isNull(3) ? "" : arr.optString(3, "");
                 String tokenB64 = !s3.isEmpty() ? s3 : s0;
                 long expiresSec = arr.optLong(1, 3600L);
                 Log.i(TAG, "GenerateIT arrLen=" + arr.length()
@@ -800,8 +807,9 @@ public final class PoTokenMinter {
             + "    .then(function(botguardResponse) { return { webPoSignalOutput: webPoSignalOutput, botguardResponse: botguardResponse }; });\n"
             + "}\n"
             + "async function createPoTokenMinter(webPoSignalOutput, integrityToken) {\n"
+            + "  if (!Array.isArray(webPoSignalOutput)) throw new Error('PMD:NotArray type=' + typeof webPoSignalOutput);\n"
             + "  var getMinter = webPoSignalOutput[0];\n"
-            + "  if (typeof getMinter !== 'function') throw new Error('PMD:NotFunction');\n"
+            + "  if (typeof getMinter !== 'function') throw new Error('PMD:NotFunction len=' + webPoSignalOutput.length + ' t0=' + typeof getMinter);\n"
             + "  var minterResult = getMinter(integrityToken);\n"
             + "  var mintCallback = (minterResult && typeof minterResult.then === 'function') ? await minterResult : minterResult;\n"
             + "  if (typeof mintCallback !== 'function') throw new Error('APF:NotFunction');\n"
