@@ -262,9 +262,13 @@ setYouTubeCookiesHandler([this](std::string cookies) {
             "SlopTubeTracking",
             "COOKIES RECEIVED: %s",
             m_youtubeCookies.empty() ? "NO" : "YES");
+        const auto cookiesPath = m_platform.dataDirectory() / "youtube_cookies.txt";
         if (!m_youtubeCookies.empty()) {
-            std::ofstream out(m_platform.dataDirectory() / "youtube_cookies.txt", std::ios::trunc);
+            std::ofstream out(cookiesPath, std::ios::trunc);
             out << m_youtubeCookies;
+        } else {
+            std::error_code removeError;
+            std::filesystem::remove(cookiesPath, removeError);
         }
         if (!m_youtubeCookies.empty()) {
             syncSearchHistory(true);
