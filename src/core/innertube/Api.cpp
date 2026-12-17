@@ -3133,8 +3133,11 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         }
                         long streamStatus = 0;
                         bool streamOk = false;
-                        if (!parsed->formats.empty()) {
-                            const auto& firstFmt = parsed->formats.front();
+                        const auto directIt = std::ranges::find_if(parsed->formats, [](const Format& f) {
+                            return !f.url.empty();
+                        });
+                        if (directIt != parsed->formats.end()) {
+                            const auto& firstFmt = *directIt;
                             const std::string_view probeRange =
                                 firstFmt.contentLength > 2097152 ? "2097152-2097153" : (firstFmt.contentLength > 1048576 ? "1048576-1048577" : "0-1");
                             std::string probeUrl = firstFmt.url;
@@ -3151,6 +3154,33 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                                 streamStatus = probe->status;
                                 streamOk = probe->ok();
                             }
+                        } else if (!parsed->serverAbrStreamingUrl.empty() &&
+                                   !parsed->videoPlaybackUstreamerConfig.empty() &&
+                                   !poToken.streamToken.empty()) {
+                            parsed->poToken = poToken.streamToken;
+                            parsed->sabrClientVersion = std::string(kWebVersion);
+                            parsed->sabrClientId = 1;
+                            parsed->sabrCookie = std::string(youtubeCookies);
+                            parsed->sabrVisitorData = sessionVisitor;
+                            parsed->sabrMwebDiag = 11;
+                            std::string dsId = std::string(
+                                json::string(*wRoot, "/responseContext/mainAppWebResponseContext/datasyncId"));
+                            if (dsId.empty()) {
+                                dsId = ensureWebDatasyncId(youtubeCookies);
+                            }
+                            if (const auto sep = dsId.find("||"); sep != std::string::npos) {
+                                dsId.resize(sep);
+                            }
+                            if (!dsId.empty() && m_poTokenProvider) {
+                                auto dsPair = m_poTokenProvider(sessionVisitor, dsId);
+                                if (!dsPair.streamToken.empty()) {
+                                    parsed->poToken = std::move(dsPair.streamToken);
+                                    parsed->sabrPoTokenBinding = std::move(dsId);
+                                    parsed->sabrMwebDiag = 12;
+                                }
+                            }
+                            streamStatus = 200;
+                            streamOk = true;
                         }
                         if (streamOk) {
                             const bool hasHd = parsed->formats.size() > 2 ||
