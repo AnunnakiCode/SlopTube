@@ -401,6 +401,9 @@ public final class PoTokenMinter {
                                                 + " }"
                                                 + " runBotGuard(bg).then(function(result) {"
                                                 + "   window.webPoSignalOutput = result.webPoSignalOutput;"
+                                                + "   var wpo = result.webPoSignalOutput;"
+                                                + "   var bgr = result.botguardResponse;"
+                                                + "   " + JS_INTERFACE + ".onDiag('home bgKeys=' + Object.keys(bg).join(',') + ' global=' + bg.globalName + ' wpoLen=' + (Array.isArray(wpo) ? wpo.length : typeof wpo) + ' bgrLen=' + (bgr ? String(bgr).length : 0));"
                                                 + "   " + JS_INTERFACE + ".onRunBotguardResult(result.botguardResponse);"
                                                 + " }, function(error) {"
                                                 + "   " + JS_INTERFACE + ".onJsInitializationError(String(error) + '\\n' + (error && error.stack ? error.stack : ''));"
@@ -450,6 +453,11 @@ public final class PoTokenMinter {
                 failInit(t);
             }
         });
+    }
+
+    @JavascriptInterface
+    public void onDiag(String msg) {
+        Log.i(TAG, "DIAG: " + msg);
     }
 
     @JavascriptInterface
