@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <random>
 #include <string_view>
 
 namespace sloptube::app::media {
@@ -20,6 +21,19 @@ constexpr std::size_t kReadAheadSegments = 4;
 constexpr std::size_t kBriefReadAheadSegments = 1;
 constexpr int kMaxIdleRequests = 24;
 constexpr int kMaxRedirects = 3;
+
+std::string generateSabrCpn() {
+    static constexpr char kAlphabet[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
+    thread_local std::mt19937_64 rng{std::random_device{}()};
+    std::uniform_int_distribution<std::size_t> dist(0, 63);
+    std::string out;
+    out.reserve(16);
+    for (int i = 0; i < 16; ++i) {
+        out.push_back(kAlphabet[dist(rng)]);
+    }
+    return out;
+}
 
 std::string stripQueryParam(std::string_view url, std::string_view name) {
     std::string out(url);
@@ -223,6 +237,7 @@ void SabrSource::fetchLoop() {
     int redirects = 0;
     int transportFailures = 0;
     int potRefreshes = 0;
+    int sessionRestarts = 0;
 
     while (!m_cancelled) {
         innertube::SabrRequestParams params;
@@ -453,9 +468,26 @@ void SabrSource::fetchLoop() {
                 m_failed = true;
             } else if (added > 0) {
                 idleCount = 0;
+                sessionRestarts = 0;
             } else {
                 ++idleCount;
-                if (idleCount >= kMaxIdleRequests && parsed.redirectUrl.empty()) {
+                if (parsed.protectionStatus == 3 && m_lastEndMs > 0 &&
+                    idleCount >= 2 && sessionRestarts < 2 && !parsed.endOfTrack) {
+                    // Rotate to a fresh SABR session (new cpn / rn / empty cookie)
+                    // anchored at m_lastEndMs to continue past a per-session 60s cap.
+                    m_cpn = generateSabrCpn();
+                    m_rn = 0;
+                    m_playbackCookie.clear();
+                    m_sabrContexts.clear();
+                    m_activeContexts.clear();
+                    m_playerTimeMs = m_lastEndMs;
+                    m_bufferedStartMs = m_lastEndMs;
+                    m_firstSeq = 0;
+                    m_lastSeq = 0;
+                    ++sessionRestarts;
+                    idleCount = 0;
+                    parsed.backoffMs = 0;
+                } else if (idleCount >= kMaxIdleRequests && parsed.redirectUrl.empty()) {
                     __android_log_print(ANDROID_LOG_WARN, kLogTag,
                                         "sabr itag %d stalled after %d empty responses (eot=%d)",
                                         m_format.itag, idleCount, parsed.endOfTrack ? 1 : 0);
