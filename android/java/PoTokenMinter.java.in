@@ -224,10 +224,156 @@ public final class PoTokenMinter {
         webView.loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "utf-8", null);
     }
 
+    private static String httpGetWithCookies(String urlStr) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(10_000);
+        conn.setReadTimeout(12_000);
+        conn.setRequestProperty("User-Agent", USER_AGENT);
+        conn.setRequestProperty("Accept", "*/*");
+        conn.setRequestProperty("Accept-Language", "en-US,en;q=0.7");
+        if (urlStr.contains("youtube.com")) {
+            try {
+                String cookies = CookieManager.getInstance().getCookie("https://www.youtube.com");
+                if (cookies != null && !cookies.isEmpty()) {
+                    conn.setRequestProperty("Cookie", cookies);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        int code = conn.getResponseCode();
+        InputStream stream = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+        if (stream == null || code != 200) {
+            conn.disconnect();
+            throw new RuntimeException("HTTP GET " + code + " for " + urlStr);
+        }
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = stream.read(buf)) != -1) {
+            baos.write(buf, 0, n);
+        }
+        stream.close();
+        conn.disconnect();
+        return baos.toString(StandardCharsets.UTF_8);
+    }
+
+    private static String extractBalancedBrace(String text, int openBraceIdx) {
+        if (openBraceIdx < 0 || openBraceIdx >= text.length() || text.charAt(openBraceIdx) != '{') {
+            return null;
+        }
+        int depth = 0;
+        boolean inStr = false;
+        char quote = 0;
+        boolean esc = false;
+        for (int i = openBraceIdx; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (inStr) {
+                if (esc) {
+                    esc = false;
+                } else if (c == '\\') {
+                    esc = true;
+                } else if (c == quote) {
+                    inStr = false;
+                }
+            } else {
+                if (c == '"' || c == '\'') {
+                    inStr = true;
+                    quote = c;
+                } else if (c == '{') {
+                    depth++;
+                } else if (c == '}') {
+                    depth--;
+                    if (depth == 0) {
+                        return text.substring(openBraceIdx, i + 1);
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
     @JavascriptInterface
     public void downloadAndRunBotguard() {
         NETWORK_EXEC.execute(() -> {
             try {
+                // Prefer homepage ytcfg + ytAtN challenge (matches PipePipe/bgutils mint2.mjs),
+                // falling back to Waa/Create if homepage parsing fails.
+                try {
+                    String html = httpGetWithCookies("https://www.youtube.com/");
+                    int cfgMarker = html.indexOf("ytcfg.set({");
+                    int atnMarker = html.indexOf("window.ytAtN(");
+                    if (cfgMarker >= 0 && atnMarker >= 0) {
+                        String ytcfgExpr = extractBalancedBrace(html, cfgMarker + "ytcfg.set(".length());
+                        int atnOpen = html.indexOf('{', atnMarker + "window.ytAtN(".length());
+                        String atnExpr = extractBalancedBrace(html, atnOpen);
+                        if (ytcfgExpr != null && atnExpr != null) {
+                            CompletableFuture<String> interpUrlFuture = new CompletableFuture<>();
+                            String prepJs =
+                                    "(function(){"
+                                            + "try{"
+                                            + " window.yt = { config_: (" + ytcfgExpr + ") };"
+                                            + " var att = (" + atnExpr + ");"
+                                            + " var bg = att && att.R ? att.R.bgChallenge : null;"
+                                            + " if (typeof bg === 'string') bg = JSON.parse(bg);"
+                                            + " if (!bg || !bg.program || !bg.globalName) return 'ERR:no_bg';"
+                                            + " window.__homeBg = bg;"
+                                            + " var inlineJs = bg.interpreterJavascript && bg.interpreterJavascript.privateDoNotAccessOrElseSafeScriptWrappedValue;"
+                                            + " if (inlineJs) return 'INLINE';"
+                                            + " var iu = bg.interpreterUrl && bg.interpreterUrl.privateDoNotAccessOrElseTrustedResourceUrlWrappedValue;"
+                                            + " if (!iu) return 'ERR:no_interp';"
+                                            + " return 'URL:' + (iu.indexOf('//') === 0 ? 'https:' + iu : iu);"
+                                            + "}catch(e){return 'ERR:' + String(e);}"
+                                            + "})();";
+                            MAIN_HANDLER.post(() -> {
+                                if (!closed.get()) {
+                                    webView.evaluateJavascript(prepJs, raw -> interpUrlFuture.complete(unquoteJsResult(raw)));
+                                } else {
+                                    interpUrlFuture.complete("ERR:closed");
+                                }
+                            });
+                            String prepRes = interpUrlFuture.get(8, TimeUnit.SECONDS);
+                            if ("INLINE".equals(prepRes) || (prepRes != null && prepRes.startsWith("URL:"))) {
+                                String interpJsExpr = "null";
+                                if (prepRes.startsWith("URL:")) {
+                                    String interpUrl = prepRes.substring(4);
+                                    String fetchedJs = httpGetWithCookies(interpUrl);
+                                    interpJsExpr = JSONObject.quote(fetchedJs);
+                                }
+                                Log.i(TAG, "Challenge source=homepage (" + (prepRes.startsWith("URL:") ? "url" : "inline") + ")");
+                                String runHomeJs =
+                                        "try {"
+                                                + " var bg = window.__homeBg;"
+                                                + " var fetched = " + interpJsExpr + ";"
+                                                + " if (fetched) {"
+                                                + "   bg.interpreterJavascript = { privateDoNotAccessOrElseSafeScriptWrappedValue: fetched };"
+                                                + " }"
+                                                + " runBotGuard(bg).then(function(result) {"
+                                                + "   window.webPoSignalOutput = result.webPoSignalOutput;"
+                                                + "   " + JS_INTERFACE + ".onRunBotguardResult(result.botguardResponse);"
+                                                + " }, function(error) {"
+                                                + "   " + JS_INTERFACE + ".onJsInitializationError(String(error) + '\\n' + (error && error.stack ? error.stack : ''));"
+                                                + " });"
+                                                + "} catch (error) {"
+                                                + " " + JS_INTERFACE + ".onJsInitializationError(String(error) + '\\n' + (error && error.stack ? error.stack : ''));"
+                                                + "}";
+                                MAIN_HANDLER.post(() -> {
+                                    if (!closed.get()) {
+                                        webView.evaluateJavascript(runHomeJs, null);
+                                    }
+                                });
+                                return;
+                            }
+                            Log.w(TAG, "Homepage challenge prep failed: " + prepRes);
+                        }
+                    } else {
+                        Log.w(TAG, "Homepage markers missing cfg=" + (cfgMarker >= 0) + " atn=" + (atnMarker >= 0));
+                    }
+                } catch (Throwable homeErr) {
+                    Log.w(TAG, "Homepage challenge failed, falling back to Waa/Create: " + homeErr.getMessage());
+                }
+
+                Log.i(TAG, "Challenge source=waa-fallback");
                 String body = postBotguard(
                         "https://www.youtube.com/api/jnn/v1/Create",
                         "[\"" + REQUEST_KEY + "\"]");
