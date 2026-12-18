@@ -174,20 +174,26 @@ public final class PoTokenMinter {
                         Log.i(TAG, "Initialized PoTokenMinter WebView");
                     }
 
-                    if (!effSession.equals(sSessionId) || sSessionPot == null) {
-                        sSessionPot = sInstance.generatePoToken(effSession);
-                        sSessionId = effSession;
-                        Log.i(TAG, "Minted session PoToken len=" + sSessionPot.length());
+                    boolean hasExplicitSession = (sessionId != null && !sessionId.isEmpty());
+                    String retSessionPot = sSessionPot;
+                    if (hasExplicitSession) {
+                        if (!effSession.equals(sSessionId) || sSessionPot == null) {
+                            sSessionPot = sInstance.generatePoToken(effSession);
+                            sSessionId = effSession;
+                            Log.i(TAG, "Minted session PoToken len=" + sSessionPot.length());
+                        }
+                        retSessionPot = sSessionPot;
                     }
 
                     String videoPot =
-                            (videoId == null || videoId.isEmpty() || videoId.equals(effSession))
-                                    ? sSessionPot
+                            (videoId == null || videoId.isEmpty() || (hasExplicitSession && videoId.equals(effSession)))
+                                    ? (retSessionPot != null ? retSessionPot : "")
                                     : sInstance.generatePoToken(videoId);
                     Log.i(TAG, "Minted video PoToken len=" + videoPot.length()
-                            + " idLen=" + (videoId == null ? 0 : videoId.length()));
+                            + " idLen=" + (videoId == null ? 0 : videoId.length())
+                            + " hasSession=" + hasExplicitSession);
 
-                    return new String[] {sSessionPot, videoPot};
+                    return new String[] {retSessionPot != null ? retSessionPot : videoPot, videoPot};
                 } catch (Throwable t) {
                     Log.e(TAG, "mintPair attempt " + attempt + " failed: " + t.getMessage(), t);
                     if (sInstance != null) {
