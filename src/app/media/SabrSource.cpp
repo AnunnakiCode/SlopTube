@@ -376,6 +376,10 @@ void SabrSource::fetchLoop() {
                 m_playbackCookie = std::move(*parsed.playbackCookie);
             }
             for (const auto& upd : parsed.contextUpdates) {
+                if (upd.scope == 2) {
+                    // SABR_CONTEXT_SCOPE_REQUEST must not leak into subsequent requests.
+                    continue;
+                }
                 if (!(upd.writePolicy == 2 && m_sabrContexts.contains(upd.type))) {
                     m_sabrContexts[upd.type] = upd.value;
                     if (upd.sendByDefault) {
