@@ -512,11 +512,10 @@ void SabrSource::fetchLoop() {
                     m_firstSeq = 0;
                     m_lastSeq = 0;
                     sessionStart = std::chrono::steady_clock::now();
-                    potRefreshes = 0;
                     ++sessionRestarts;
                     idleCount = 0;
                     parsed.backoffMs = 0;
-                    shouldRotateRefresh = true;
+                    shouldRotateRefresh = (sessionRestarts == 1);
                 } else if (idleCount >= kMaxIdleRequests && parsed.redirectUrl.empty()) {
                     __android_log_print(ANDROID_LOG_WARN, kLogTag,
                                         "sabr itag %d stalled after %d empty responses (eot=%d)",
@@ -540,11 +539,10 @@ void SabrSource::fetchLoop() {
             m_stats.m_sabrBo = static_cast<int>(responseBackoffMs);
         }
         const bool shouldRefresh =
-            (((parsed.protectionStatus == 2 || parsed.protectionStatus == 3) ||
-              shouldRotateRefresh) &&
-             potRefreshes < 3);
+            (((parsed.protectionStatus == 3) || shouldRotateRefresh) &&
+             potRefreshes < 2);
         if (shouldRefresh && m_poTokenRefresher && !m_videoId.empty() && !m_cancelled) {
-            const bool force = (parsed.protectionStatus == 3 || shouldRotateRefresh || potRefreshes > 0);
+            const bool force = (shouldRotateRefresh && potRefreshes == 0);
             const std::string refreshed = m_poTokenRefresher(m_videoId, force);
             std::string decoded = innertube::decodeBase64(refreshed);
             ++potRefreshes;
