@@ -3582,9 +3582,19 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
         }
         if (bestFallback) {
-            auto pos = failures.find("WEB_AUTH:");
-            std::string tail = (pos != std::string::npos) ? failures.substr(pos) : failures;
-            bestFallback->details.debugInfo = "fb[" + bestFallbackTag + "]: " + webFailures + tail;
+            auto tvPos = failures.find("TV_SAMSUNG:");
+            std::string tail;
+            if (tvPos != std::string::npos) {
+                tail = failures.substr(tvPos);
+                auto wPos = failures.find("WEB_AUTH:");
+                if (wPos != std::string::npos && wPos < tvPos) {
+                    tail += failures.substr(wPos, tvPos - wPos);
+                }
+            } else {
+                auto pos = failures.find("WEB_AUTH:");
+                tail = (pos != std::string::npos) ? failures.substr(pos) : failures;
+            }
+            bestFallback->details.debugInfo = "fb[" + bestFallbackTag + "]: " + tail + webFailures;
             return std::move(*bestFallback);
         }
     }
