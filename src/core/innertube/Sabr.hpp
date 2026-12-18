@@ -53,6 +53,7 @@ struct SabrMediaSegment {
 
 struct SabrContextUpdate {
     int type = 0;
+    int scope = 0; // 2 = SABR_CONTEXT_SCOPE_REQUEST
     std::string value;
     bool sendByDefault = false;
     int writePolicy = -1;

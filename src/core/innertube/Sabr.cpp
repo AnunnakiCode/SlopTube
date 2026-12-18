@@ -260,6 +260,7 @@ std::string buildSabrPlaybackRequest(const SabrRequestParams& params) {
         state.writeUint(18, static_cast<std::uint64_t>(std::max(params.format.width, 640)));
         state.writeUint(19, targetH);
         state.writeUint(21, targetH);
+        state.writeUint(22, 0); // client_viewport_is_flexible = false
         state.writeUint(26, 2);
         const std::int64_t est = params.bandwidthEstimate > 0 ? params.bandwidthEstimate
                                                               : params.format.bitrate * 2;
@@ -271,11 +272,11 @@ std::string buildSabrPlaybackRequest(const SabrRequestParams& params) {
     }
     const auto elapsedU = static_cast<std::uint64_t>(std::max<std::int64_t>(params.elapsedMs, 0));
     state.writeUint(28, static_cast<std::uint64_t>(std::max<std::int64_t>(params.playerTimeMs, 0)));
-    state.writeUint(29, elapsedU);
     state.writeUint(34, 2);
     state.writeFloat32(35, params.playbackRate > 0.0f ? params.playbackRate : 1.0f);
-    state.writeUint(36, elapsedU);
-    state.writeUint(39, elapsedU);
+    if (elapsedU > 0) {
+        state.writeUint(36, elapsedU);
+    }
     state.writeUint(40, params.format.isAudio ? 1u : 2u);
     if (params.format.isAudio && params.format.isDrc) {
         state.writeUint(46, 1);
@@ -314,8 +315,11 @@ std::string buildSabrPlaybackRequest(const SabrRequestParams& params) {
     ci.writeString(1, "en");
     ci.writeUint(16, static_cast<std::uint64_t>(params.clientId));
     ci.writeString(17, params.clientVersion);
-    ci.writeString(18, "Android");
-    ci.writeString(19, "15");
+    const bool isWebClient = (params.clientId == 1 || params.clientId == 2 || params.clientId == 56);
+    if (!isWebClient) {
+        ci.writeString(18, "Android");
+        ci.writeString(19, "15");
+    }
 
     PbWriter ctx;
     ctx.writeMessage(1, ci);
@@ -493,6 +497,8 @@ SabrResponse parseSabrUmpResponse(std::string_view body) {
             for (const auto& f : parsePbFields(payload)) {
                 if (f.number == 1 && f.wireType == 0) {
                     upd.type = static_cast<int>(f.uintVal);
+                } else if (f.number == 2 && f.wireType == 0) {
+                    upd.scope = static_cast<int>(f.uintVal);
                 } else if (f.number == 3 && f.wireType == 2) {
                     upd.value = std::string(f.bytesVal);
                 } else if (f.number == 4 && f.wireType == 0) {
