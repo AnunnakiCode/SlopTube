@@ -275,6 +275,8 @@ private:
         double endedAt = -1;            // The video ended: the autoplay countdown runs from here.
         bool autoplayCancelled = false; // The countdown was cancelled for this video.
         bool autoRetried = false;       // Retried once after refreshing visitorData.
+        int autoRetryCount = 0;         // Automatic /player reloads for stalled SABR streams.
+        std::int64_t lastAutoRetryPosSec = 0;
         std::shared_ptr<LiveChat> chat; // Live streams: shown in place of the comments teaser.
         Scroller queueScroller;
         enum class QueueRepeat : std::uint8_t { Off, All, One };
