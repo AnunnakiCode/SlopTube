@@ -2767,11 +2767,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
             body.endObject()
                 .endObject();
-            if (!poToken.playerToken.empty()) {
-                body.beginObject("serviceIntegrityDimensions")
-                    .field("poToken", poToken.playerToken)
-                    .endObject();
-            }
+            // Omit serviceIntegrityDimensions.poToken on TV_TIZEN (matches MediaServiceCore TokenPolicy.NONE).
             body.endObject();
 
             std::vector<std::string> headers{
@@ -2835,6 +2831,11 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 "Origin: https://www.youtube.com",
                 "Referer: https://www.youtube.com/tv",
             };
+            // Variant 0: JS sig, NO &pot= (MediaServiceCore TV_TIZEN uses TokenPolicy.NONE).
+            long noPotStatus = 0;
+            if (probeStream(*parsed, tvStreamHeaders, noPotStatus)) {
+                return parsed;
+            }
             // Variant A: JS sig + video-bound &pot=
             auto withPot = *parsed;
             for (auto& fmt : withPot.formats) {
@@ -2881,7 +2882,8 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                     }
                 }
             }
-            failures += std::string(tag) + ": stream HTTP " + std::to_string(streamStatus) +
+            failures += std::string(tag) + ": nopot=" + std::to_string(noPotStatus) +
+                        "/pot=" + std::to_string(streamStatus) +
                         "/spot=" + std::to_string(sesPotStatus) +
                         "/pp=" + std::to_string(ppStatus) +
                         " (" + nStat + potTag + "); ";
