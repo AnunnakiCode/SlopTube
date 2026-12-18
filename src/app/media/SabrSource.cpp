@@ -494,7 +494,7 @@ void SabrSource::fetchLoop() {
                 const bool stalledResponse =
                     (parsed.protectionStatus == 3) || (responseBackoffMs >= 3000);
                 if (stalledResponse && m_lastEndMs > 0 &&
-                    idleCount >= 2 && sessionRestarts < 1 && !parsed.endOfTrack) {
+                    idleCount >= 2 && sessionRestarts < 5 && !parsed.endOfTrack) {
                     // Rotate to a fresh SABR session (new cpn / rn / empty cookie)
                     // anchored at m_lastEndMs to continue past a stalled empty backoff window.
                     m_cpn = generateSabrCpn();
@@ -513,15 +513,6 @@ void SabrSource::fetchLoop() {
                     idleCount = 0;
                     parsed.backoffMs = 0;
                     shouldRotateRefresh = true;
-                } else if (stalledResponse && m_lastEndMs > 0 &&
-                           idleCount >= 2 && sessionRestarts >= 1 && !parsed.endOfTrack) {
-                    __android_log_print(ANDROID_LOG_WARN, kLogTag,
-                                        "sabr itag %d stalled with prot=%d bo=%lld at %lld ms; triggering reload",
-                                        m_format.itag, parsed.protectionStatus,
-                                        static_cast<long long>(responseBackoffMs),
-                                        static_cast<long long>(m_lastEndMs));
-                    m_ended = true;
-                    m_failed = true;
                 } else if (idleCount >= kMaxIdleRequests && parsed.redirectUrl.empty()) {
                     __android_log_print(ANDROID_LOG_WARN, kLogTag,
                                         "sabr itag %d stalled after %d empty responses (eot=%d)",
