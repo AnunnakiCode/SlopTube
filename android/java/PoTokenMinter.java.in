@@ -316,8 +316,7 @@ public final class PoTokenMinter {
                 // Prefer homepage ytcfg + ytAtN challenge (matches PipePipe/bgutils mint2.mjs),
                 // falling back to Waa/Create if homepage parsing or PMD minter init fails.
                 if (sSkipHomepageOnce) {
-                    sSkipHomepageOnce = false;
-                    Log.i(TAG, "Skipping homepage challenge once (after PMD error), using waa-fallback");
+                    Log.i(TAG, "Skipping homepage challenge (PMD error), using waa-fallback");
                 } else try {
                     String html = httpGetWithCookies("https://www.youtube.com/");
                     int cfgMarker = -1;
