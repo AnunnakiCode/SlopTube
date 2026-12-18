@@ -129,7 +129,7 @@ function(sloptube_add_apk library)
         COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:${library}>" "${lib_dir}/"
         COMMAND "${build_tools}/aapt2" compile --dir "${work}/res" -o "${resources}"
         COMMAND "${build_tools}/aapt2" link -o "${unsigned}" --manifest "${manifest}"
-            -I "${platform_jar}" ${debug_mode_flag} "${resources}"
+            -I "${platform_jar}" -A "${PROJECT_SOURCE_DIR}/android/assets" ${debug_mode_flag} "${resources}"
         COMMAND ${CMAKE_COMMAND} -E chdir "${work}" "${SLOPTUBE_ZIP}" -q -0 -r "${unsigned}" lib
         COMMAND ${CMAKE_COMMAND} -E chdir "${dex_dir}" "${SLOPTUBE_ZIP}" -q "${unsigned}" classes.dex
         COMMAND "${build_tools}/zipalign" -f -P 16 4 "${unsigned}" "${aligned}"
