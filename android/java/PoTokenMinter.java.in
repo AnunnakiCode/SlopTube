@@ -957,6 +957,189 @@ public final class PoTokenMinter {
         return patched.substring(0, tailIdx) + collector + patched.substring(tailIdx);
     }
 
+    private static final Object NSIG_LOCK = new Object();
+    private static WebView sNsigWebView;
+    private static String sNsigPlayerUrl;
+    private static boolean sNsigAssetsMissing;
+
+    private static String readAssetText(Context context, String assetPath) throws Exception {
+        try (InputStream in = context.getAssets().open(assetPath);
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static String solveWithNsigSolver(
+            String playerUrl, String playerJs, String paramType, String value) {
+        if (sAppContext == null || sNsigAssetsMissing) {
+            return "";
+        }
+        if (!"n".equals(paramType) && !"sig".equals(paramType)) {
+            return "";
+        }
+        synchronized (NSIG_LOCK) {
+            try {
+                if (sNsigWebView == null || !playerUrl.equals(sNsigPlayerUrl)) {
+                    final String polyfill = readAssetText(sAppContext, "nsigsolver/polyfill.js");
+                    final String meriyah = readAssetText(sAppContext, "nsigsolver/meriyah-6.1.4.min.js");
+                    final String astring = readAssetText(sAppContext, "nsigsolver/astring-1.9.0.min.js");
+                    final String core = readAssetText(sAppContext, "nsigsolver/yt.solver.core.js");
+
+                    CompletableFuture<Void> pageReady = new CompletableFuture<>();
+                    MAIN_HANDLER.post(() -> {
+                        try {
+                            if (sNsigWebView != null) {
+                                sNsigWebView.destroy();
+                                sNsigWebView = null;
+                            }
+                            WebView wv = new WebView(sAppContext);
+                            WebSettings ws = wv.getSettings();
+                            ws.setJavaScriptEnabled(true);
+                            ws.setBlockNetworkLoads(true);
+                            wv.setWebViewClient(new WebViewClient() {
+                                @Override
+                                public void onPageFinished(WebView view, String url) {
+                                    pageReady.complete(null);
+                                }
+
+                                @Override
+                                public boolean onRenderProcessGone(
+                                        WebView view, RenderProcessGoneDetail detail) {
+                                    sNsigWebView = null;
+                                    sNsigPlayerUrl = null;
+                                    pageReady.completeExceptionally(
+                                            new RuntimeException("nsigsolver WebView died"));
+                                    return true;
+                                }
+                            });
+                            sNsigWebView = wv;
+                            wv.loadDataWithBaseURL(
+                                    "https://www.youtube.com/",
+                                    "<!DOCTYPE html><html><head><script>window.__nsigChunks=[];window.__nsigPre=null;</script></head><body></body></html>",
+                                    "text/html",
+                                    "UTF-8",
+                                    null);
+                        } catch (Throwable t) {
+                            pageReady.completeExceptionally(t);
+                        }
+                    });
+                    pageReady.get(6, TimeUnit.SECONDS);
+
+                    final String[] scripts = {polyfill, meriyah, astring, core};
+                    for (String script : scripts) {
+                        final int chunkSize = 200_000;
+                        for (int i = 0; i < script.length(); i += chunkSize) {
+                            String chunk = script.substring(i, Math.min(script.length(), i + chunkSize));
+                            String push = "window.__nsigChunks.push(" + JSONObject.quote(chunk) + ");";
+                            MAIN_HANDLER.post(() -> {
+                                if (sNsigWebView != null) {
+                                    sNsigWebView.evaluateJavascript(push, null);
+                                }
+                            });
+                        }
+                        MAIN_HANDLER.post(() -> {
+                            if (sNsigWebView != null) {
+                                sNsigWebView.evaluateJavascript(
+                                        "(0,eval)(window.__nsigChunks.join(''));window.__nsigChunks=[];", null);
+                            }
+                        });
+                    }
+
+                    final int chunkSize = 200_000;
+                    for (int i = 0; i < playerJs.length(); i += chunkSize) {
+                        String chunk = playerJs.substring(i, Math.min(playerJs.length(), i + chunkSize));
+                        String push = "window.__nsigChunks.push(" + JSONObject.quote(chunk) + ");";
+                        MAIN_HANDLER.post(() -> {
+                            if (sNsigWebView != null) {
+                                sNsigWebView.evaluateJavascript(push, null);
+                            }
+                        });
+                    }
+
+                    String initCall =
+                            "(function(){"
+                                    + "try{"
+                                    + "var p=window.__nsigChunks.join('');window.__nsigChunks=[];"
+                                    + "var req={type:'player',player:p,requests:[{type:" + JSONObject.quote(paramType)
+                                    + ",challenges:[" + JSONObject.quote(value) + "]}],output_preprocessed:true};"
+                                    + "var out=jsc(req);"
+                                    + "if(out&&out.preprocessed_player){window.__nsigPre=out.preprocessed_player;}"
+                                    + "if(out&&out.responses&&out.responses[0]&&out.responses[0].type==='result'){"
+                                    + "var d=out.responses[0].data||{};"
+                                    + "var v=d[" + JSONObject.quote(value) + "];"
+                                    + "return v?('OK:'+v):('ERR:missing');"
+                                    + "}"
+                                    + "return 'ERR:'+(out&&out.error?out.error:JSON.stringify(out).slice(0,160));"
+                                    + "}catch(e){return 'EXC:'+String(e);}"
+                                    + "})()";
+
+                    CompletableFuture<String> initFuture = new CompletableFuture<>();
+                    MAIN_HANDLER.post(() -> {
+                        if (sNsigWebView == null) {
+                            initFuture.complete("ERR:no-wv");
+                            return;
+                        }
+                        sNsigWebView.evaluateJavascript(
+                                initCall, raw -> initFuture.complete(unquoteJsResult(raw)));
+                    });
+                    String initRes = initFuture.get(25, TimeUnit.SECONDS);
+                    if (initRes != null && initRes.startsWith("OK:")) {
+                        sNsigPlayerUrl = playerUrl;
+                        Log.i(TAG, "nsigsolver bootstrapped OK (" + paramType + ")");
+                        return initRes.substring(3);
+                    }
+                    Log.w(TAG, "nsigsolver init failed: " + initRes);
+                    sNsigPlayerUrl = null;
+                    return "";
+                }
+
+                String call =
+                        "(function(){"
+                                + "try{"
+                                + "if(!window.__nsigPre)return 'ERR:no-pre';"
+                                + "var req={type:'preprocessed',preprocessed_player:window.__nsigPre,requests:[{type:" + JSONObject.quote(paramType)
+                                + ",challenges:[" + JSONObject.quote(value) + "]}]};"
+                                + "var out=jsc(req);"
+                                + "if(out&&out.responses&&out.responses[0]&&out.responses[0].type==='result'){"
+                                + "var d=out.responses[0].data||{};"
+                                + "var v=d[" + JSONObject.quote(value) + "];"
+                                + "return v?('OK:'+v):('ERR:missing');"
+                                + "}"
+                                + "return 'ERR:'+(out&&out.error?out.error:JSON.stringify(out).slice(0,160));"
+                                + "}catch(e){return 'EXC:'+String(e);}"
+                                + "})()";
+
+                CompletableFuture<String> solveFuture = new CompletableFuture<>();
+                MAIN_HANDLER.post(() -> {
+                    if (sNsigWebView == null) {
+                        solveFuture.complete("ERR:no-wv");
+                        return;
+                    }
+                    sNsigWebView.evaluateJavascript(
+                            call, raw -> solveFuture.complete(unquoteJsResult(raw)));
+                });
+                String res = solveFuture.get(8, TimeUnit.SECONDS);
+                if (res != null && res.startsWith("OK:")) {
+                    return res.substring(3);
+                }
+                Log.w(TAG, "nsigsolver solve failed: " + res);
+                return "";
+            } catch (java.io.FileNotFoundException missing) {
+                Log.w(TAG, "nsigsolver assets missing: " + missing.getMessage());
+                sNsigAssetsMissing = true;
+                return "";
+            } catch (Throwable t) {
+                Log.w(TAG, "nsigsolver error: " + t.getMessage());
+                return "";
+            }
+        }
+    }
+
     public static String decodePlayerParam(
             String playerUrl, String playerJs, String paramType, String value) {
         if (sAppContext == null
@@ -969,6 +1152,10 @@ public final class PoTokenMinter {
                 || value == null
                 || value.isEmpty()) {
             return "";
+        }
+        String nsigResult = solveWithNsigSolver(playerUrl, playerJs, paramType, value);
+        if (nsigResult != null && !nsigResult.isEmpty()) {
+            return nsigResult;
         }
         synchronized (PLAYER_JS_LOCK) {
             try {
