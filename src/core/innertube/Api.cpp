@@ -2836,6 +2836,16 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             if (probeStream(*parsed, tvStreamHeaders, noPotStatus)) {
                 return parsed;
             }
+            long r0Status = 0;
+            for (const auto& f : parsed->formats) {
+                if (!f.url.empty()) {
+                    std::string r0Url = f.url + ((f.url.find('?') == std::string::npos) ? "?range=0-1" : "&range=0-1");
+                    if (auto r0 = m_http.send({.url = r0Url, .headers = tvStreamHeaders})) {
+                        r0Status = r0->status;
+                    }
+                    break;
+                }
+            }
             // Variant A: JS sig + video-bound &pot=
             auto withPot = *parsed;
             for (auto& fmt : withPot.formats) {
@@ -2882,11 +2892,12 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                     }
                 }
             }
-            failures += std::string(tag) + ": nopot=" + std::to_string(noPotStatus) +
+            failures += std::string(tag) + ": r0=" + std::to_string(r0Status) +
+                        "/nopot=" + std::to_string(noPotStatus) +
                         "/pot=" + std::to_string(streamStatus) +
-                        "/spot=" + std::to_string(sesPotStatus) +
                         "/pp=" + std::to_string(ppStatus) +
-                        " (" + nStat + potTag + "); ";
+                        " (sts=" + (tvStsValue.empty() ? "none" : tvStsValue) +
+                        "," + nStat + "); ";
             return fail("tv");
         };
 
@@ -3584,19 +3595,27 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
         }
         if (bestFallback) {
+            std::string head;
+            for (std::string_view key : {"VISIONOS:", "ANDROID_VR:", "IOS:"}) {
+                const auto kPos = failures.find(key);
+                if (kPos != std::string::npos) {
+                    const auto end = failures.find(';', kPos);
+                    head += failures.substr(kPos, end == std::string::npos ? 40 : (end - kPos + 1)) + " ";
+                }
+            }
             auto tvPos = failures.find("TV_SAMSUNG:");
             std::string tail;
             if (tvPos != std::string::npos) {
+                const auto wPos = failures.find("WEB_AUTH:");
                 tail = failures.substr(tvPos);
-                auto wPos = failures.find("WEB_AUTH:");
                 if (wPos != std::string::npos && wPos < tvPos) {
-                    tail += failures.substr(wPos, tvPos - wPos);
+                    tail += " " + failures.substr(wPos, 48);
                 }
             } else {
                 auto pos = failures.find("WEB_AUTH:");
                 tail = (pos != std::string::npos) ? failures.substr(pos) : failures;
             }
-            bestFallback->details.debugInfo = "fb[" + bestFallbackTag + "]: " + tail + webFailures;
+            bestFallback->details.debugInfo = "fb[" + bestFallbackTag + "]: " + head + tail;
             return std::move(*bestFallback);
         }
     }
