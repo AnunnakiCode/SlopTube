@@ -2411,22 +2411,8 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
     }
     // A video that cannot play says so on the video itself, with a way to try again.
     if (!m_watch.error.empty() || m_player.state() == media::PlayerState::Failed) {
-        const std::int64_t failedPosSec =
-            std::max<std::int64_t>(0, m_player.positionUs() / 1'000'000LL);
-        const bool canResumeReload =
-            !m_watch.item.id.empty() &&
-            m_watch.item.kind == innertube::ItemKind::Video &&
-            failedPosSec >= 10 &&
-            m_watch.autoRetryCount < 40 &&
-            (m_watch.autoRetryCount == 0 || failedPosSec >= m_watch.lastAutoRetryPosSec + 10);
-        if ((!m_watch.autoRetried || canResumeReload) && !m_watch.item.id.empty()) {
+        if (!m_watch.autoRetried && !m_watch.item.id.empty()) {
             m_watch.autoRetried = true;
-            if (canResumeReload) {
-                ++m_watch.autoRetryCount;
-                m_watch.lastAutoRetryPosSec = failedPosSec;
-                m_watchProgress[m_watch.item.id].positionSeconds = failedPosSec;
-                m_watch.item.resumeSeconds = failedPosSec;
-            }
             later([this] {
                 m_watch.error.clear();
                 m_api.resetVisitorData();
