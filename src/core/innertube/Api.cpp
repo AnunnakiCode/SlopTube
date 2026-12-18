@@ -2755,7 +2755,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .field("clientName", "TVHTML5")
                 .field("clientVersion", "5.20260707")
                 .field("deviceMake", "Samsung")
-                .field("deviceModel", "UKS9800")
+                .field("deviceModel", "SmartTV")
                 .field("osName", "Tizen")
                 .field("osVersion", "2.4.0")
                 .field("utcOffsetMinutes", std::int64_t{0})
@@ -2799,7 +2799,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
             http::Request req{
                 .method = http::Method::Post,
-                .url = "https://m.youtube.com/youtubei/v1/player" + std::string(kQuery),
+                .url = "https://www.youtube.com/youtubei/v1/player" + std::string(kQuery),
                 .headers = std::move(headers),
                 .body = body.take(),
                 .retryOnStall = true,
@@ -3312,6 +3312,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .field("gl", m_locale.region)
                 .field("clientName", "WEB_EMBEDDED_PLAYER")
                 .field("clientVersion", "1.20250401.01.00")
+                .field("clientScreen", "EMBED")
                 .field("platform", "DESKTOP");
             if (!sessionVisitor.empty()) {
                 body.field("visitorData", sessionVisitor);
@@ -3324,19 +3325,15 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .field("lockedSafetyMode", false)
                 .endObject()
                 .endObject();
-            if (!mwebPoToken.playerToken.empty()) {
-                body.beginObject("serviceIntegrityDimensions")
-                    .field("poToken", mwebPoToken.playerToken)
-                    .endObject();
-            }
             body.endObject();
 
+            const std::string embedReferer = "https://www.youtube.com/embed/" + std::string(videoId) + "?html5=1";
             std::vector<std::string> headers{
                 std::string(http::kJsonContentType),
-                "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 "
+                "(KHTML, like Gecko) Version/26.0 Safari/605.1.15",
                 "Origin: https://www.youtube.com",
-                "Referer: https://www.youtube.com/",
+                "Referer: " + embedReferer,
                 "X-YouTube-Client-Name: 56",
                 "X-YouTube-Client-Version: 1.20250401.01.00",
                 "Cookie: " + std::string(youtubeCookies),
@@ -3360,22 +3357,19 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                     if (auto parsed = parser::player(*root, decipher)) {
                         parsed->cpn = cpn;
                         const std::string nStat = deobfuscateN(*parsed);
-                        for (auto& fmt : parsed->formats) {
-                            appendPoTokenParam(fmt.url, mwebPoToken.streamToken);
-                        }
                         long streamStatus = 0;
                         if (probeStream(*parsed,
-                                        {"User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                                         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 "
-                                         "Safari/537.36",
+                                        {"User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) "
+                                         "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 "
+                                         "Safari/605.1.15",
                                          "Origin: https://www.youtube.com",
-                                         "Referer: https://www.youtube.com/"},
+                                         "Referer: " + embedReferer},
                                         streamStatus)) {
                             if (hasHdFormats(*parsed)) {
                                 return parsed;
                             }
-                            saveFallback(std::move(*parsed), !mwebPoToken.streamToken.empty(),
-                                         "WEB_EMB(" + nStat + potTag + ")");
+                            saveFallback(std::move(*parsed), false,
+                                         "WEB_EMB(" + nStat + ",no-pot)");
                         } else {
                             failures += "WEB_EMB: stream HTTP " + std::to_string(streamStatus) +
                                         " (" + nStat + potTag + "); ";
