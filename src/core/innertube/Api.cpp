@@ -2933,7 +2933,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
             body.endObject()
                 .endObject();
-            if (withCookies && !mwebPoToken.playerToken.empty()) {
+            if (!withCookies && !webVisitor.empty() && !mwebPoToken.playerToken.empty()) {
                 body.beginObject("serviceIntegrityDimensions")
                     .field("poToken", mwebPoToken.playerToken)
                     .endObject();
