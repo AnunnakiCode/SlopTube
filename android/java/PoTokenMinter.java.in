@@ -960,6 +960,7 @@ public final class PoTokenMinter {
     private static final Object NSIG_LOCK = new Object();
     private static WebView sNsigWebView;
     private static String sNsigPlayerUrl;
+    private static String sNsigFailedPlayerUrl;
     private static boolean sNsigAssetsMissing;
 
     private static String readAssetText(Context context, String assetPath) throws Exception {
@@ -976,7 +977,7 @@ public final class PoTokenMinter {
 
     private static String solveWithNsigSolver(
             String playerUrl, String playerJs, String paramType, String value) {
-        if (sAppContext == null || sNsigAssetsMissing) {
+        if (sAppContext == null || sNsigAssetsMissing || playerUrl.equals(sNsigFailedPlayerUrl)) {
             return "";
         }
         if (!"n".equals(paramType) && !"sig".equals(paramType)) {
@@ -988,7 +989,16 @@ public final class PoTokenMinter {
                     final String polyfill = readAssetText(sAppContext, "nsigsolver/polyfill.js");
                     final String meriyah = readAssetText(sAppContext, "nsigsolver/meriyah-6.1.4.min.js");
                     final String astring = readAssetText(sAppContext, "nsigsolver/astring-1.9.0.min.js");
-                    final String core = readAssetText(sAppContext, "nsigsolver/yt.solver.core.js");
+                    final String rawCore = readAssetText(sAppContext, "nsigsolver/yt.solver.core.js");
+                    final String core = rawCore.replace(
+                            "Function('_result', code)(resultObj);",
+                            "var __d=Object.create(null),__n=Object.create(null),"
+                                    + "__l=new URL('https://www.youtube.com/watch?v=yt-dlp-wins'),"
+                                    + "__x={prototype:{}},"
+                                    + "__g={XMLHttpRequest:__x,document:__d,navigator:__n,location:__l};"
+                                    + "__g.globalThis=__g;__g.self=__g;__g.window=__g;"
+                                    + "Function('_result','globalThis','window','self','document','navigator','location','XMLHttpRequest',code)"
+                                    + "(resultObj,__g,__g,__g,__d,__n,__l,__x);");
 
                     CompletableFuture<Void> pageReady = new CompletableFuture<>();
                     MAIN_HANDLER.post(() -> {
@@ -1012,6 +1022,7 @@ public final class PoTokenMinter {
                                         WebView view, RenderProcessGoneDetail detail) {
                                     sNsigWebView = null;
                                     sNsigPlayerUrl = null;
+                                    sNsigFailedPlayerUrl = null;
                                     pageReady.completeExceptionally(
                                             new RuntimeException("nsigsolver WebView died"));
                                     return true;
@@ -1075,7 +1086,7 @@ public final class PoTokenMinter {
                                     + "return v?('OK:'+v):('ERR:missing');"
                                     + "}"
                                     + "return 'ERR:'+(out&&out.error?out.error:JSON.stringify(out).slice(0,160));"
-                                    + "}catch(e){return 'EXC:'+String(e);}"
+                                    + "}catch(e){return 'EXC:'+String(e)+' | '+String(e&&e.stack||'').slice(0,220);}"
                                     + "})()";
 
                     CompletableFuture<String> initFuture = new CompletableFuture<>();
@@ -1090,11 +1101,13 @@ public final class PoTokenMinter {
                     String initRes = initFuture.get(25, TimeUnit.SECONDS);
                     if (initRes != null && initRes.startsWith("OK:")) {
                         sNsigPlayerUrl = playerUrl;
+                        sNsigFailedPlayerUrl = null;
                         Log.i(TAG, "nsigsolver bootstrapped OK (" + paramType + ")");
                         return initRes.substring(3);
                     }
                     Log.w(TAG, "nsigsolver init failed: " + initRes);
                     sNsigPlayerUrl = null;
+                    sNsigFailedPlayerUrl = playerUrl;
                     return "";
                 }
 
@@ -1111,7 +1124,7 @@ public final class PoTokenMinter {
                                 + "return v?('OK:'+v):('ERR:missing');"
                                 + "}"
                                 + "return 'ERR:'+(out&&out.error?out.error:JSON.stringify(out).slice(0,160));"
-                                + "}catch(e){return 'EXC:'+String(e);}"
+                                + "}catch(e){return 'EXC:'+String(e)+' | '+String(e&&e.stack||'').slice(0,220);}"
                                 + "})()";
 
                 CompletableFuture<String> solveFuture = new CompletableFuture<>();
