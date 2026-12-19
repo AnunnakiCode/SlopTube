@@ -246,6 +246,38 @@ public final class PoTokenMinter {
         webView.loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "utf-8", null);
     }
 
+    private static String httpGetHomepage(String urlStr) throws Exception {
+        // Match MediaServiceCore PoTokenWebView4.kt HOMEPAGE_HEADERS: cookieless + SOCS=CAI.
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(10_000);
+        conn.setReadTimeout(12_000);
+        conn.setRequestProperty("User-Agent", USER_AGENT);
+        conn.setRequestProperty("Accept", "*/*");
+        conn.setRequestProperty("Accept-Language", "en-US,en;q=0.7");
+        if (urlStr.contains("youtube.com")) {
+            conn.setRequestProperty("Cookie", "SOCS=CAI");
+        }
+        int code = conn.getResponseCode();
+        InputStream stream = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+        if (stream == null || code != 200) {
+            conn.disconnect();
+            throw new RuntimeException("HTTP GET " + code + " for " + urlStr);
+        }
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        try {
+            while ((n = stream.read(buf)) >= 0) {
+                baos.write(buf, 0, n);
+            }
+        } finally {
+            stream.close();
+            conn.disconnect();
+        }
+        return baos.toString("UTF-8");
+    }
+
     private static String httpGetWithCookies(String urlStr) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         conn.setRequestMethod("GET");
@@ -324,7 +356,7 @@ public final class PoTokenMinter {
                 if (sSkipHomepageOnce) {
                     Log.i(TAG, "Skipping homepage challenge (PMD error), using waa-fallback");
                 } else try {
-                    String html = httpGetWithCookies("https://www.youtube.com/");
+                    String html = httpGetHomepage("https://www.youtube.com/");
                     int cfgMarker = -1;
                     int searchFrom = 0;
                     while ((searchFrom = html.indexOf("ytcfg.set({", searchFrom)) >= 0) {
@@ -406,7 +438,7 @@ public final class PoTokenMinter {
                                 String interpJsExpr = "null";
                                 if (prepRes.startsWith("URL:")) {
                                     String interpUrl = prepRes.substring(4);
-                                    String fetchedJs = httpGetWithCookies(interpUrl);
+                                    String fetchedJs = httpGetHomepage(interpUrl);
                                     interpJsExpr = JSONObject.quote(fetchedJs);
                                 }
                                 Log.i(TAG, "Challenge source=homepage (" + (prepRes.startsWith("URL:") ? "url" : "inline") + ")");
@@ -422,7 +454,11 @@ public final class PoTokenMinter {
                                                 + "   var wpo = result.webPoSignalOutput;"
                                                 + "   var bgr = result.botguardResponse;"
                                                 + "   " + JS_INTERFACE + ".onDiag('home bgKeys=' + Object.keys(bg).join(',') + ' global=' + bg.globalName + ' wpoLen=' + (Array.isArray(wpo) ? wpo.length : typeof wpo) + ' bgrLen=' + (bgr ? String(bgr).length : 0));"
-                                                + "   " + JS_INTERFACE + ".onRunBotguardResult(result.botguardResponse);"
+                                                + "   if (!Array.isArray(wpo) || !wpo.length) {"
+                                                + "     " + JS_INTERFACE + ".onJsInitializationError('PMD:EmptySignalOutput wpoLen=' + (Array.isArray(wpo) ? wpo.length : typeof wpo));"
+                                                + "   } else {"
+                                                + "     " + JS_INTERFACE + ".onRunBotguardResult(result.botguardResponse);"
+                                                + "   }"
                                                 + " }, function(error) {"
                                                 + "   " + JS_INTERFACE + ".onJsInitializationError(String(error) + '\\n' + (error && error.stack ? error.stack : ''));"
                                                 + " });"
