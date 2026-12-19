@@ -3626,20 +3626,14 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 std::string(http::kJsonContentType),
                 "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                 "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-                "X-YouTube-Client-Name: 75",
+                "X-YouTube-Client-Name: 74",
                 "X-YouTube-Client-Version: 1.0",
                 "Origin: https://www.youtube.com",
                 "Referer: https://www.youtube.com/",
             };
+            // TVHTML5_SIMPLY does not support auth (matches MediaServiceCore AppClient.kt:156).
             if (!sessionVisitor.empty()) {
                 headers.push_back("X-Goog-Visitor-Id: " + sessionVisitor);
-            }
-            if (!youtubeCookies.empty()) {
-                headers.push_back("Cookie: " + std::string(youtubeCookies));
-                if (const auto auth = sapisidAuthorization(youtubeCookies, "https://www.youtube.com");
-                    !auth.empty()) {
-                    headers.push_back("Authorization: " + auth);
-                }
             }
             http::Request req{
                 .method = http::Method::Post,
