@@ -2390,7 +2390,14 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
     bool bestFallbackHasPot = false;
     std::string bestFallbackTag;
     const auto saveFallback = [&](Player&& p, bool hasPot, std::string tag) {
-        if (!bestFallback || (hasPot && !bestFallbackHasPot)) {
+        const auto isSabrTag = [](const std::string& t) {
+            return t == "mweb_sabr" || t == "web_sabr";
+        };
+        const bool incomingSabr = isSabrTag(tag);
+        const bool currentSabr = isSabrTag(bestFallbackTag);
+        // Prefer direct non-SABR streams over mweb_sabr/web_sabr (which stall near ~1:09 on prot=3).
+        if (!bestFallback || (currentSabr && !incomingSabr) ||
+            (currentSabr == incomingSabr && hasPot && !bestFallbackHasPot)) {
             bestFallback = std::move(p);
             bestFallbackHasPot = hasPot;
             bestFallbackTag = std::move(tag);
