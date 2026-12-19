@@ -995,10 +995,25 @@ public final class PoTokenMinter {
                             "var __d=Object.create(null),__n=Object.create(null),"
                                     + "__l=new URL('https://www.youtube.com/watch?v=yt-dlp-wins'),"
                                     + "__x={prototype:{}},"
-                                    + "__g={XMLHttpRequest:__x,document:__d,navigator:__n,location:__l};"
-                                    + "__g.globalThis=__g;__g.self=__g;__g.window=__g;"
-                                    + "Function('_result','globalThis','window','self','document','navigator','location','XMLHttpRequest',code)"
-                                    + "(resultObj,__g,__g,__g,__d,__n,__l,__x);");
+                                    + "__g={XMLHttpRequest:__x,document:__d,navigator:__n,location:__l,"
+                                    + "Math:Math,Object:Object,Array:Array,String:String,Number:Number,Boolean:Boolean,"
+                                    + "Symbol:Symbol,Function:Function,RegExp:RegExp,Date:Date,Error:Error,"
+                                    + "TypeError:TypeError,RangeError:RangeError,SyntaxError:SyntaxError,"
+                                    + "URIError:URIError,ReferenceError:ReferenceError,JSON:JSON,Map:Map,Set:Set,"
+                                    + "WeakMap:WeakMap,WeakSet:WeakSet,Promise:Promise,Proxy:Proxy,Reflect:Reflect,"
+                                    + "ArrayBuffer:ArrayBuffer,DataView:DataView,Uint8Array:Uint8Array,Int8Array:Int8Array,"
+                                    + "Uint16Array:Uint16Array,Int16Array:Int16Array,Uint32Array:Uint32Array,Int32Array:Int32Array,"
+                                    + "Float32Array:Float32Array,Float64Array:Float64Array,URL:URL,"
+                                    + "URLSearchParams:typeof URLSearchParams!=='undefined'?URLSearchParams:undefined,"
+                                    + "parseInt:parseInt,parseFloat:parseFloat,isNaN:isNaN,isFinite:isFinite,"
+                                    + "decodeURI:decodeURI,encodeURI:encodeURI,decodeURIComponent:decodeURIComponent,"
+                                    + "encodeURIComponent:encodeURIComponent,"
+                                    + "atob:typeof atob!=='undefined'?atob.bind(globalThis):undefined,"
+                                    + "btoa:typeof btoa!=='undefined'?btoa.bind(globalThis):undefined,"
+                                    + "console:{log:function(){},warn:function(){},error:function(){},info:function(){}}};"
+                                    + "__g.globalThis=__g;__g.self=__g;__g.window=__g;__g.global=__g;"
+                                    + "Function('_result','globalThis','window','self','global','document','navigator','location','XMLHttpRequest',code)"
+                                    + ".call(__g,resultObj,__g,__g,__g,__g,__d,__n,__l,__x);");
 
                     CompletableFuture<Void> pageReady = new CompletableFuture<>();
                     MAIN_HANDLER.post(() -> {
