@@ -756,7 +756,7 @@ Watch watch(Element root) {
             const std::string_view url =
                 json::string(owner, "/navigationEndpoint/browseEndpoint/canonicalBaseUrl");
             if (url.starts_with("/@")) {
-                channel.handle = std::string(url.substr(1));
+                channel.handle = urlDecode(url.substr(1));
             }
             subscribeButton(owner, channel);
         }
