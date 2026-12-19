@@ -2840,6 +2840,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 return fail("tv");
             }
             parsed->cpn = cpn;
+            auto rawNParsed = *parsed;
             const std::string nStat = deobfuscateN(*parsed);
             const std::vector<std::string> tvStreamHeaders{
                 "User-Agent: Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) "
@@ -2888,6 +2889,35 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         }
                         break;
                     }
+                }
+            }
+            long rawNStatus = 0;
+            if (probeStream(rawNParsed, tvStreamHeaders, rawNStatus)) {
+                dropItag18IfAdaptive(rawNParsed);
+                return rawNParsed;
+            }
+            long ppnStatus = 0;
+            if (!manifest.playerId.empty()) {
+                auto ppnParsed = rawNParsed;
+                std::string oldN;
+                std::string newN;
+                for (auto& f : ppnParsed.formats) {
+                    const auto rawParam = extractNParam(f.url);
+                    if (rawParam.empty()) {
+                        continue;
+                    }
+                    const auto decIn = urlDecodeSimple(rawParam);
+                    if (decIn != oldN) {
+                        oldN = decIn;
+                        newN = pipepipeDecode(manifest.playerId, "n", decIn);
+                    }
+                    if (!newN.empty() && newN != decIn) {
+                        replaceNParam(f.url, rawParam, newN);
+                    }
+                }
+                if (probeStream(ppnParsed, tvStreamHeaders, ppnStatus)) {
+                    dropItag18IfAdaptive(ppnParsed);
+                    return ppnParsed;
                 }
             }
             // Variant A: JS sig + video-bound &pot=
@@ -2939,6 +2969,8 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             failures += std::string(tag) + ": r0=" + std::to_string(r0Status) +
                         "@" + std::to_string(r0Itag) +
                         "/bare=" + std::to_string(bareStatus) +
+                        "/rawn=" + std::to_string(rawNStatus) +
+                        "/ppn=" + std::to_string(ppnStatus) +
                         "/nopot=" + std::to_string(noPotStatus) +
                         "/pot=" + std::to_string(streamStatus) +
                         "/pp=" + std::to_string(ppStatus) +
