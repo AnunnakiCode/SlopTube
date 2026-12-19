@@ -2747,6 +2747,18 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
         };
 
         auto tryTvSamsung = [&](bool withOAuth, const char* tag) -> Result<Player> {
+            std::string tvVisitor = sessionVisitor;
+            std::string_view vdSrc = "tv";
+            if (withOAuth) {
+                const std::scoped_lock lock(m_visitorMutex);
+                if (!m_visitorData.empty()) {
+                    tvVisitor = m_visitorData;
+                    vdSrc = "app";
+                }
+            }
+            if (tvVisitor.empty()) {
+                vdSrc = "none";
+            }
             auto body = openBody();
             body.field("videoId", videoId)
                 .field("cpn", cpn)
@@ -2778,10 +2790,14 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .field("timeZone", "UTC")
                 .field("hl", m_locale.language)
                 .field("gl", m_locale.region);
-            if (!sessionVisitor.empty()) {
-                body.field("visitorData", sessionVisitor);
+            if (!tvVisitor.empty()) {
+                body.field("visitorData", tvVisitor);
             }
             body.endObject()
+                .beginObject("user")
+                .field("enableSafetyMode", false)
+                .field("lockedSafetyMode", false)
+                .endObject()
                 .endObject();
             // Omit serviceIntegrityDimensions.poToken on TV_TIZEN (matches MediaServiceCore TokenPolicy.NONE).
             body.endObject();
@@ -2793,14 +2809,15 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 "X-YouTube-Client-Name: 7",
                 "X-YouTube-Client-Version: 5.20260707",
                 "Origin: https://www.youtube.com",
-                "Referer: https://www.youtube.com/tv/watch#/watch?v=" + std::string(videoId),
             };
-            if (!sessionVisitor.empty()) {
-                headers.push_back("X-Goog-Visitor-Id: " + sessionVisitor);
+            if (!tvVisitor.empty()) {
+                headers.push_back("X-Goog-Visitor-Id: " + tvVisitor);
             }
+            bool sentOAuth = false;
             if (withOAuth && m_session.signedIn()) {
                 if (auto auth = m_session.authorization()) {
                     headers.push_back("Authorization: " + *auth);
+                    sentOAuth = true;
                 }
             } else if (!youtubeCookies.empty()) {
                 headers.push_back("Cookie: " + std::string(youtubeCookies));
@@ -2975,6 +2992,8 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                         "/pot=" + std::to_string(streamStatus) +
                         "/pp=" + std::to_string(ppStatus) +
                         " (sts=" + (tvStsValue.empty() ? "none" : tvStsValue) +
+                        ",vd=" + std::string(vdSrc) +
+                        ",oa=" + (sentOAuth ? "y" : "n") +
                         "," + nStat + "); ";
             return fail("tv");
         };
@@ -3664,13 +3683,13 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 failures += "; ";
             }
         }
-        if (auto p = tryTvSamsung(false, "TV_SAMSUNG")) {
-            return p;
-        }
         if (m_session.signedIn()) {
             if (auto p = tryTvSamsung(true, "TV_SAMSUNG_AUTH")) {
                 return p;
             }
+        }
+        if (auto p = tryTvSamsung(false, "TV_SAMSUNG")) {
+            return p;
         }
         if (bestFallback) {
             std::string head;
