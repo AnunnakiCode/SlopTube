@@ -3457,8 +3457,8 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
         }
 
-        // Try WEB_EMBEDDED_PLAYER (non-SABR HD formats + Web cookies + PoToken).
-        if (!youtubeCookies.empty()) {
+        // Try WEB_EMBEDDED_PLAYER without TV sessionVisitor or forced cookies (matches MediaServiceCore EMBED_PAGE).
+        {
             auto body = openBody();
             body.field("videoId", videoId)
                 .field("cpn", cpn)
@@ -3479,9 +3479,6 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .field("clientVersion", "1.20250401.01.00")
                 .field("clientScreen", "EMBED")
                 .field("platform", "DESKTOP");
-            if (!sessionVisitor.empty()) {
-                body.field("visitorData", sessionVisitor);
-            }
             body.endObject()
                 .beginObject("thirdParty")
                 .field("embedUrl", "https://www.youtube.com/")
@@ -3501,7 +3498,6 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 "Referer: " + embedReferer,
                 "X-YouTube-Client-Name: 56",
                 "X-YouTube-Client-Version: 1.20250401.01.00",
-                "Cookie: " + std::string(youtubeCookies),
             };
             if (!sessionVisitor.empty()) {
                 headers.push_back("X-Goog-Visitor-Id: " + sessionVisitor);
@@ -3758,6 +3754,8 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             };
             appendTag("VISIONOS:", 100);
             appendTag("WEB_EMB:", 120);
+            appendTag("TV_SIMPLY:", 80);
+            appendTag("TV_COBALT:", 80);
             appendTag("TV_SAMSUNG_AUTH:", 120);
             appendTag("TV_SAMSUNG:", 120);
             appendTag("WEB_AUTH:", 80);
