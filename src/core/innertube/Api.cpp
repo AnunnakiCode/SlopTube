@@ -2754,6 +2754,12 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .beginObject("client")
                 .field("clientName", "TVHTML5")
                 .field("clientVersion", "5.20260707")
+                .field("clientScreen", "WATCH")
+                .field("userAgent",
+                       "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 "
+                       "(KHTML, like Gecko) Version/2.4.0 TV Safari/538.1")
+                .field("browserName", "Safari")
+                .field("browserVersion", "538.1")
                 .field("deviceMake", "Samsung")
                 .field("deviceModel", "SmartTV")
                 .field("osName", "Tizen")
@@ -2777,7 +2783,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 "X-YouTube-Client-Name: 7",
                 "X-YouTube-Client-Version: 5.20260707",
                 "Origin: https://www.youtube.com",
-                "Referer: https://www.youtube.com/tv",
+                "Referer: https://www.youtube.com/tv/watch#/watch?v=" + videoId,
             };
             if (!sessionVisitor.empty()) {
                 headers.push_back("X-Goog-Visitor-Id: " + sessionVisitor);
@@ -2834,6 +2840,10 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             // Variant 0: JS sig, NO &pot= (MediaServiceCore TV_TIZEN uses TokenPolicy.NONE).
             long noPotStatus = 0;
             if (probeStream(*parsed, tvStreamHeaders, noPotStatus)) {
+                return parsed;
+            }
+            long bareStatus = 0;
+            if (probeStream(*parsed, {}, bareStatus)) {
                 return parsed;
             }
             long r0Status = 0;
@@ -2893,6 +2903,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 }
             }
             failures += std::string(tag) + ": r0=" + std::to_string(r0Status) +
+                        "/bare=" + std::to_string(bareStatus) +
                         "/nopot=" + std::to_string(noPotStatus) +
                         "/pot=" + std::to_string(streamStatus) +
                         "/pp=" + std::to_string(ppStatus) +
