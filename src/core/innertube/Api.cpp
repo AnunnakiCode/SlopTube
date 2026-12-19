@@ -3756,8 +3756,10 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                     out += failures.substr(kPos, len) + " ";
                 }
             };
-            appendTag("TV_SAMSUNG_AUTH:", 160);
-            appendTag("TV_SAMSUNG:", 140);
+            appendTag("VISIONOS:", 100);
+            appendTag("WEB_EMB:", 120);
+            appendTag("TV_SAMSUNG_AUTH:", 120);
+            appendTag("TV_SAMSUNG:", 120);
             appendTag("WEB_AUTH:", 80);
             if (out.empty()) {
                 out = failures;
