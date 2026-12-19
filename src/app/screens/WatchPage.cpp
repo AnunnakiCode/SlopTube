@@ -155,12 +155,14 @@ float App::drawWatchHeader(Frame& frame, ImVec2 origin, float width) {
     if (info && frame.touch.tapped({origin.x, top}, {origin.x + width, y})) {
         openSheet(Sheet::Description);
     }
+#ifndef NDEBUG
     if (m_watch.details && (!m_watch.details->debugInfo.empty() || m_player.networkDebug().find("sabr[") != std::string::npos)) {
         y += 4.0f;
         const std::string diag = m_player.networkDebug() + " " + m_watch.details->debugInfo;
         y += c.paragraph({origin.x + gutter, y}, textWidth, theme::kCaptionSize,
                          theme::kTextSecondary, diag, 10);
     }
+#endif
     y += c.dp(kActionsTop);
 
     // One row: the channel's avatar and subscription, then like, dislike, share, save and more as
