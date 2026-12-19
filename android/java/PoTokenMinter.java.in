@@ -481,6 +481,93 @@ public final class PoTokenMinter {
                     Log.w(TAG, "Homepage challenge failed, falling back to Waa/Create: " + homeErr.getMessage());
                 }
 
+                // Try /youtubei/v1/att/get (matches MediaServiceCore PoTokenWebView4.kt:260-280)
+                // before falling back to /api/jnn/v1/Create.
+                try {
+                    String attReq = "{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20260708.00.00\"}},\"engagementType\":\"ENGAGEMENT_TYPE_UNBOUND\"}";
+                    HttpURLConnection attConn = (HttpURLConnection) new URL("https://www.youtube.com/youtubei/v1/att/get?prettyPrint=false").openConnection();
+                    attConn.setRequestMethod("POST");
+                    attConn.setConnectTimeout(10_000);
+                    attConn.setReadTimeout(10_000);
+                    attConn.setDoOutput(true);
+                    attConn.setRequestProperty("User-Agent", USER_AGENT);
+                    attConn.setRequestProperty("Content-Type", "application/json");
+                    attConn.setRequestProperty("Accept", "application/json");
+                    attConn.setRequestProperty("Origin", "https://www.youtube.com");
+                    attConn.setRequestProperty("Referer", "https://www.youtube.com/");
+                    try (java.io.OutputStream os = attConn.getOutputStream()) {
+                        os.write(attReq.getBytes("UTF-8"));
+                    }
+                    int attCode = attConn.getResponseCode();
+                    InputStream attStream = (attCode >= 200 && attCode < 300) ? attConn.getInputStream() : attConn.getErrorStream();
+                    if (attStream != null && attCode == 200) {
+                        ByteArrayOutputStream attOut = new ByteArrayOutputStream();
+                        byte[] abuf = new byte[8192];
+                        int an;
+                        try {
+                            while ((an = attStream.read(abuf)) >= 0) {
+                                attOut.write(abuf, 0, an);
+                            }
+                        } finally {
+                            attStream.close();
+                            attConn.disconnect();
+                        }
+                        JSONObject attRoot = new JSONObject(attOut.toString("UTF-8"));
+                        JSONObject bg = attRoot.optJSONObject("bgChallenge");
+                        if (bg != null && bg.has("program") && bg.has("globalName")) {
+                            JSONObject iObj = bg.optJSONObject("interpreterJavascript");
+                            String safeJs = iObj == null ? "" : iObj.optString("privateDoNotAccessOrElseSafeScriptWrappedValue", "");
+                            if (safeJs.isEmpty() || "null".equals(safeJs)) {
+                                JSONObject uObj = bg.optJSONObject("interpreterUrl");
+                                String iUrl = uObj == null ? "" : uObj.optString("privateDoNotAccessOrElseTrustedResourceUrlWrappedValue", "");
+                                if (!iUrl.isEmpty() && !"null".equals(iUrl)) {
+                                    if (iUrl.startsWith("//")) {
+                                        iUrl = "https:" + iUrl;
+                                    }
+                                    String fetchedAttJs = httpGetHomepage(iUrl);
+                                    if (iObj == null) {
+                                        iObj = new JSONObject();
+                                        bg.put("interpreterJavascript", iObj);
+                                    }
+                                    iObj.put("privateDoNotAccessOrElseSafeScriptWrappedValue", fetchedAttJs);
+                                }
+                            }
+                            Log.i(TAG, "Challenge source=att-get");
+                            String attJs =
+                                    "try {"
+                                            + " var data = " + bg.toString() + ";"
+                                            + " runBotGuard(data).then(function(result) {"
+                                            + "   window.webPoSignalOutput = result.webPoSignalOutput;"
+                                            + "   var wpo = result.webPoSignalOutput;"
+                                            + "   var bgr = result.botguardResponse;"
+                                            + "   " + JS_INTERFACE + ".onDiag('att-get global=' + data.globalName + ' wpoLen=' + (Array.isArray(wpo) ? wpo.length : typeof wpo) + ' bgrLen=' + (bgr ? String(bgr).length : 0));"
+                                            + "   if (!Array.isArray(wpo) || !wpo.length) {"
+                                            + "     " + JS_INTERFACE + ".onJsInitializationError('PMD:EmptySignalOutput(att-get) wpoLen=' + (Array.isArray(wpo) ? wpo.length : typeof wpo));"
+                                            + "   } else {"
+                                            + "     " + JS_INTERFACE + ".onRunBotguardResult(result.botguardResponse);"
+                                            + "   }"
+                                            + " }, function(error) {"
+                                            + "   " + JS_INTERFACE + ".onJsInitializationError(String(error) + '\\n' + (error && error.stack ? error.stack : ''));"
+                                            + " });"
+                                            + "} catch (error) {"
+                                            + " " + JS_INTERFACE + ".onJsInitializationError(String(error) + '\\n' + (error && error.stack ? error.stack : ''));"
+                                            + "}";
+                            MAIN_HANDLER.post(() -> {
+                                if (!closed.get()) {
+                                    webView.evaluateJavascript(attJs, null);
+                                }
+                            });
+                            return;
+                        }
+                        Log.w(TAG, "att-get returned no bgChallenge");
+                    } else {
+                        attConn.disconnect();
+                        Log.w(TAG, "att-get HTTP " + attCode);
+                    }
+                } catch (Throwable attErr) {
+                    Log.w(TAG, "att-get failed, falling back to Waa/Create: " + attErr.getMessage());
+                }
+
                 Log.i(TAG, "Challenge source=waa-fallback");
                 String body = postBotguard(
                         "https://www.youtube.com/api/jnn/v1/Create",
