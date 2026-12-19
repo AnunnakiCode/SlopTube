@@ -3457,18 +3457,55 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
         }
 
-        // Try WEB_EMBEDDED_PLAYER without TV sessionVisitor or forced cookies (matches MediaServiceCore EMBED_PAGE).
+        // Try WEB_EMBEDDED_PLAYER with embed page identity (encryptedHostFlags + visitorData),
+        // matching MediaServiceCore YtCfgService.EmbedIdentity / QueryBuilder.kt.
         {
+            constexpr std::string_view kEmbedUa =
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 "
+                "(KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+            std::string encryptedHostFlags;
+            std::string embedVisitorData;
+            const auto extractJsonString = [](std::string_view html, std::string_view key) -> std::string {
+                const std::string needle = "\"" + std::string(key) + "\":\"";
+                const std::size_t pos = html.find(needle);
+                if (pos == std::string_view::npos) {
+                    return {};
+                }
+                const std::size_t valStart = pos + needle.size();
+                const std::size_t valEnd = html.find('"', valStart);
+                if (valEnd == std::string_view::npos || valEnd <= valStart) {
+                    return {};
+                }
+                return std::string(html.substr(valStart, valEnd - valStart));
+            };
+            if (auto embedPage = m_http.send({
+                    .method = http::Method::Get,
+                    .url = "https://www.youtube.com/embed/" + std::string(videoId) + "?html5=1",
+                    .headers = {"User-Agent: " + std::string(kEmbedUa)},
+                });
+                embedPage && embedPage->ok()) {
+                encryptedHostFlags = extractJsonString(embedPage->body, "encryptedHostFlags");
+                embedVisitorData = extractJsonString(embedPage->body, "VISITOR_DATA");
+                if (embedVisitorData.empty()) {
+                    embedVisitorData = extractJsonString(embedPage->body, "visitorData");
+                }
+            }
+
             auto body = openBody();
             body.field("videoId", videoId)
                 .field("cpn", cpn)
                 .field("contentCheckOk", true)
                 .field("racyCheckOk", true);
-            if (!manifest.signatureTimestamp.empty()) {
+            if (!manifest.signatureTimestamp.empty() || !encryptedHostFlags.empty()) {
                 body.beginObject("playbackContext")
-                    .beginObject("contentPlaybackContext")
-                    .field("signatureTimestamp", std::stoll(manifest.signatureTimestamp))
-                    .endObject()
+                    .beginObject("contentPlaybackContext");
+                if (!manifest.signatureTimestamp.empty()) {
+                    body.field("signatureTimestamp", std::stoll(manifest.signatureTimestamp));
+                }
+                if (!encryptedHostFlags.empty()) {
+                    body.field("encryptedHostFlags", encryptedHostFlags);
+                }
+                body.endObject()
                     .endObject();
             }
             body.beginObject("context")
@@ -3479,9 +3516,12 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .field("clientVersion", "1.20250401.01.00")
                 .field("clientScreen", "EMBED")
                 .field("platform", "DESKTOP");
+            if (!embedVisitorData.empty()) {
+                body.field("visitorData", embedVisitorData);
+            }
             body.endObject()
                 .beginObject("thirdParty")
-                .field("embedUrl", "https://www.youtube.com/")
+                .field("embedUrl", "https://www.reddit.com/")
                 .endObject()
                 .beginObject("user")
                 .field("lockedSafetyMode", false)
@@ -3492,19 +3532,14 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             const std::string embedReferer = "https://www.youtube.com/embed/" + std::string(videoId) + "?html5=1";
             std::vector<std::string> headers{
                 std::string(http::kJsonContentType),
-                "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 "
-                "(KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+                "User-Agent: " + std::string(kEmbedUa),
                 "Origin: https://www.youtube.com",
                 "Referer: " + embedReferer,
                 "X-YouTube-Client-Name: 56",
                 "X-YouTube-Client-Version: 1.20250401.01.00",
             };
-            if (!sessionVisitor.empty()) {
-                headers.push_back("X-Goog-Visitor-Id: " + sessionVisitor);
-            }
-            if (const auto auth = sapisidAuthorization(youtubeCookies, "https://www.youtube.com");
-                !auth.empty()) {
-                headers.push_back("Authorization: " + auth);
+            if (!embedVisitorData.empty()) {
+                headers.push_back("X-Goog-Visitor-Id: " + embedVisitorData);
             }
             http::Request req{
                 .method = http::Method::Post,
