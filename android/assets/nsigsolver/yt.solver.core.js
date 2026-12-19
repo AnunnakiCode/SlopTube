@@ -256,9 +256,44 @@ var jsc = (function (meriyah, astring) {
       }
       throw 'unexpected structure';
     })();
+    // Fix yt-dlp/ejs#79: preserve top-level Closure inherits(Sub, Base) calls
+    // so kept top-level `new Sub()` constructors inherit methods like addOnDisposeCallback.
+    const inheritHelpers = new Set();
+    for (const node of block.body) {
+      if (
+        node.type === 'ExpressionStatement' &&
+        node.expression.type === 'AssignmentExpression' &&
+        node.expression.left.type === 'MemberExpression' &&
+        !node.expression.left.computed &&
+        node.expression.left.object.type === 'Identifier' &&
+        node.expression.left.property.type === 'Identifier' &&
+        node.expression.right.type === 'FunctionExpression' &&
+        node.expression.right.params.length === 2
+      ) {
+        const fnSrc = astring.generate(node.expression.right);
+        if (fnSrc.includes('.prototype') && fnSrc.includes('.constructor')) {
+          inheritHelpers.add(
+            node.expression.left.object.name + '.' + node.expression.left.property.name,
+          );
+        }
+      }
+    }
     block.body = block.body.filter((node) => {
       if (node.type === 'ExpressionStatement') {
         if (node.expression.type === 'AssignmentExpression') {
+          return true;
+        }
+        if (
+          node.expression.type === 'CallExpression' &&
+          node.expression.callee.type === 'MemberExpression' &&
+          !node.expression.callee.computed &&
+          node.expression.callee.object.type === 'Identifier' &&
+          node.expression.callee.property.type === 'Identifier' &&
+          node.expression.arguments.length === 2 &&
+          inheritHelpers.has(
+            node.expression.callee.object.name + '.' + node.expression.callee.property.name,
+          )
+        ) {
           return true;
         }
         return node.expression.type === 'Literal';
