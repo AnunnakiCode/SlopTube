@@ -463,13 +463,21 @@ void SabrSource::fetchLoop() {
                 ++added;
             }
 
-            if (parsed.hasError || (parsed.reloadRequested && (sessionRestarts >= 5 || m_lastEndMs <= 0 || parsed.endOfTrack))) {
-                m_stats.m_sabrErr = parsed.hasError ? static_cast<int>(parsed.errorCode != 0 ? parsed.errorCode : -3) : -2;
+            const bool protExhausted =
+                (parsed.protectionStatus == 3) && (!m_poTokenRefresher || potRefreshes >= 2);
+            if (parsed.hasError || protExhausted ||
+                (parsed.reloadRequested && (sessionRestarts >= 5 || m_lastEndMs <= 0 || parsed.endOfTrack))) {
+                m_stats.m_sabrErr = parsed.hasError
+                                        ? static_cast<int>(parsed.errorCode != 0 ? parsed.errorCode : -3)
+                                        : (protExhausted ? -4 : -2);
                 __android_log_print(ANDROID_LOG_ERROR, kLogTag,
-                                    "sabr itag %d error=%s code=%lld reload=%d", m_format.itag,
+                                    "sabr itag %d error=%s code=%lld reload=%d prot=%d potRefreshes=%d",
+                                    m_format.itag,
                                     parsed.errorType.c_str(),
                                     static_cast<long long>(parsed.errorCode),
-                                    parsed.reloadRequested ? 1 : 0);
+                                    parsed.reloadRequested ? 1 : 0,
+                                    parsed.protectionStatus,
+                                    potRefreshes);
                 m_ended = true;
                 m_failed = true;
             } else if (parsed.reloadRequested) {
@@ -542,7 +550,7 @@ void SabrSource::fetchLoop() {
             (((parsed.protectionStatus == 3) || shouldRotateRefresh) &&
              potRefreshes < 2);
         if (shouldRefresh && m_poTokenRefresher && !m_videoId.empty() && !m_cancelled) {
-            const bool force = (shouldRotateRefresh && potRefreshes == 0);
+            const bool force = (parsed.protectionStatus == 3) || shouldRotateRefresh;
             const std::string refreshed = m_poTokenRefresher(m_videoId, force);
             std::string decoded = innertube::decodeBase64(refreshed);
             ++potRefreshes;
@@ -551,11 +559,23 @@ void SabrSource::fetchLoop() {
             }
             if (!decoded.empty()) {
                 const std::scoped_lock lock(m_mutex);
+                const bool changed = (decoded != m_poTokenBytes);
                 m_poTokenBytes = std::move(decoded);
                 m_stats.m_sabrPotLen = static_cast<int>(m_poTokenBytes.size());
-                if (parsed.backoffMs == 0) {
+                if (changed && parsed.backoffMs == 0) {
+                    backoffMs = 0;
+                } else if (!changed && parsed.protectionStatus == 3 && potRefreshes >= 2) {
+                    m_stats.m_sabrErr = -4;
+                    m_ended = true;
+                    m_failed = true;
                     backoffMs = 0;
                 }
+            } else if (parsed.protectionStatus == 3 && potRefreshes >= 2) {
+                const std::scoped_lock lock(m_mutex);
+                m_stats.m_sabrErr = -4;
+                m_ended = true;
+                m_failed = true;
+                backoffMs = 0;
             }
         }
         m_changed.notify_all();
