@@ -3466,17 +3466,23 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             std::string encryptedHostFlags;
             std::string embedVisitorData;
             const auto extractJsonString = [](std::string_view html, std::string_view key) -> std::string {
-                const std::string needle = "\"" + std::string(key) + "\":\"";
-                const std::size_t pos = html.find(needle);
-                if (pos == std::string_view::npos) {
-                    return {};
+                const std::string rawNeedle = "\"" + std::string(key) + "\":\"";
+                if (const std::size_t pos = html.find(rawNeedle); pos != std::string_view::npos) {
+                    const std::size_t valStart = pos + rawNeedle.size();
+                    const std::size_t valEnd = html.find('"', valStart);
+                    if (valEnd != std::string_view::npos && valEnd > valStart) {
+                        return std::string(html.substr(valStart, valEnd - valStart));
+                    }
                 }
-                const std::size_t valStart = pos + needle.size();
-                const std::size_t valEnd = html.find('"', valStart);
-                if (valEnd == std::string_view::npos || valEnd <= valStart) {
-                    return {};
+                const std::string escNeedle = "\\\"" + std::string(key) + "\\\":\\\"";
+                if (const std::size_t pos = html.find(escNeedle); pos != std::string_view::npos) {
+                    const std::size_t valStart = pos + escNeedle.size();
+                    const std::size_t valEnd = html.find("\\\"", valStart);
+                    if (valEnd != std::string_view::npos && valEnd > valStart) {
+                        return std::string(html.substr(valStart, valEnd - valStart));
+                    }
                 }
-                return std::string(html.substr(valStart, valEnd - valStart));
+                return {};
             };
             if (auto embedPage = m_http.send({
                     .method = http::Method::Get,
@@ -3513,7 +3519,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .field("hl", m_locale.language)
                 .field("gl", m_locale.region)
                 .field("clientName", "WEB_EMBEDDED_PLAYER")
-                .field("clientVersion", "1.20250401.01.00")
+                .field("clientVersion", "2.20260708.00.00")
                 .field("clientScreen", "EMBED")
                 .field("platform", "DESKTOP");
             if (!embedVisitorData.empty()) {
@@ -3536,7 +3542,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 "Origin: https://www.youtube.com",
                 "Referer: " + embedReferer,
                 "X-YouTube-Client-Name: 56",
-                "X-YouTube-Client-Version: 1.20250401.01.00",
+                "X-YouTube-Client-Version: 2.20260708.00.00",
             };
             if (!embedVisitorData.empty()) {
                 headers.push_back("X-Goog-Visitor-Id: " + embedVisitorData);
@@ -3571,7 +3577,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                                         " (" + nStat + potTag + "); ";
                         }
                     } else {
-                        failures += "WEB_EMB: " + parsed.error().message + "; ";
+                        failures += "WEB_EMB: " + parsed.error().message + " (fl=" + (encryptedHostFlags.empty() ? "0" : "1") + ",vd=" + (embedVisitorData.empty() ? "0" : "1") + "); ";
                     }
                 }
             } else {
