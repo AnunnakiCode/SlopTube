@@ -2774,6 +2774,14 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .beginObject("playbackContext")
                 .beginObject("contentPlaybackContext")
                 .field("html5Preference", "HTML5_PREF_WANTS")
+                .field("lactMilliseconds", std::int64_t{60000})
+                .field("isInlinePlaybackNoAd", true);
+            if (!tvStsValue.empty()) {
+                body.field("signatureTimestamp", std::stoll(tvStsValue));
+            }
+            body.endObject()
+                .beginObject("devicePlaybackCapabilities")
+                .field("supportXhr", false)
                 .endObject()
                 .endObject()
                 .beginObject("context")
