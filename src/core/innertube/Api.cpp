@@ -2407,9 +2407,19 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             statusOut = 0;
             return false;
         }
-        const auto directIt = std::ranges::find_if(p.formats, [](const Format& f) {
-            return !f.url.empty();
+        auto directIt = std::ranges::find_if(p.formats, [](const Format& f) {
+            return !f.url.empty() && f.itag == 140;
         });
+        if (directIt == p.formats.end()) {
+            directIt = std::ranges::find_if(p.formats, [](const Format& f) {
+                return !f.url.empty() && f.itag != 18;
+            });
+        }
+        if (directIt == p.formats.end()) {
+            directIt = std::ranges::find_if(p.formats, [](const Format& f) {
+                return !f.url.empty();
+            });
+        }
         if (directIt == p.formats.end()) {
             statusOut = 0;
             return false;
@@ -2837,23 +2847,47 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 "Origin: https://www.youtube.com",
                 "Referer: https://www.youtube.com/tv",
             };
+            const auto dropItag18IfAdaptive = [](Player& pl) {
+                const bool hasAdaptive = std::ranges::any_of(pl.formats, [](const Format& f) {
+                    return !f.url.empty() && f.itag != 18;
+                });
+                if (hasAdaptive) {
+                    std::erase_if(pl.formats, [](const Format& f) { return f.itag == 18; });
+                }
+            };
             // Variant 0: JS sig, NO &pot= (MediaServiceCore TV_TIZEN uses TokenPolicy.NONE).
             long noPotStatus = 0;
             if (probeStream(*parsed, tvStreamHeaders, noPotStatus)) {
+                dropItag18IfAdaptive(*parsed);
                 return parsed;
             }
             long bareStatus = 0;
             if (probeStream(*parsed, {}, bareStatus)) {
+                dropItag18IfAdaptive(*parsed);
                 return parsed;
             }
             long r0Status = 0;
+            int r0Itag = 0;
             for (const auto& f : parsed->formats) {
-                if (!f.url.empty()) {
+                if (!f.url.empty() && f.itag != 18) {
+                    r0Itag = f.itag;
                     std::string r0Url = f.url + ((f.url.find('?') == std::string::npos) ? "?range=0-1" : "&range=0-1");
                     if (auto r0 = m_http.send({.url = r0Url, .headers = tvStreamHeaders})) {
                         r0Status = r0->status;
                     }
                     break;
+                }
+            }
+            if (r0Itag == 0) {
+                for (const auto& f : parsed->formats) {
+                    if (!f.url.empty()) {
+                        r0Itag = f.itag;
+                        std::string r0Url = f.url + ((f.url.find('?') == std::string::npos) ? "?range=0-1" : "&range=0-1");
+                        if (auto r0 = m_http.send({.url = r0Url, .headers = tvStreamHeaders})) {
+                            r0Status = r0->status;
+                        }
+                        break;
+                    }
                 }
             }
             // Variant A: JS sig + video-bound &pot=
@@ -2903,6 +2937,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 }
             }
             failures += std::string(tag) + ": r0=" + std::to_string(r0Status) +
+                        "@" + std::to_string(r0Itag) +
                         "/bare=" + std::to_string(bareStatus) +
                         "/nopot=" + std::to_string(noPotStatus) +
                         "/pot=" + std::to_string(streamStatus) +
