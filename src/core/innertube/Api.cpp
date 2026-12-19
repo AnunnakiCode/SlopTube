@@ -2783,7 +2783,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 "X-YouTube-Client-Name: 7",
                 "X-YouTube-Client-Version: 5.20260707",
                 "Origin: https://www.youtube.com",
-                "Referer: https://www.youtube.com/tv/watch#/watch?v=" + videoId,
+                "Referer: https://www.youtube.com/tv/watch#/watch?v=" + std::string(videoId),
             };
             if (!sessionVisitor.empty()) {
                 headers.push_back("X-Goog-Visitor-Id: " + sessionVisitor);
