@@ -3692,27 +3692,22 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             return p;
         }
         if (bestFallback) {
-            std::string head;
-            for (std::string_view key : {"VISIONOS:", "ANDROID_VR:", "IOS:"}) {
+            std::string out;
+            const auto appendTag = [&](std::string_view key, std::size_t maxLen) {
                 const auto kPos = failures.find(key);
                 if (kPos != std::string::npos) {
                     const auto end = failures.find(';', kPos);
-                    head += failures.substr(kPos, end == std::string::npos ? 40 : (end - kPos + 1)) + " ";
+                    const auto len = (end == std::string::npos) ? maxLen : std::min(maxLen, end - kPos + 1);
+                    out += failures.substr(kPos, len) + " ";
                 }
+            };
+            appendTag("TV_SAMSUNG_AUTH:", 160);
+            appendTag("TV_SAMSUNG:", 140);
+            appendTag("WEB_AUTH:", 80);
+            if (out.empty()) {
+                out = failures;
             }
-            auto tvPos = failures.find("TV_SAMSUNG:");
-            std::string tail;
-            if (tvPos != std::string::npos) {
-                const auto wPos = failures.find("WEB_AUTH:");
-                tail = failures.substr(tvPos);
-                if (wPos != std::string::npos && wPos < tvPos) {
-                    tail += " " + failures.substr(wPos, 48);
-                }
-            } else {
-                auto pos = failures.find("WEB_AUTH:");
-                tail = (pos != std::string::npos) ? failures.substr(pos) : failures;
-            }
-            bestFallback->details.debugInfo = "fb[" + bestFallbackTag + "]: " + head + tail;
+            bestFallback->details.debugInfo = "fb[" + bestFallbackTag + "]: " + out;
             return std::move(*bestFallback);
         }
     }
