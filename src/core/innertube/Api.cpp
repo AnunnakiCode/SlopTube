@@ -2896,6 +2896,59 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                     break;
                 }
             }
+            std::string urlDiag;
+            long hdrRangeStatus = 0;
+            {
+                std::string sampleUrl;
+                for (const auto& f : parsed->formats) {
+                    if (!f.url.empty() && f.itag != 18) {
+                        sampleUrl = f.url;
+                        break;
+                    }
+                }
+                if (sampleUrl.empty()) {
+                    for (const auto& f : parsed->formats) {
+                        if (!f.url.empty()) {
+                            sampleUrl = f.url;
+                            break;
+                        }
+                    }
+                }
+                if (!sampleUrl.empty()) {
+                    auto hdrs = tvStreamHeaders;
+                    hdrs.push_back("Range: bytes=0-1");
+                    if (auto hr = m_http.send({.url = sampleUrl, .headers = hdrs})) {
+                        hdrRangeStatus = hr->status;
+                    }
+                    const auto getParam = [](std::string_view u, std::string_view key) -> std::string {
+                        const std::string needle1 = "?" + std::string(key) + "=";
+                        const std::string needle2 = "&" + std::string(key) + "=";
+                        auto pos = u.find(needle1);
+                        if (pos == std::string_view::npos) pos = u.find(needle2);
+                        if (pos == std::string_view::npos) return {};
+                        pos += key.size() + 2;
+                        const auto end = u.find('&', pos);
+                        return std::string(u.substr(pos, end == std::string_view::npos ? end : (end - pos)));
+                    };
+                    const auto cVal = getParam(sampleUrl, "c");
+                    const auto ipVal = getParam(sampleUrl, "ip");
+                    const char* ipType = ipVal.empty() ? "none" : (ipVal.find(':') != std::string::npos || ipVal.find("%3A") != std::string::npos || ipVal.find("%3a") != std::string::npos ? "v6" : "v4");
+                    const bool hasSig = !getParam(sampleUrl, "sig").empty() || !getParam(sampleUrl, "signature").empty();
+                    const bool hasN = !getParam(sampleUrl, "n").empty();
+                    const bool hasPot = !getParam(sampleUrl, "pot").empty();
+                    std::size_t scCount = 0;
+                    for (std::size_t pos = 0; (pos = resp->body.find("signatureCipher", pos)) != std::string::npos; pos += 15) {
+                        ++scCount;
+                    }
+                    urlDiag = "c=" + (cVal.empty() ? "none" : cVal) +
+                              ",ip=" + ipType +
+                              ",sig=" + (hasSig ? "1" : "0") +
+                              ",n=" + (hasN ? "1" : "0") +
+                              ",pot=" + (hasPot ? "1" : "0") +
+                              ",sc=" + std::to_string(scCount) +
+                              ",hr=" + std::to_string(hdrRangeStatus);
+                }
+            }
             if (r0Itag == 0) {
                 for (const auto& f : parsed->formats) {
                     if (!f.url.empty()) {
@@ -2985,12 +3038,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
             failures += std::string(tag) + ": r0=" + std::to_string(r0Status) +
                         "@" + std::to_string(r0Itag) +
-                        "/bare=" + std::to_string(bareStatus) +
-                        "/rawn=" + std::to_string(rawNStatus) +
-                        "/ppn=" + std::to_string(ppnStatus) +
-                        "/nopot=" + std::to_string(noPotStatus) +
-                        "/pot=" + std::to_string(streamStatus) +
-                        "/pp=" + std::to_string(ppStatus) +
+                        " " + urlDiag +
                         " (sts=" + (tvStsValue.empty() ? "none" : tvStsValue) +
                         ",vd=" + std::string(vdSrc) +
                         ",oa=" + (sentOAuth ? "y" : "n") +
