@@ -2773,28 +2773,18 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 .field("racyCheckOk", true)
                 .beginObject("playbackContext")
                 .beginObject("contentPlaybackContext")
-                .field("html5Preference", "HTML5_PREF_WANTS");
-            if (!tvStsValue.empty()) {
-                body.field("signatureTimestamp", std::stoll(tvStsValue));
-            }
-            body.endObject()
+                .field("html5Preference", "HTML5_PREF_WANTS")
+                .endObject()
                 .endObject()
                 .beginObject("context")
                 .beginObject("client")
                 .field("clientName", "TVHTML5")
                 .field("clientVersion", "5.20260707")
                 .field("clientScreen", "WATCH")
-                .field("userAgent",
-                       "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 "
-                       "(KHTML, like Gecko) Version/2.4.0 TV Safari/538.1")
-                .field("browserName", "Safari")
-                .field("browserVersion", "538.1")
                 .field("deviceMake", "Samsung")
                 .field("deviceModel", "SmartTV")
                 .field("osName", "Tizen")
                 .field("osVersion", "2.4.0")
-                .field("utcOffsetMinutes", std::int64_t{0})
-                .field("timeZone", "UTC")
                 .field("hl", m_locale.language)
                 .field("gl", m_locale.region);
             if (!tvVisitor.empty()) {
@@ -2825,12 +2815,6 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 if (auto auth = m_session.authorization()) {
                     headers.push_back("Authorization: " + *auth);
                     sentOAuth = true;
-                }
-            } else if (!youtubeCookies.empty()) {
-                headers.push_back("Cookie: " + std::string(youtubeCookies));
-                if (const auto auth = sapisidAuthorization(youtubeCookies, "https://www.youtube.com");
-                    !auth.empty()) {
-                    headers.push_back("Authorization: " + auth);
                 }
             }
             http::Request req{
@@ -3457,6 +3441,16 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
             }
         }
 
+        // Try TV_TIZEN first (matches MediaServiceCore PhoneSourcePlanner.java: second after VISIONOS).
+        if (m_session.signedIn()) {
+            if (auto p = tryTvSamsung(true, "TV_TIZEN_AUTH")) {
+                return p;
+            }
+        }
+        if (auto p = tryTvSamsung(false, "TV_TIZEN")) {
+            return p;
+        }
+
         // Try WEB_EMBEDDED_PLAYER with embed page identity (encryptedHostFlags + visitorData),
         // matching MediaServiceCore YtCfgService.EmbedIdentity / QueryBuilder.kt.
         {
@@ -3769,14 +3763,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 failures += "; ";
             }
         }
-        if (m_session.signedIn()) {
-            if (auto p = tryTvSamsung(true, "TV_SAMSUNG_AUTH")) {
-                return p;
-            }
-        }
-        if (auto p = tryTvSamsung(false, "TV_SAMSUNG")) {
-            return p;
-        }
+
         if (bestFallback) {
             std::string out;
             const auto appendTag = [&](std::string_view key, std::size_t maxLen) {
@@ -3788,11 +3775,11 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
                 }
             };
             appendTag("VISIONOS:", 100);
+            appendTag("TV_TIZEN_AUTH:", 140);
+            appendTag("TV_TIZEN:", 120);
             appendTag("WEB_EMB:", 120);
             appendTag("TV_SIMPLY:", 80);
             appendTag("TV_COBALT:", 80);
-            appendTag("TV_SAMSUNG_AUTH:", 120);
-            appendTag("TV_SAMSUNG:", 120);
             appendTag("WEB_AUTH:", 80);
             if (out.empty()) {
                 out = failures;
@@ -4387,7 +4374,7 @@ Result<json::Element> Api::post(Endpoint endpoint, ClientKind client, json::Writ
     std::string visitorData;
     {
         const std::scoped_lock lock(m_visitorMutex);
-        visitorData = (client == ClientKind::VisionOs) ? m_visionOsVisitorData : m_visitorData;
+        visitorData = (client == ClientKind::VisionOs && m_visitorData.empty()) ? m_visionOsVisitorData : m_visitorData;
     }
 
     body.beginObject("context").beginObject("client");
