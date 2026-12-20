@@ -38,12 +38,36 @@ Avatars::Avatars(innertube::Api& api, TaskQueue& tasks, std::filesystem::path ca
 }
 
 static std::string channelNameKey(std::string_view name) {
-    if (name.empty()) {
+    // Home metadata rows sometimes fold "<Channel>\xc2\xa0  <views>  <date>" into item.channel.
+    // Cut at NBSP, bullet (•), or two consecutive spaces so it matches Watch/Post names.
+    std::size_t end = name.size();
+    for (std::size_t i = 0; i < name.size(); ++i) {
+        const auto c = static_cast<unsigned char>(name[i]);
+        if (c == 0xC2 && i + 1 < name.size() && static_cast<unsigned char>(name[i + 1]) == 0xA0) {
+            end = i;
+            break;
+        }
+        if (c == 0xE2 && i + 2 < name.size() && static_cast<unsigned char>(name[i + 1]) == 0x80 &&
+            static_cast<unsigned char>(name[i + 2]) == 0xA2) {
+            end = i;
+            break;
+        }
+        if (name[i] == ' ' && i + 1 < name.size() && name[i + 1] == ' ') {
+            end = i;
+            break;
+        }
+    }
+    while (end > 0 && (name[end - 1] == ' ' || name[end - 1] == '\t' || name[end - 1] == '\r' ||
+                       name[end - 1] == '\n')) {
+        --end;
+    }
+    if (end == 0) {
         return {};
     }
     std::string k = "n:";
-    k.reserve(name.size() + 2);
-    for (char ch : name) {
+    k.reserve(end + 2);
+    for (std::size_t i = 0; i < end; ++i) {
+        const char ch = name[i];
         k.push_back((ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') ? '_' : ch);
     }
     return k;
@@ -105,18 +129,33 @@ void Avatars::pump() {
         ++m_inFlight;
         m_tasks.run([this, lookup = std::move(lookup), alive = std::weak_ptr(m_alive)]() mutable {
             const bool hadCid = !lookup.channelId.empty();
+            std::string url;
+            std::string resolvedName;
             if (!hadCid) {
                 lookup.channelId = m_api.videoChannel(lookup.key).value_or("");
             }
-            auto url = lookup.channelId.empty()
-                           ? std::string()
-                           : m_api.channelAvatar(lookup.channelId).value_or("");
+            if (!lookup.channelId.empty()) {
+                url = m_api.channelAvatar(lookup.channelId).value_or("");
+            }
+            if (url.empty() && !hadCid) {
+                // MWEB /player often returns no channelId on Home videos; /next (TV) returns both.
+                if (auto w = m_api.watch(lookup.key)) {
+                    if (!w->channel.id.empty()) {
+                        lookup.channelId = std::move(w->channel.id);
+                    }
+                    resolvedName = std::move(w->channel.name);
+                    if (!w->channel.avatar.empty()) {
+                        url = std::move(w->channel.avatar);
+                    }
+                }
+            }
             AV_LOG("res key=%s hadCid=%s cid=%s ok=%s",
                    lookup.key.c_str(),
                    hadCid ? "Y" : "N",
                    lookup.channelId.c_str(),
                    url.empty() ? "NO" : "YES");
-            m_tasks.post([this, alive, lookup = std::move(lookup), url = std::move(url)] {
+            m_tasks.post([this, alive, lookup = std::move(lookup), url = std::move(url),
+                          resolvedName = std::move(resolvedName)] {
                 if (alive.expired()) {
                     return;
                 }
@@ -125,6 +164,9 @@ void Avatars::pump() {
                     remember(lookup.channelId, url);
                     if (lookup.key != lookup.channelId) {
                         remember(lookup.key, url);
+                    }
+                    if (!resolvedName.empty()) {
+                        remember(channelNameKey(resolvedName), url);
                     }
                 }
                 pump();
