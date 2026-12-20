@@ -56,6 +56,11 @@ struct Feed {
     bool loaded = false;
     std::string error;
     Scroller scroller;
+    // Pull-to-refresh state (YouTube dark-mode circle indicator on Home / Subscriptions).
+    bool refreshing = false;
+    bool pullActive = false;
+    float pullDistance = 0.0f;
+    float refreshAnim = 0.0f;
     // Items to show, when the feed is filtered (Subscriptions' chips); applied to every page.
     std::function<bool(const innertube::Item&)> keep;
 };
