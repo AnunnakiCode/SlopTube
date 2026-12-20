@@ -30,9 +30,37 @@ Avatars::Avatars(innertube::Api& api, TaskQueue& tasks, std::filesystem::path ca
     load();
 }
 
+static std::string channelNameKey(std::string_view name) {
+    if (name.empty()) {
+        return {};
+    }
+    std::string k = "n:";
+    k.reserve(name.size() + 2);
+    for (char ch : name) {
+        k.push_back((ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') ? '_' : ch);
+    }
+    return k;
+}
+
 const std::string& Avatars::get(const Item& item) {
     static const std::string kNone;
     const bool byChannel = !item.channelId.empty();
+    if (byChannel) {
+        if (const auto it = m_urls.find(item.channelId); it != m_urls.end() && !it->second.empty()) {
+            return it->second;
+        }
+    }
+    const std::string nKey = channelNameKey(item.channel);
+    if (!nKey.empty()) {
+        if (const auto it = m_urls.find(nKey); it != m_urls.end() && !it->second.empty()) {
+            return it->second;
+        }
+    }
+    if (!item.id.empty()) {
+        if (const auto it = m_urls.find(item.id); it != m_urls.end() && !it->second.empty()) {
+            return it->second;
+        }
+    }
     if (!byChannel && item.kind != ItemKind::Video) {
         return kNone;
     }
