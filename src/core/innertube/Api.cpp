@@ -772,7 +772,7 @@ Result<Page> Api::liveSubscriptions(std::string_view youtubeCookies, bool /*forc
         workers.reserve(workerCount);
         for (std::size_t w = 0; w < workerCount; ++w) {
             workers.emplace_back([&] {
-                constexpr std::string_view kWebVersion = "2.20250122.04.00";
+                constexpr std::string_view kWebVersion = "2.20260708.00.00";
                 const std::string auth =
                     youtubeCookies.empty() ? std::string() : sapisidAuthorization(youtubeCookies);
                 while (true) {
@@ -1081,7 +1081,7 @@ Result<Page> Api::shorts(std::string_view youtubeCookies) {
 
     if (!youtubeCookies.empty()) {
         // 1) Official authenticated WEB seedless Shorts feed.
-        constexpr std::string_view kWebVersion = "2.20250122.04.00";
+        constexpr std::string_view kWebVersion = "2.20260708.00.00";
         auto body = openBody();
         body.beginObject("context")
             .beginObject("client")
@@ -1186,7 +1186,7 @@ Result<Page> Api::reelSequence(std::string_view token, std::string_view youtubeC
     Page page;
     bool loaded = false;
     if (!youtubeCookies.empty()) {
-        constexpr std::string_view kWebVersion = "2.20250122.04.00";
+        constexpr std::string_view kWebVersion = "2.20260708.00.00";
         auto body = openBody();
         body.beginObject("context")
             .beginObject("client")
@@ -1385,7 +1385,7 @@ Result<Channel> Api::channel(std::string_view channelId) {
 Result<Page> Api::channelTab(std::string_view channelId, ChannelTab tab,
                                std::string_view youtubeCookies) {
     if (!youtubeCookies.empty()) {
-        constexpr std::string_view kWebVersion = "2.20250122.04.00";
+        constexpr std::string_view kWebVersion = "2.20260708.00.00";
         constexpr std::array<std::string_view, 4> kWebTabParams{
             "EgZ2aWRlb3PyBgQKAjoA",
             "EgZzaG9ydHPyBgUKA5oBAA==",
@@ -1817,7 +1817,7 @@ Result<Page> Api::continuation(const Page& page, std::string_view youtubeCookies
     }
     if (page.source == Endpoint::ChannelTab) {
         if (!youtubeCookies.empty()) {
-            constexpr std::string_view kWebVersion = "2.20250122.04.00";
+            constexpr std::string_view kWebVersion = "2.20260708.00.00";
             auto body = openBody();
             body.beginObject("context")
                 .beginObject("client")
@@ -3211,7 +3211,7 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
 
         if (!youtubeCookies.empty()) {
             // Fallback 4: WEB client with cookies + SAPISIDHASH (same headers as channelTab) + sig/n decode.
-            constexpr std::string_view kWebVersion = "2.20250122.04.00";
+            constexpr std::string_view kWebVersion = "2.20260708.00.00";
             auto webBody = openBody();
             webBody.field("videoId", videoId)
                 .field("cpn", cpn)
