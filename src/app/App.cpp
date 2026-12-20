@@ -35,7 +35,7 @@ namespace {
 using innertube::Item;
 using innertube::ItemKind;
 
-constexpr std::size_t kWorkerThreads = 4;
+constexpr std::size_t kWorkerThreads = 8;
 constexpr std::size_t kThumbnailCapacity = 48;
 constexpr int kThumbnailDecodeWidth = 1280; // Source resolution of maxresdefault.jpg.
 constexpr std::string_view kWordmarkAccent = "Slop";
