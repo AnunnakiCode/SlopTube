@@ -1890,7 +1890,17 @@ void App::drawFeed(Frame& frame, std::shared_ptr<Feed> feed, ItemStyle style, Im
             if (feed->pullDistance >= threshold && !feed->loading) {
                 feed->refreshing = true;
                 feed->refreshAnim = 1.0f;
-                load(feed, feed->request);
+                if (m_tab == Tab::Home && m_homeChipIndex >= 0 &&
+                    static_cast<std::size_t>(m_homeChipIndex) < m_homeChips.size() &&
+                    !m_homeChips[static_cast<std::size_t>(m_homeChipIndex)].token.empty()) {
+                    const std::string token =
+                        m_homeChips[static_cast<std::size_t>(m_homeChipIndex)].token;
+                    load(feed, [this, token, cookies = m_youtubeCookies] {
+                        return m_api.homeChip(token, cookies);
+                    });
+                } else {
+                    load(feed, feed->request);
+                }
             }
             feed->pullActive = false;
         }
