@@ -685,6 +685,13 @@ void App::applyWatch(const std::string& videoId, innertube::Watch watch) {
     }
     m_avatars->remember(watch.channel.id, watch.channel.avatar);
     m_avatars->remember(videoId, watch.channel.avatar);
+    if (!watch.channel.name.empty() && !watch.channel.avatar.empty()) {
+        std::string nKey = "n:" + watch.channel.name;
+        for (char& ch : nKey) {
+            if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') ch = '_';
+        }
+        m_avatars->remember(nKey, watch.channel.avatar);
+    }
     m_watch.comments = std::make_shared<CommentList>();
     loadComments(m_watch.comments, watch.commentsToken);
     m_watch.info = std::move(watch);
@@ -1465,8 +1472,17 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
                 for (auto& post : result->posts) {
                     const bool exists = std::ranges::any_of(
                         m_posts->cards, [&](const PostCard& c) { return c.post.id == post.id; });
-                    if (!post.channelId.empty() && !post.avatar.empty()) {
-                        m_avatars->remember(post.channelId, post.avatar);
+                    if (!post.avatar.empty()) {
+                        if (!post.channelId.empty()) {
+                            m_avatars->remember(post.channelId, post.avatar);
+                        }
+                        if (!post.author.empty()) {
+                            std::string nKey = "n:" + post.author;
+                            for (char& ch : nKey) {
+                                if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') ch = '_';
+                            }
+                            m_avatars->remember(nKey, post.avatar);
+                        }
                     }
                     if (!exists) {
                         m_posts->cards.push_back(PostCard{.post = std::move(post)});
@@ -1488,8 +1504,17 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
                 }
             }
             for (const auto& item : result->items) {
-                if (!item.channelId.empty() && !item.avatar.empty()) {
-                    m_avatars->remember(item.channelId, item.avatar);
+                if (!item.avatar.empty()) {
+                    if (!item.channelId.empty()) {
+                        m_avatars->remember(item.channelId, item.avatar);
+                    }
+                    if (!item.channel.empty()) {
+                        std::string nKey = "n:" + item.channel;
+                        for (char& ch : nKey) {
+                            if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') ch = '_';
+                        }
+                        m_avatars->remember(nKey, item.avatar);
+                    }
                 }
             }
             if (append) {
