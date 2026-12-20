@@ -277,6 +277,13 @@ std::optional<Item> lockup(Element node) {
         json::forEachKey(node, "decoratedAvatarViewModel", [&](Element avatar) {
             item.avatar = firstThumbnail(avatar, "/avatar/avatarViewModel/image/sources");
         });
+        if (item.avatar.empty()) {
+            json::forEachKey(node, "avatarViewModel", [&](Element avatar) {
+                if (item.avatar.empty()) {
+                    item.avatar = firstThumbnail(avatar, "/image/sources");
+                }
+            });
+        }
         extractWatchProgress(node, item);
     }
     return item;
@@ -1325,6 +1332,8 @@ Page channelTab(Element root, std::optional<ChannelTab> tab) {
                                  node, "/continuationEndpoint/continuationCommand/token");
                              !tok.empty()) {
                              page.continuation = tok;
+                         } else if (const auto nested = continuationToken(node); !nested.empty()) {
+                             page.continuation = nested;
                          }
                      },
                      {"header", "chipBarViewModel"});
