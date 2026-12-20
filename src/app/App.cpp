@@ -1460,7 +1460,8 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
             }
             if (feed == m_tabFeeds[std::to_underlying(Tab::Home)]) {
                 std::erase_if(result->items, [](const innertube::Item& item) {
-                    return item.kind == innertube::ItemKind::Channel;
+                    return item.kind == innertube::ItemKind::Channel ||
+                           item.kind == innertube::ItemKind::Short;
                 });
                 if (!result->chips.empty()) {
                     m_homeChips = result->chips;
