@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <fstream>
 #include <filesystem>
 #include <format>
@@ -1424,7 +1425,8 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
     }
     feed->loading = true;
     feed->error.clear();
-    const bool append = feed->loaded && !feed->page.items.empty();
+    const bool wasRefreshing = feed->refreshing;
+    const bool append = !wasRefreshing && feed->loaded && !feed->page.items.empty();
     m_tasks.run([this, target = std::weak_ptr(feed), request = std::move(request), append] {
         auto result = request();
         m_tasks.post([this, target, append, result = std::move(result)]() mutable {
@@ -1432,8 +1434,13 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
             if (!feed) {
                 return;
             }
+            const bool finishedRefresh = feed->refreshing;
             feed->loading = false;
+            feed->refreshing = false;
             feed->loaded = true;
+            if (finishedRefresh) {
+                feed->scroller.setOffset(0.0f);
+            }
             if (!result) {
                 feed->error = std::move(result.error().message);
                 return;
@@ -1826,6 +1833,98 @@ void App::drawFeed(Frame& frame, std::shared_ptr<Feed> feed, ItemStyle style, Im
         frame, *feed, style, min, max, padded, [this, feed] { loadMore(feed); }, inserts, &menu,
         allowPreview ? &centered : nullptr);
     frame.preview = prevPtr;
+
+    // YouTube-style dark-mode pull-to-refresh (#181818 disc + white rotating arc/arrow).
+    if (allowPreview && feed->request) {
+        const float dt = std::clamp(frame.seconds, 0.0f, 0.05f);
+        const float threshold = frame.dp(56.0f);
+        const float maxPull = frame.dp(104.0f);
+        const bool atTop = feed->scroller.offset() <= 1.0f;
+        const bool draggingDown =
+            frame.touch.dragging() && frame.touch.startedIn(min, max) &&
+            frame.touch.position().y > frame.touch.start().y + frame.dp(4.0f);
+
+        if (atTop && draggingDown && !feed->refreshing) {
+            const float raw = frame.touch.position().y - frame.touch.start().y;
+            feed->pullDistance = maxPull * (1.0f - std::exp(-raw / (maxPull * 1.15f)));
+            feed->pullActive = true;
+            feed->refreshAnim = std::clamp(feed->pullDistance / threshold, 0.0f, 1.0f);
+            frame.animating = true;
+        } else if (feed->pullActive && !frame.touch.dragging()) {
+            if (feed->pullDistance >= threshold && !feed->loading) {
+                feed->refreshing = true;
+                feed->refreshAnim = 1.0f;
+                load(feed, feed->request);
+            }
+            feed->pullActive = false;
+        }
+
+        if (!feed->pullActive) {
+            if (feed->refreshing) {
+                feed->pullDistance += (threshold - feed->pullDistance) * std::min(1.0f, dt * 12.0f);
+                feed->refreshAnim = std::min(1.0f, feed->refreshAnim + dt * 8.0f);
+                frame.animating = true;
+            } else {
+                feed->pullDistance *= std::max(0.0f, 1.0f - dt * 14.0f);
+                if (feed->pullDistance < 0.5f) {
+                    feed->pullDistance = 0.0f;
+                }
+                feed->refreshAnim = std::max(0.0f, feed->refreshAnim - dt * 7.0f);
+                if (feed->refreshAnim > 0.01f) {
+                    frame.animating = true;
+                }
+            }
+        }
+
+        if (feed->refreshAnim > 0.01f || feed->refreshing) {
+            const float progress = std::clamp(feed->pullDistance / threshold, 0.0f, 1.0f);
+            const float scale = feed->refreshing
+                                    ? 1.0f
+                                    : std::clamp(feed->refreshAnim, 0.0f, 1.0f);
+            const float radius = frame.dp(20.0f) * scale;
+            const float cx = (min.x + max.x) * 0.5f;
+            const float cy = min.y + m_listTop + frame.dp(28.0f) * progress;
+            ImDrawList* dl = frame.canvas.list();
+
+            // Soft drop shadow + solid YouTube dark charcoal disc (#181818).
+            const int alpha = static_cast<int>(255.0f * std::min(1.0f, feed->refreshAnim * 1.15f));
+            const ImU32 shadowCol = IM_COL32(0, 0, 0, static_cast<int>(alpha * 0.45f));
+            const ImU32 discCol = IM_COL32(24, 24, 24, alpha);
+            const ImU32 arcCol = IM_COL32(255, 255, 255, alpha);
+
+            dl->AddCircleFilled({cx, cy + frame.dp(3.0f) * scale}, radius + frame.dp(2.0f) * scale,
+                                shadowCol, 32);
+            dl->AddCircleFilled({cx, cy}, radius, discCol, 32);
+
+            const float iconRadius = frame.dp(8.5f) * scale;
+            const float stroke = std::max(1.5f, frame.dp(2.2f) * scale);
+            constexpr float kTwoPi = 6.2831853f;
+            if (feed->refreshing) {
+                const float start = static_cast<float>(std::fmod(frame.time * 5.2, kTwoPi));
+                dl->PathArcTo({cx, cy}, iconRadius, start, start + 4.35f, 24);
+                dl->PathStroke(arcCol, stroke);
+            } else {
+                const float sweep = 0.7f + 4.0f * progress;
+                const float start = -1.5707963f + progress * 3.8f;
+                const float end = start + sweep;
+                dl->PathArcTo({cx, cy}, iconRadius, start, end, 24);
+                dl->PathStroke(arcCol, stroke);
+                // Small triangular arrowhead at leading tip of the arc while pulling.
+                const ImVec2 tip{cx + std::cos(end) * iconRadius, cy + std::sin(end) * iconRadius};
+                const float tangentX = -std::sin(end);
+                const float tangentY = std::cos(end);
+                const float normalX = std::cos(end);
+                const float normalY = std::sin(end);
+                const float head = frame.dp(3.6f) * scale;
+                const ImVec2 p1{tip.x + tangentX * head, tip.y + tangentY * head};
+                const ImVec2 p2{tip.x - tangentX * head * 0.45f + normalX * head * 0.85f,
+                                tip.y - tangentY * head * 0.45f + normalY * head * 0.85f};
+                const ImVec2 p3{tip.x - tangentX * head * 0.45f - normalX * head * 0.85f,
+                                tip.y - tangentY * head * 0.45f - normalY * head * 0.85f};
+                dl->AddTriangleFilled(p1, p2, p3, arcCol);
+            }
+        }
+    }
 
     if (toggleMute) {
         m_previewMuted = !m_previewMuted;
