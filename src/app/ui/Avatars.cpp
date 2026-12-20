@@ -13,9 +13,9 @@ using innertube::ItemKind;
 
 // A lookup is one or two small anonymous requests (~15 KB for the uploader, ~30 KB for the
 // avatar); three keep a screenful resolving quickly without starving thumbnails of workers.
-constexpr int kMaxInFlight = 3;
+constexpr int kMaxInFlight = 8;
 // Older requests are dropped: their rows have most likely scrolled away.
-constexpr std::size_t kMaxQueued = 24;
+constexpr std::size_t kMaxQueued = 64;
 // The cache file holds one "<key> <url>" line per lookup. Past this many lines it is rewritten
 // from the map (keeping the newest URL of each key), or started over when the map itself is
 // that large.
