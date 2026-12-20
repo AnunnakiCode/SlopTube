@@ -873,7 +873,7 @@ std::optional<std::size_t> drawList(Frame& frame, Feed& feed, ItemStyle style, I
     contentLayer.end({header.contentOffsetX, 0.0f}, header.contentAlpha);
     list->PopClipRect();
 
-    if (!feed.loading && !feed.page.continuation.empty() && offset + viewport * 2 >= content &&
+    if (!feed.loading && !feed.page.continuation.empty() && offset + viewport * 4 >= content &&
         nearEnd) {
         nearEnd();
     }
