@@ -1069,6 +1069,20 @@ Item webVideo(Element node) {
         .avatar = absoluteUrl(lastThumbnail(
             node, "/channelThumbnailSupportedRenderers/channelThumbnailWithLinkRenderer/thumbnail/thumbnails")),
     };
+    if (item.avatar.empty()) {
+        json::forEachKey(node, "decoratedAvatarViewModel", [&](Element avatar) {
+            if (item.avatar.empty()) {
+                item.avatar = absoluteUrl(firstThumbnail(avatar, "/avatar/avatarViewModel/image/sources"));
+            }
+        });
+    }
+    if (item.avatar.empty()) {
+        json::forEachKey(node, "avatarViewModel", [&](Element avatar) {
+            if (item.avatar.empty()) {
+                item.avatar = absoluteUrl(firstThumbnail(avatar, "/image/sources"));
+            }
+        });
+    }
     if (item.channel.empty()) {
         item.channel = text(node, "/ownerText");
     }
@@ -1104,6 +1118,20 @@ Item contextVideo(Element node) {
         .avatar = absoluteUrl(lastThumbnail(
             node, "/channelThumbnail/channelThumbnailWithLinkRenderer/thumbnail/thumbnails")),
     };
+    if (item.avatar.empty()) {
+        json::forEachKey(node, "decoratedAvatarViewModel", [&](Element avatar) {
+            if (item.avatar.empty()) {
+                item.avatar = absoluteUrl(firstThumbnail(avatar, "/avatar/avatarViewModel/image/sources"));
+            }
+        });
+    }
+    if (item.avatar.empty()) {
+        json::forEachKey(node, "avatarViewModel", [&](Element avatar) {
+            if (item.avatar.empty()) {
+                item.avatar = absoluteUrl(firstThumbnail(avatar, "/image/sources"));
+            }
+        });
+    }
     item.badge = text(node, "/lengthText");
     json::forEachKey(node, "thumbnailOverlayTimeStatusRenderer", [&](Element overlay) {
         if (json::string(overlay, "/style") == "LIVE") {
