@@ -53,8 +53,20 @@ void addClientHeaders(http::Request& req, std::string_view url) {
     } else if (url.find("c=TVHTML5") != std::string_view::npos ||
                url.find("c=TV_TIZEN") != std::string_view::npos) {
         req.headers.push_back(
-            "User-Agent: " + innertube::userAgent(innertube::ClientKind::Tv));
+            "User-Agent: Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1");
+        req.headers.push_back("Origin: https://www.youtube.com");
+        req.headers.push_back("Referer: https://www.youtube.com/");
     }
+}
+
+std::string queryParam(std::string_view url, std::string_view key) {
+    const auto pos = url.find(key);
+    if (pos == std::string_view::npos) {
+        return "none";
+    }
+    const auto start = pos + key.size();
+    const auto end = url.find('&', start);
+    return std::string(url.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start));
 }
 
 } // namespace
@@ -64,6 +76,12 @@ LiveSource::LiveSource(const http::Client& http, std::string url, std::int64_t f
     , m_url(std::move(url))
     , m_initial(first)
     , m_maxMisses(maxMisses) {
+    __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                        "live: init c=%s pot=%s n=%s first=%lld",
+                        queryParam(m_url, "&c=").c_str(),
+                        m_url.find("&pot=") != std::string::npos ? "Y" : "N",
+                        m_url.find("&n=") != std::string::npos ? "Y" : "N",
+                        static_cast<long long>(m_initial));
     if (m_initial >= 0) {
         m_nextConsume = m_initial;
         m_nextFetch = m_initial;
@@ -243,10 +261,9 @@ void LiveSource::fetchLoop(int workerId) {
             ++m_inFlight;
         }
 
-        const int maxMisses = (m_maxMisses == kLiveMaxMisses) ? 30 : m_maxMisses;
         int misses = 0;
         bool delivered = false;
-        while (!m_cancelled && misses < maxMisses) {
+        while (!m_cancelled && misses < m_maxMisses) {
             if (auto body = fetchSegment(seq, rn)) {
                 {
                     const std::scoped_lock lock(m_mutex);
@@ -258,16 +275,6 @@ void LiveSource::fetchLoop(int workerId) {
                 break;
             }
             ++misses;
-            if (m_maxMisses == kLiveMaxMisses && (misses == 5 || misses == 15)) {
-                const std::int64_t liveHead = headSequence();
-                if (liveHead > seq) {
-                    __android_log_print(ANDROID_LOG_INFO, kLogTag,
-                                        "live: resync edge %lld -> %lld",
-                                        static_cast<long long>(seq),
-                                        static_cast<long long>(liveHead));
-                    m_edge = liveHead;
-                }
-            }
             std::unique_lock lock(m_mutex);
             if (m_ended ||
                 m_changed.wait_for(lock, kRetryDelay, [&] { return m_cancelled.load(); })) {
