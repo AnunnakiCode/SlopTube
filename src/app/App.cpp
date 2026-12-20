@@ -1452,6 +1452,9 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
                 }
             }
             if (feed == m_tabFeeds[std::to_underlying(Tab::Home)]) {
+                std::erase_if(result->items, [](const innertube::Item& item) {
+                    return item.kind == innertube::ItemKind::Channel;
+                });
                 if (!result->chips.empty()) {
                     m_homeChips = result->chips;
                 }
@@ -1883,7 +1886,7 @@ void App::drawFeed(Frame& frame, std::shared_ptr<Feed> feed, ItemStyle style, Im
                                     : std::clamp(feed->refreshAnim, 0.0f, 1.0f);
             const float radius = frame.dp(20.0f) * scale;
             const float cx = (min.x + max.x) * 0.5f;
-            const float cy = min.y + m_listTop + frame.dp(28.0f) * progress;
+            const float cy = min.y + m_listTop + header.height + frame.dp(24.0f) * progress;
             ImDrawList* dl = frame.canvas.list();
 
             // Soft drop shadow + solid YouTube dark charcoal disc (#181818).
