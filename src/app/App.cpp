@@ -1465,6 +1465,9 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
                 for (auto& post : result->posts) {
                     const bool exists = std::ranges::any_of(
                         m_posts->cards, [&](const PostCard& c) { return c.post.id == post.id; });
+                    if (!post.channelId.empty() && !post.avatar.empty()) {
+                        m_avatars->remember(post.channelId, post.avatar);
+                    }
                     if (!exists) {
                         m_posts->cards.push_back(PostCard{.post = std::move(post)});
                     }
@@ -1482,6 +1485,11 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
                             out << item.id << '\n';
                         }
                     }
+                }
+            }
+            for (const auto& item : result->items) {
+                if (!item.channelId.empty() && !item.avatar.empty()) {
+                    m_avatars->remember(item.channelId, item.avatar);
                 }
             }
             if (append) {
