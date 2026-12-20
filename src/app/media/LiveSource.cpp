@@ -50,6 +50,10 @@ void addClientHeaders(http::Request& req, std::string_view url) {
     } else if (url.find("c=IOS") != std::string_view::npos) {
         req.headers.push_back(
             "User-Agent: " + innertube::userAgent(innertube::ClientKind::Ios));
+    } else if (url.find("c=TVHTML5") != std::string_view::npos ||
+               url.find("c=TV_TIZEN") != std::string_view::npos) {
+        req.headers.push_back(
+            "User-Agent: " + innertube::userAgent(innertube::ClientKind::Tv));
     }
 }
 
@@ -172,6 +176,11 @@ std::optional<std::string> LiveSource::fetchSegment(std::int64_t sequence,
     if (response && response->ok() && !response->body.empty()) {
         return std::move(response->body);
     }
+    __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                        "live: seg %lld miss status=%ld bytes=%zu",
+                        static_cast<long long>(sequence),
+                        response ? response->status : -1L,
+                        response ? response->body.size() : std::size_t{0});
     return std::nullopt;
 }
 
@@ -234,9 +243,10 @@ void LiveSource::fetchLoop(int workerId) {
             ++m_inFlight;
         }
 
+        const int maxMisses = (m_maxMisses == kLiveMaxMisses) ? 30 : m_maxMisses;
         int misses = 0;
         bool delivered = false;
-        while (!m_cancelled && misses < m_maxMisses) {
+        while (!m_cancelled && misses < maxMisses) {
             if (auto body = fetchSegment(seq, rn)) {
                 {
                     const std::scoped_lock lock(m_mutex);
@@ -248,6 +258,16 @@ void LiveSource::fetchLoop(int workerId) {
                 break;
             }
             ++misses;
+            if (m_maxMisses == kLiveMaxMisses && (misses == 5 || misses == 15)) {
+                const std::int64_t liveHead = headSequence();
+                if (liveHead > seq) {
+                    __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                                        "live: resync edge %lld -> %lld",
+                                        static_cast<long long>(seq),
+                                        static_cast<long long>(liveHead));
+                    m_edge = liveHead;
+                }
+            }
             std::unique_lock lock(m_mutex);
             if (m_ended ||
                 m_changed.wait_for(lock, kRetryDelay, [&] { return m_cancelled.load(); })) {
