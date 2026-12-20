@@ -5,6 +5,13 @@
 
 #include <fstream>
 
+#ifdef __ANDROID__
+#include <android/log.h>
+#define AV_LOG(...) __android_log_print(ANDROID_LOG_INFO, "SlopTubeAvatar", __VA_ARGS__)
+#else
+#define AV_LOG(...) ((void)0)
+#endif
+
 namespace sloptube::app {
 namespace {
 
@@ -67,8 +74,11 @@ const std::string& Avatars::get(const Item& item) {
     const std::string& key = byChannel ? item.channelId : item.id;
     const auto [found, inserted] = m_urls.try_emplace(key);
     if (inserted) {
+        AV_LOG("queue ch=%s cid=%s id=%s",
+               item.channel.c_str(), item.channelId.c_str(), item.id.c_str());
         m_queue.push_back({.key = key, .channelId = item.channelId});
         if (m_queue.size() > kMaxQueued) {
+            AV_LOG("drop key=%s", m_queue.front().key.c_str());
             m_urls.erase(m_queue.front().key); // Forget it so it can be requested again later.
             m_queue.pop_front();
         }
@@ -94,12 +104,18 @@ void Avatars::pump() {
         m_queue.pop_back();
         ++m_inFlight;
         m_tasks.run([this, lookup = std::move(lookup), alive = std::weak_ptr(m_alive)]() mutable {
-            if (lookup.channelId.empty()) {
+            const bool hadCid = !lookup.channelId.empty();
+            if (!hadCid) {
                 lookup.channelId = m_api.videoChannel(lookup.key).value_or("");
             }
             auto url = lookup.channelId.empty()
                            ? std::string()
                            : m_api.channelAvatar(lookup.channelId).value_or("");
+            AV_LOG("res key=%s hadCid=%s cid=%s ok=%s",
+                   lookup.key.c_str(),
+                   hadCid ? "Y" : "N",
+                   lookup.channelId.c_str(),
+                   url.empty() ? "NO" : "YES");
             m_tasks.post([this, alive, lookup = std::move(lookup), url = std::move(url)] {
                 if (alive.expired()) {
                     return;
