@@ -79,11 +79,14 @@ std::string queryParam(std::string_view url, std::string_view key) {
 
 } // namespace
 
-LiveSource::LiveSource(const http::Client& http, std::string url, std::int64_t first, int maxMisses)
+LiveSource::LiveSource(const http::Client& http, std::string url, std::int64_t first, int maxMisses,
+                       UrlRefresher refresher)
     : m_http(http)
     , m_url(std::move(url))
     , m_initial(first)
-    , m_maxMisses(maxMisses) {
+    , m_maxMisses(maxMisses)
+    , m_refresher(std::move(refresher))
+    , m_urlUpdatedAt(std::chrono::steady_clock::now()) {
     __android_log_print(ANDROID_LOG_INFO, kLogTag,
                         "live: init c=%s pot=%s n=%s first=%lld",
                         queryParam(m_url, "&c=").c_str(),
@@ -162,9 +165,52 @@ bool LiveSource::ended() const {
     return m_ended && (!m_initialized || !m_ready.contains(m_nextConsume));
 }
 
+std::string LiveSource::urlCopy() const {
+    const std::scoped_lock lock(m_mutex);
+    return m_url;
+}
+
+bool LiveSource::maybeRefreshUrl(bool force403) {
+    if (!m_refresher || m_maxMisses != kLiveMaxMisses || m_cancelled) {
+        return false;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point lastUpdated;
+    {
+        const std::scoped_lock lock(m_mutex);
+        lastUpdated = m_urlUpdatedAt;
+    }
+    const auto age = now - lastUpdated;
+    if (!force403 && age < 20s) {
+        return false;
+    }
+    if (force403 && age < 3s) {
+        return false;
+    }
+    bool expected = false;
+    if (!m_refreshing.compare_exchange_strong(expected, true)) {
+        return false;
+    }
+    std::string fresh = m_refresher();
+    bool updated = false;
+    if (!fresh.empty() && !m_cancelled) {
+        const std::scoped_lock lock(m_mutex);
+        m_url = std::move(fresh);
+        m_urlUpdatedAt = std::chrono::steady_clock::now();
+        updated = true;
+    }
+    m_refreshing = false;
+    if (updated) {
+        __android_log_print(ANDROID_LOG_INFO, kLogTag, "live: url refreshed (%s)",
+                            force403 ? "403" : "preventive");
+    }
+    return updated;
+}
+
 std::int64_t LiveSource::headSequence() const {
     // Without a sequence number the server sends the newest segment.
-    std::string url = m_url;
+    const std::string base = urlCopy();
+    std::string url = base;
     if (url.find("&rn=") == std::string::npos) {
         url += "&rn=0";
     }
@@ -174,7 +220,7 @@ std::int64_t LiveSource::headSequence() const {
         .body = {'x', '\0'},
         .cancelled = &m_cancelled,
     };
-    addClientHeaders(req, m_url);
+    addClientHeaders(req, base);
     auto response = m_http.send(req);
     if (!response || !response->ok()) {
         return -1;
@@ -183,8 +229,10 @@ std::int64_t LiveSource::headSequence() const {
 }
 
 std::optional<std::string> LiveSource::fetchSegment(std::int64_t sequence,
-                                                    std::int64_t requestNumber) const {
-    std::string url = m_url;
+                                                    std::int64_t requestNumber,
+                                                    long* statusOut) const {
+    const std::string base = urlCopy();
+    std::string url = base;
     url += kSequenceParameter;
     url += std::to_string(sequence);
     if (url.find("&rn=") == std::string::npos) {
@@ -197,15 +245,19 @@ std::optional<std::string> LiveSource::fetchSegment(std::int64_t sequence,
         .body = {'x', '\0'},
         .cancelled = &m_cancelled,
     };
-    addClientHeaders(req, m_url);
+    addClientHeaders(req, base);
     auto response = m_http.send(req);
+    const long status = response ? response->status : -1L;
+    if (statusOut) {
+        *statusOut = status;
+    }
     if (response && response->ok() && !response->body.empty()) {
         return std::move(response->body);
     }
     __android_log_print(ANDROID_LOG_WARN, kLogTag,
                         "live: seg %lld miss status=%ld bytes=%zu",
                         static_cast<long long>(sequence),
-                        response ? response->status : -1L,
+                        status,
                         response ? response->body.size() : std::size_t{0});
     return std::nullopt;
 }
@@ -269,10 +321,13 @@ void LiveSource::fetchLoop(int workerId) {
             ++m_inFlight;
         }
 
+        maybeRefreshUrl(false);
+
         int misses = 0;
         bool delivered = false;
         while (!m_cancelled && misses < m_maxMisses) {
-            if (auto body = fetchSegment(seq, rn)) {
+            long status = 0;
+            if (auto body = fetchSegment(seq, rn, &status)) {
                 {
                     const std::scoped_lock lock(m_mutex);
                     m_ready.emplace(seq, std::move(*body));
@@ -281,6 +336,10 @@ void LiveSource::fetchLoop(int workerId) {
                 m_changed.notify_all();
                 delivered = true;
                 break;
+            }
+            if (status == 403 && maybeRefreshUrl(true)) {
+                rn = m_requestNumber++;
+                continue;
             }
             ++misses;
             std::unique_lock lock(m_mutex);
