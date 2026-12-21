@@ -8,6 +8,7 @@
 #include <media/NdkImageReader.h>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -126,6 +127,11 @@ public:
     void setPoTokenRefresher(SabrSource::PoTokenRefresher refresher) {
         m_poTokenRefresher = std::move(refresher);
     }
+    using LiveRefresher = std::function<std::optional<innertube::Player>(std::string_view videoId)>;
+    void setLiveRefresher(LiveRefresher refresher) {
+        const std::scoped_lock lock(m_liveRefreshMutex);
+        m_liveRefresher = std::move(refresher);
+    }
 
 private:
     struct Input;
@@ -147,6 +153,11 @@ private:
 
     const http::Client& m_http;
     SabrSource::PoTokenRefresher m_poTokenRefresher;
+    std::mutex m_liveRefreshMutex;
+    LiveRefresher m_liveRefresher;
+    std::string m_liveRefreshVideoId;
+    std::chrono::steady_clock::time_point m_liveRefreshAt{};
+    innertube::Player m_liveRefreshPlayer;
     std::function<void()> m_onFrame;
     NetworkStats m_network; // Outlives sessions so Auto benefits from earlier measurements.
 

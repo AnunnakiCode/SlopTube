@@ -1075,9 +1075,54 @@ std::unique_ptr<Player::Input> Player::openInput(const innertube::Format& format
                                                  std::int64_t startMs) {
     std::unique_ptr<Input> input;
     if (format.segmented()) {
+        LiveSource::UrlRefresher urlRefresher;
+        if (!seeking && !session.info.details.id.empty()) {
+            const std::string vid = session.info.details.id;
+            const int itag = format.itag;
+            urlRefresher = [this, vid, itag]() -> std::string {
+                LiveRefresher fn;
+                {
+                    const std::scoped_lock lock(m_liveRefreshMutex);
+                    fn = m_liveRefresher;
+                }
+                if (!fn) {
+                    return {};
+                }
+                const auto now = std::chrono::steady_clock::now();
+                {
+                    const std::scoped_lock lock(m_liveRefreshMutex);
+                    if (m_liveRefreshVideoId == vid && (now - m_liveRefreshAt) < std::chrono::seconds(12)) {
+                        for (const auto& f : m_liveRefreshPlayer.formats) {
+                            if (f.itag == itag && !f.url.empty()) {
+                                return f.url;
+                            }
+                        }
+                    }
+                }
+                auto fresh = fn(vid);
+                if (!fresh) {
+                    return {};
+                }
+                std::string matched;
+                for (const auto& f : fresh->formats) {
+                    if (f.itag == itag && !f.url.empty()) {
+                        matched = f.url;
+                        break;
+                    }
+                }
+                {
+                    const std::scoped_lock lock(m_liveRefreshMutex);
+                    m_liveRefreshVideoId = vid;
+                    m_liveRefreshAt = std::chrono::steady_clock::now();
+                    m_liveRefreshPlayer = std::move(*fresh);
+                }
+                return matched;
+            };
+        }
         input = std::make_unique<Input>(
             session, std::make_unique<LiveSource>(m_http, format.url, firstSegment,
-                                                  seeking ? kLiveSeekMisses : kLiveMaxMisses));
+                                                  seeking ? kLiveSeekMisses : kLiveMaxMisses,
+                                                  std::move(urlRefresher)));
     } else if (format.sabr) {
         input = std::make_unique<Input>(
             session, std::make_unique<SabrSource>(m_http, session.info, format, startMs,
