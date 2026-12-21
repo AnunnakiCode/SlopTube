@@ -1000,6 +1000,14 @@ void App::beginPlayback(innertube::Player player) {
         }
     }
 
+    m_player.setLiveRefresher(
+        [this, cookies = m_youtubeCookies](std::string_view vid) -> std::optional<innertube::Player> {
+            auto res = m_api.player(vid, cookies);
+            if (!res) {
+                return std::nullopt;
+            }
+            return std::move(*res);
+        });
     m_player.open(std::move(player), screenLines());
     if (m_player.qualities().empty()) {
         m_watch.error = tr(Text::PlaybackFailed);
