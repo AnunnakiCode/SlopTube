@@ -4,7 +4,9 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <chrono>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -38,9 +40,11 @@ struct Segment {
 // segments ahead of the one being demuxed.
 class LiveSource : public Source {
 public:
+    using UrlRefresher = std::function<std::string()>;
+
     // Starts at segment `first`, or a few segments behind the live edge when it is negative.
     LiveSource(const http::Client& http, std::string url, std::int64_t first,
-               int maxMisses = kLiveMaxMisses);
+               int maxMisses = kLiveMaxMisses, UrlRefresher refresher = {});
     ~LiveSource() override;
 
     LiveSource(const LiveSource&) = delete;
@@ -65,12 +69,18 @@ private:
     // The live edge's sequence number, or -1.
     [[nodiscard]] std::int64_t headSequence() const;
     [[nodiscard]] std::optional<std::string> fetchSegment(std::int64_t sequence,
-                                                          std::int64_t requestNumber) const;
+                                                          std::int64_t requestNumber,
+                                                          long* statusOut = nullptr) const;
+    [[nodiscard]] std::string urlCopy() const;
+    bool maybeRefreshUrl(bool force403);
 
     const http::Client& m_http;
     std::string m_url;
     std::int64_t m_initial;
     int m_maxMisses;
+    UrlRefresher m_refresher;
+    std::chrono::steady_clock::time_point m_urlUpdatedAt;
+    std::atomic<bool> m_refreshing = false;
 
     mutable std::mutex m_mutex;
     std::condition_variable m_changed;
