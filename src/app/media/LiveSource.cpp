@@ -56,6 +56,14 @@ void addClientHeaders(http::Request& req, std::string_view url) {
             "User-Agent: Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1");
         req.headers.push_back("Origin: https://www.youtube.com");
         req.headers.push_back("Referer: https://www.youtube.com/");
+    } else if (url.find("c=MWEB") != std::string_view::npos) {
+        req.headers.push_back(
+            "User-Agent: " + innertube::userAgent(innertube::ClientKind::Mweb));
+        req.headers.push_back("Origin: https://m.youtube.com");
+        req.headers.push_back("Referer: https://m.youtube.com/");
+    } else if (url.find("c=WEB") != std::string_view::npos) {
+        req.headers.push_back("Origin: https://www.youtube.com");
+        req.headers.push_back("Referer: https://www.youtube.com/");
     }
 }
 
