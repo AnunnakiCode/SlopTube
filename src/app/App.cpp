@@ -2516,9 +2516,13 @@ void App::drawWatch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     if (!covered) {
         if (m_settings.ambientMode && theme::isDark && m_videoSurface != nullptr &&
             m_videoSurface->hasFrame()) {
-            const float ambientHeight = std::min(max.y - belowVideo.y, videoHeight * 1.15f);
+            if (m_insets.top > 0.0f) {
+                m_videoSurface->drawAmbient(list, {min.x, min.y - m_insets.top},
+                                            {max.x, min.y}, true);
+            }
+            const float ambientHeight = std::min(max.y - belowVideo.y, videoHeight * 1.25f);
             m_videoSurface->drawAmbient(list, belowVideo,
-                                        {max.x, belowVideo.y + ambientHeight});
+                                        {max.x, belowVideo.y + ambientHeight}, false);
         }
         ListHeader header{
             .height = m_watch.headerHeight,
@@ -3158,24 +3162,25 @@ std::optional<std::size_t> App::drawMenu(Frame& frame, ImVec2 min, ImVec2 max,
     // A title row, then the rows, scrolling when they do not fit.
     const float gutter = c.dp(theme::kGutter);
     const float rowHeight = c.dp(kRowHeight);
-    const float handlePad = bottomSheet ? c.dp(18.0f) : 0.0f;
-    const float bottomPad = bottomSheet ? (c.dp(10.0f) + m_insets.bottom) : 0.0f;
+    const float sideMargin = bottomSheet ? c.dp(10.0f) : gutter;
+    const float bottomMargin = bottomSheet ? c.dp(10.0f) : 0.0f;
+    const float handlePad = bottomSheet ? c.dp(16.0f) : 0.0f;
+    const float bottomPad = bottomSheet ? c.dp(8.0f) : 0.0f;
     const float content = rowHeight * static_cast<float>(rows.size());
-    const float maxHeight = max.y - min.y - (bottomSheet ? c.dp(12.0f) : gutter);
-    const float height = std::min(handlePad + rowHeight + content + bottomPad, maxHeight + m_insets.bottom);
-    const float width = bottomSheet ? std::min(c.dp(520.0f), max.x - min.x - gutter)
+    const float maxHeight = max.y - min.y - (bottomSheet ? (bottomMargin + c.dp(12.0f)) : gutter);
+    const float height = std::min(handlePad + rowHeight + content + bottomPad, maxHeight);
+    const float width = bottomSheet ? std::min(c.dp(520.0f), max.x - min.x - sideMargin * 2.0f)
                                     : std::min(c.dp(kWidth), max.x - min.x - gutter * 2);
     const ImVec2 panelMin{
         (min.x + max.x - width) * 0.5f,
-        bottomSheet ? (max.y + m_insets.bottom - height) : (min.y + max.y - height) * 0.5f};
+        bottomSheet ? (max.y - bottomMargin - height) : (min.y + max.y - height) * 0.5f};
     const ImVec2 panelMax{panelMin.x + width, panelMin.y + height};
     if (bottomSheet) {
-        c.list()->AddRectFilled(panelMin, panelMax, theme::kSurfaceRaised, c.dp(18.0f),
-                                ImDrawFlags_RoundCornersTop);
+        c.list()->AddRectFilled(panelMin, panelMax, theme::kSurfaceRaised, c.dp(18.0f));
         const float handleW = c.dp(36.0f);
         const float handleH = c.dp(4.0f);
         const float cx = (panelMin.x + panelMax.x) * 0.5f;
-        const float cy = panelMin.y + c.dp(10.0f);
+        const float cy = panelMin.y + c.dp(9.0f);
         c.list()->AddRectFilled({cx - handleW * 0.5f, cy - handleH * 0.5f},
                                 {cx + handleW * 0.5f, cy + handleH * 0.5f},
                                 theme::kTrack, handleH * 0.5f);
