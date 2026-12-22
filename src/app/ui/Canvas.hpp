@@ -58,6 +58,9 @@ enum class Icon : std::uint8_t {
     ChevronUp,      // ^ Opens the Mix/playlist queue sheet.
     Repeat,         // Loop toggle in queue sheet.
     RepeatOne,      // Repeat current track in queue sheet.
+    Speed,          // Speedometer gauge: playback speed.
+    StableVolume,   // Sound wave bars in a circle: stable volume.
+    AmbientMode,    // Screen with glow rays: ambient mode.
     DragHandle,     // = Row handle in queue sheet.
     Equalizer,      // Playing indicator bars on active queue thumbnail.
 };

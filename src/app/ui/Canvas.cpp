@@ -363,6 +363,39 @@ void Canvas::icon(Icon icon, ImVec2 c, float sizeDp, ImU32 color) const {
             m_list->AddLine(p(-1.8f, -1.6f), p(0, -3), color, stroke);
         }
         break;
+    case Icon::Speed: {
+        // Minimal speedometer circle with ticks and needle.
+        m_list->AddCircle(p(0, 0), unit * 8.5f, color, 0, stroke);
+        m_list->AddLine(p(0, -8.5f), p(0, -6.0f), color, stroke);
+        m_list->AddLine(p(-6.0f, -6.0f), p(-4.2f, -4.2f), color, stroke);
+        m_list->AddLine(p(6.0f, -6.0f), p(4.2f, -4.2f), color, stroke);
+        m_list->AddLine(p(-8.5f, 0), p(-6.0f, 0), color, stroke);
+        m_list->AddLine(p(8.5f, 0), p(6.0f, 0), color, stroke);
+        m_list->AddLine(p(0, 0.5f), p(4.5f, -4.0f), color, stroke);
+        m_list->AddCircleFilled(p(0, 0.5f), unit * 1.6f, color);
+        break;
+    }
+    case Icon::StableVolume: {
+        // Circle containing 5 crisp vertical audio-wave bars.
+        m_list->AddCircle(p(0, 0), unit * 8.5f, color, 0, stroke);
+        m_list->AddLine(p(-5.0f, -1.8f), p(-5.0f, 1.8f), color, stroke);
+        m_list->AddLine(p(-2.5f, -4.2f), p(-2.5f, 4.2f), color, stroke);
+        m_list->AddLine(p(0.0f, -5.8f), p(0.0f, 5.8f), color, stroke);
+        m_list->AddLine(p(2.5f, -4.2f), p(2.5f, 4.2f), color, stroke);
+        m_list->AddLine(p(5.0f, -1.8f), p(5.0f, 1.8f), color, stroke);
+        break;
+    }
+    case Icon::AmbientMode: {
+        // TV/screen outline with subtle glow rays above and below.
+        m_list->AddRect(p(-7.5f, -4.2f), p(7.5f, 4.2f), color, unit * 1.8f, stroke);
+        m_list->AddLine(p(0.0f, -9.2f), p(0.0f, -6.6f), color, stroke);
+        m_list->AddLine(p(-5.2f, -8.4f), p(-3.9f, -6.4f), color, stroke);
+        m_list->AddLine(p(5.2f, -8.4f), p(3.9f, -6.4f), color, stroke);
+        m_list->AddLine(p(0.0f, 6.6f), p(0.0f, 9.2f), color, stroke);
+        m_list->AddLine(p(-5.2f, 8.4f), p(-3.9f, 6.4f), color, stroke);
+        m_list->AddLine(p(5.2f, 8.4f), p(3.9f, 6.4f), color, stroke);
+        break;
+    }
     }
     case Icon::DragHandle:
         m_list->AddLine(p(-7, -2.5f), p(7, -2.5f), color, stroke);
