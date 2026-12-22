@@ -68,6 +68,8 @@ public:
     // live streams always play at 1.
     void setSpeed(float speed);
     void setMuted(bool muted);
+    void setStableVolume(bool enabled);
+    [[nodiscard]] bool stableVolume() const { return m_stableVolume.load(std::memory_order_relaxed); }
     [[nodiscard]] bool muted() const { return m_muted.load(std::memory_order_relaxed); }
 
     [[nodiscard]] float speed() const { return m_speed; }
@@ -166,6 +168,7 @@ private:
 
     std::atomic<float> m_speed = 1;
     std::atomic<bool> m_muted = false;
+    std::atomic<bool> m_stableVolume = false;
     std::string m_preferredAudioId;
     std::atomic<bool> m_videoHidden = false;
     std::atomic<bool> m_repaint = false; // Show the next frame at once: the picture is stale.

@@ -13,6 +13,7 @@
 #include <media/NdkMediaExtractor.h>
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -161,6 +162,7 @@ public:
 
     // Called while the stream is stopped, so the callback is not running.
     void setMuted(bool muted) { m_muted.store(muted, std::memory_order_relaxed); }
+    void setStableVolume(bool enabled) { m_stableVolume.store(enabled, std::memory_order_relaxed); }
 
     void resetClock() {
         m_consumedFrames = 0;
@@ -181,11 +183,41 @@ private:
                 self.m_stretch.render(static_cast<std::int16_t*>(audioData),
                                       static_cast<std::size_t>(frames), self.m_speed, self.m_read);
         });
+        const std::size_t sampleCount =
+            static_cast<std::size_t>(frames) * static_cast<std::size_t>(self.m_channels);
+        auto* samples = static_cast<std::int16_t*>(audioData);
         if (!rendered || self.m_muted.load(std::memory_order_relaxed)) {
-            std::fill_n(static_cast<std::int16_t*>(audioData),
-                        static_cast<std::size_t>(frames) *
-                            static_cast<std::size_t>(self.m_channels),
-                        std::int16_t{0});
+            std::fill_n(samples, sampleCount, std::int16_t{0});
+        } else if (self.m_stableVolume.load(std::memory_order_relaxed) && sampleCount > 0) {
+            // Smooth real-time AGC + soft limiter: lifts quiet voices (up to ~+8 dB) and tames peaks.
+            double sumSq = 0.0;
+            for (std::size_t i = 0; i < sampleCount; ++i) {
+                const double s = static_cast<double>(samples[i]) * (1.0 / 32768.0);
+                sumSq += s * s;
+            }
+            const double rms = std::sqrt(sumSq / static_cast<double>(sampleCount));
+            double targetGain = self.m_stableGain;
+            if (rms > 0.008) {
+                targetGain = std::clamp(0.20 / rms, 0.35, 2.5);
+            } else {
+                targetGain = 1.0;
+            }
+            const double alpha = targetGain < self.m_stableGain ? 0.12 : 0.025;
+            self.m_stableGain += alpha * (targetGain - self.m_stableGain);
+            const float gain = static_cast<float>(self.m_stableGain);
+            for (std::size_t i = 0; i < sampleCount; ++i) {
+                float v = static_cast<float>(samples[i]) * gain;
+                constexpr float kKnee = 27852.0f; // 0.85 * 32768
+                constexpr float kHead = 32767.0f - kKnee;
+                if (v > kKnee) {
+                    const float excess = (v - kKnee) / kHead;
+                    v = kKnee + kHead * (excess / (1.0f + excess));
+                } else if (v < -kKnee) {
+                    const float excess = (-v - kKnee) / kHead;
+                    v = -(kKnee + kHead * (excess / (1.0f + excess)));
+                }
+                samples[i] = static_cast<std::int16_t>(std::clamp(v, -32767.0f, 32767.0f));
+            }
         }
         self.m_consumedFrames = std::llround(self.m_mediaFrames);
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
@@ -197,6 +229,8 @@ private:
     TimeStretch::Read m_read;
     std::atomic<float> m_speed = 1;
     std::atomic<bool> m_muted = false;
+    std::atomic<bool> m_stableVolume = false;
+    double m_stableGain = 1.0;
     double m_mediaFrames = 0; // Input frames played, owned by the callback.
     std::atomic<std::int64_t> m_consumedFrames = 0;
     std::int32_t m_sampleRate = 0;
@@ -751,6 +785,7 @@ bool Player::promote(std::string_view videoId) {
     m_session = std::move(m_standby);
     m_session->audio.setSpeed(m_session->info.details.live ? 1 : m_speed.load());
     m_session->audio.setMuted(m_muted.load(std::memory_order_relaxed));
+    m_session->audio.setStableVolume(m_stableVolume.load(std::memory_order_relaxed));
     m_session->setStandby(false);
     m_session->paused = false;
     m_failed = false;
@@ -852,11 +887,19 @@ void Player::setMuted(bool muted) {
     }
 }
 
+void Player::setStableVolume(bool enabled) {
+    m_stableVolume.store(enabled, std::memory_order_relaxed);
+    if (m_session) {
+        m_session->audio.setStableVolume(enabled);
+    }
+}
+
 void Player::setSpeed(float speed) {
     m_speed = speed;
     if (m_session) {
         m_session->audio.setSpeed(m_session->info.details.live ? 1 : speed);
         m_session->audio.setMuted(m_muted.load(std::memory_order_relaxed));
+        m_session->audio.setStableVolume(m_stableVolume.load(std::memory_order_relaxed));
     }
 }
 
