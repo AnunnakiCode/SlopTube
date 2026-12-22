@@ -891,24 +891,21 @@ void App::startPlayback(const std::string& videoId) {
         return;
     }
 
-    m_tasks.run([this, id = videoId, cookies = m_youtubeCookies] {
+    m_tasks.run([this, id = videoId, cookies = m_youtubeCookies,
+                 signedIn = m_session.signedIn()] {
         auto player = m_api.player(id, cookies);
-
-        if (player && (!cookies.empty() || m_session.signedIn())) {
-            if (auto tracking = m_api.playbackTracking(id, player->cpn, cookies)) {
-                player->playbackTrackingUrl = std::move(tracking->playbackTrackingUrl);
-                player->watchtimeTrackingUrl = std::move(tracking->watchtimeTrackingUrl);
-                __android_log_print(ANDROID_LOG_INFO, "SlopTubeTracking",
-                                    "Using authenticated (%s) tracking URLs",
-                                    cookies.empty() ? "TV" : "MWEB+Cookies");
-            } else {
-                __android_log_print(ANDROID_LOG_ERROR, "SlopTubeTracking",
-                                    "Authenticated tracking URLs failed: %s",
-                                    tracking.error().message.c_str());
-            }
+        const bool needAuthTracking = player && (!cookies.empty() || signedIn);
+        std::string cpn;
+        if (needAuthTracking) {
+            cpn = player->cpn;
+            // Clear fallback URLs so the first ping waits for the authenticated ones
+            // fetched in parallel below (without blocking video startup).
+            player->playbackTrackingUrl.clear();
+            player->watchtimeTrackingUrl.clear();
         }
 
-        m_tasks.post([this, id, player = std::move(player)] {
+        m_tasks.post([this, id, needAuthTracking, cpn, cookies,
+                      player = std::move(player)] {
             if (m_watch.item.id != id) {
                 return;
             }
@@ -919,6 +916,30 @@ void App::startPlayback(const std::string& videoId) {
             }
 
             beginPlayback(std::move(*player));
+
+            if (needAuthTracking) {
+                const std::uint64_t generation = m_trackingGeneration;
+                m_tasks.run([this, id, generation, cpn, cookies] {
+                    auto tracking = m_api.playbackTracking(id, cpn, cookies);
+                    m_tasks.post([this, id, generation, tracking = std::move(tracking)] {
+                        if (m_watch.item.id != id || generation != m_trackingGeneration) {
+                            return;
+                        }
+                        if (tracking) {
+                            m_playbackTrackingUrl = std::move(tracking->playbackTrackingUrl);
+                            m_watchtimeTrackingUrl = std::move(tracking->watchtimeTrackingUrl);
+                            m_lastTrackingAt = 0.0;
+                            __android_log_print(ANDROID_LOG_INFO, "SlopTubeTracking",
+                                                "Using authenticated (%s) tracking URLs (async)",
+                                                m_youtubeCookies.empty() ? "TV" : "MWEB+Cookies");
+                        } else {
+                            __android_log_print(ANDROID_LOG_ERROR, "SlopTubeTracking",
+                                                "Authenticated tracking URLs failed: %s",
+                                                tracking.error().message.c_str());
+                        }
+                    });
+                });
+            }
         });
     });
 }
