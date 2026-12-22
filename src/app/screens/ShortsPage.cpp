@@ -49,9 +49,9 @@ constexpr float kBurstStroke = 3;      // dp
 constexpr std::size_t kBurstRays = 8;
 // Shorts around the current one whose responses and posters are fetched ahead; the next one is
 // also preloaded on the player's standby session.
-constexpr std::size_t kPrefetchNext = 3;
-constexpr std::size_t kPrefetchPrevious = 1;
-constexpr std::size_t kPrefetchedShorts = 6; // Responses kept, oldest dropped first.
+constexpr std::size_t kPrefetchNext = 4;
+constexpr std::size_t kPrefetchPrevious = 2;
+constexpr std::size_t kPrefetchedShorts = 12; // Responses kept, oldest dropped first.
 // Largest zoom a short is cropped by to fill the page, as in the official app: a 9:16 video on a
 // 20:9 screen needs about 1.1.
 constexpr float kShortFillLimit = 1.3f;
@@ -87,9 +87,8 @@ void App::playShort(const innertube::Item& item) {
     std::optional<innertube::Watch> watch;
     std::optional<innertube::Player> player;
     if (found != prefetched.end()) {
-        watch = std::move(found->watch);
-        player = std::move(found->player);
-        prefetched.erase(found);
+        watch = found->watch;
+        player = found->player;
     }
     if (watch) {
         applyWatch(item.id, std::move(*watch));
@@ -124,8 +123,8 @@ void App::prefetchShorts(std::span<const innertube::Item> items, std::size_t ind
             prefetched.erase(prefetched.begin());
         }
         prefetched.push_back({.id = item.id, .watch = {}, .player = {}});
-        m_tasks.run([this, id = item.id] {
-            auto player = m_api.player(id);
+        m_tasks.run([this, id = item.id, cookies = m_youtubeCookies] {
+            auto player = m_api.player(id, cookies);
             m_tasks.post([this, id, player = std::move(player)]() mutable {
                 auto& entries = m_shorts.prefetched;
                 const auto found = std::ranges::find(entries, id, &ShortsState::Prefetched::id);
