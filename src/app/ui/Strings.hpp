@@ -118,6 +118,7 @@ enum class Text : std::uint8_t {
     Cancel,
     PlayNow,
     PlaybackSpeed,
+    StableVolume,
     NormalSpeed,
     LiveChat,
     LiveChatUnavailable,
