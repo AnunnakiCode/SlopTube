@@ -207,6 +207,8 @@ App::App(android_app* native)
         return mintPoToken(force ? "!force:" : "", videoId).second;
     };
     m_player.setPoTokenRefresher(sabrPotRefresher);
+    m_player.setStableVolume(m_settings.stableVolume);
+    m_previewPlayer.setStableVolume(m_settings.stableVolume);
     m_previewPlayer.setPoTokenRefresher(sabrPotRefresher);
     m_api.setJsCipherDecoder([](std::string_view playerUrl, std::string_view playerJs,
                                 std::string_view paramType, std::string_view value) {
@@ -2995,12 +2997,23 @@ void App::drawPlayerMenu(Frame& frame, ImVec2 min, ImVec2 max) {
                 {std::string(tr(Text::PlaybackSpeed)) + " · " + speedLabel(m_speed), false, true});
             targets.push_back(PlayerMenu::Speed);
         }
+        rows.push_back({std::string(tr(Text::StableVolume)), m_settings.stableVolume, false, true});
+        targets.push_back(PlayerMenu::StableVolume);
         if (const auto tapped = drawMenu(frame, min, max, tr(Text::Settings), rows)) {
-            m_watch.menu = targets[*tapped];
-            m_watch.menuScroller.reset();
+            if (targets[*tapped] == PlayerMenu::StableVolume) {
+                m_settings.stableVolume = !m_settings.stableVolume;
+                m_player.setStableVolume(m_settings.stableVolume);
+                m_previewPlayer.setStableVolume(m_settings.stableVolume);
+                m_settings.save(m_platform.dataDirectory() / kSettingsFile);
+            } else {
+                m_watch.menu = targets[*tapped];
+                m_watch.menuScroller.reset();
+            }
         }
         break;
     }
+    case PlayerMenu::StableVolume:
+        break;
     case PlayerMenu::AudioTrack: {
         const auto audioTracks = m_player.audioTracks();
         const std::optional<std::size_t> currentAudio = m_player.currentAudioTrack();
@@ -3151,22 +3164,41 @@ std::optional<std::size_t> App::drawMenu(Frame& frame, ImVec2 min, ImVec2 max,
         const MenuRow& entry = rows[row];
         drawPressed(frame, rowMin, rowMax);
         const ImVec2 radio{panelMin.x + gutter + c.dp(kRadio), top + rowHeight * 0.5f};
-        if (entry.submenu) {
-            c.icon(Icon::ChevronRight, {panelMax.x - gutter - c.dp(kRadio), radio.y},
-                   theme::kIconSize, theme::kTextSecondary);
+        if (entry.toggle) {
+            const float trackW = c.dp(36.0f);
+            const float trackH = c.dp(20.0f);
+            const ImVec2 tMin{panelMax.x - gutter - trackW, radio.y - trackH * 0.5f};
+            const ImVec2 tMax{panelMax.x - gutter, radio.y + trackH * 0.5f};
+            list->AddRectFilled(tMin, tMax,
+                                entry.selected ? IM_COL32(150, 150, 155, 255) : theme::kTrack,
+                                trackH * 0.5f);
+            const float thumbR = trackH * 0.5f - c.dp(2.5f);
+            const float thumbX = entry.selected ? (tMax.x - c.dp(2.5f) - thumbR)
+                                                : (tMin.x + c.dp(2.5f) + thumbR);
+            list->AddCircleFilled({thumbX, radio.y}, thumbR,
+                                  entry.selected ? theme::kTextPrimary : IM_COL32(190, 190, 195, 255));
+            const float labelX = radio.x + c.dp(kRadio) + gutter;
+            c.line({labelX, textY(top, theme::kBodySize)},
+                   tMin.x - labelX - gutter,
+                   theme::kBodySize, theme::kTextPrimary, entry.label);
+        } else {
+            if (entry.submenu) {
+                c.icon(Icon::ChevronRight, {panelMax.x - gutter - c.dp(kRadio), radio.y},
+                       theme::kIconSize, theme::kTextSecondary);
+            }
+            if (!entry.submenu || entry.selected) {
+                list->AddCircle(radio, c.dp(kRadio),
+                                entry.selected ? theme::kTextPrimary : theme::kTrack, 0,
+                                c.dp(theme::kIconStroke));
+            }
+            if (entry.selected) {
+                list->AddCircleFilled(radio, c.dp(kRadio) * 0.5f, theme::kTextPrimary);
+            }
+            const float labelX = radio.x + c.dp(kRadio) + gutter;
+            c.line({labelX, textY(top, theme::kBodySize)},
+                   panelMax.x - labelX - gutter - (entry.submenu ? c.dp(kRadio * 2) : 0),
+                   theme::kBodySize, theme::kTextPrimary, entry.label);
         }
-        if (!entry.submenu || entry.selected) {
-            list->AddCircle(radio, c.dp(kRadio),
-                            entry.selected ? theme::kTextPrimary : theme::kTrack, 0,
-                            c.dp(theme::kIconStroke));
-        }
-        if (entry.selected) {
-            list->AddCircleFilled(radio, c.dp(kRadio) * 0.5f, theme::kTextPrimary);
-        }
-        const float labelX = radio.x + c.dp(kRadio) + gutter;
-        c.line({labelX, textY(top, theme::kBodySize)},
-               panelMax.x - labelX - gutter - (entry.submenu ? c.dp(kRadio * 2) : 0),
-               theme::kBodySize, theme::kTextPrimary, entry.label);
         if (m_touch.tapped(rowMin, rowMax)) {
             tapped = row;
         }
