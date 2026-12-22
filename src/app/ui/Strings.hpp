@@ -119,6 +119,7 @@ enum class Text : std::uint8_t {
     PlayNow,
     PlaybackSpeed,
     StableVolume,
+    AmbientMode,
     NormalSpeed,
     LiveChat,
     LiveChatUnavailable,

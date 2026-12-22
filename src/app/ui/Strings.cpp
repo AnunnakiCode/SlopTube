@@ -196,6 +196,7 @@ constexpr std::array<Translation, std::to_underlying(Text::Count)> kTranslations
     {Text::PlayNow, {"Play now", "Lire", "Reproducir"}},
     {Text::PlaybackSpeed, {"Playback speed", "Vitesse de lecture", "Velocidad de reproducción"}},
     {Text::StableVolume, {"Stable volume", "Volume stable", "Volumen estable"}},
+    {Text::AmbientMode, {"Ambient mode", "Mode ambiant", "Modo ambiente"}},
     {Text::NormalSpeed, {"Normal", "Normale", "Normal"}},
     {Text::LiveChat, {"Live chat", "Chat en direct", "Chat en vivo"}},
     {Text::LiveChatUnavailable,
