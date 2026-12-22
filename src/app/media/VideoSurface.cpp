@@ -36,30 +36,63 @@ constexpr const char* kAmbientFragmentShader = R"(#version 300 es
 precision mediump float;
 uniform samplerExternalOES uTexture;
 uniform vec4 uFrameUv; // visible frame UV bounds (u0, v0, u1, v1)
-in vec2 vUv;           // 0..1 across quad (y=1 at top edge under video, y=0 at bottom)
+uniform float uTopEdge; // 0.0 = bottom glow (under video), 1.0 = top status bar glow
+in vec2 vUv;           // 0..1 across quad
 out vec4 color;
-void main() {
+
+vec3 sampleZone(float uStart, float uEnd, float vMin, float vMax) {
     vec3 sum = vec3(0.0);
     float total = 0.0;
-    for (int ix = 0; ix < 5; ++ix) {
-        float fx = mix(0.12, 0.88, float(ix) / 4.0);
-        float u = mix(uFrameUv.x, uFrameUv.z, clamp(mix(fx, vUv.x, 0.55), 0.04, 0.96));
-        for (int iy = 0; iy < 3; ++iy) {
-            float fy = mix(0.45, 0.94, float(iy) / 2.0);
+    for (int ix = 0; ix < 4; ++ix) {
+        float u = mix(uFrameUv.x, uFrameUv.z, mix(uStart, uEnd, (float(ix) + 0.5) / 4.0));
+        for (int iy = 0; iy < 4; ++iy) {
+            float fy = mix(vMin, vMax, (float(iy) + 0.5) / 4.0);
             float v = mix(uFrameUv.y, uFrameUv.w, fy);
-            float w = (iy == 2 ? 1.5 : 1.0) * (1.0 - abs(fx - 0.5) * 0.4);
-            sum += texture(uTexture, vec2(u, v)).rgb * w;
+            vec3 c = texture(uTexture, vec2(u, v)).rgb;
+            // Weight more vibrant pixels higher (like YouTube's dominant-color ambient glow)
+            // so dark backgrounds don't wash out rich stage/scene hues to gray.
+            float maxC = max(c.r, max(c.g, c.b));
+            float minC = min(c.r, min(c.g, c.b));
+            float sat = maxC - minC;
+            float w = 0.35 + sat * 2.2 + maxC * 0.4;
+            sum += c * w;
             total += w;
         }
     }
-    vec3 col = sum / max(total, 0.001);
+    return sum / max(total, 0.001);
+}
+
+void main() {
+    float vMin = mix(0.18, 0.04, uTopEdge);
+    float vMax = mix(0.95, 0.80, uTopEdge);
+
+    // 3 broad horizontal averages — completely smooth, zero vertical stripes.
+    vec3 cLeft = sampleZone(0.04, 0.44, vMin, vMax);
+    vec3 cMid = sampleZone(0.25, 0.75, vMin, vMax);
+    vec3 cRight = sampleZone(0.56, 0.96, vMin, vMax);
+
+    float tL = smoothstep(0.0, 0.55, vUv.x);
+    float tR = smoothstep(0.45, 1.0, vUv.x);
+    vec3 col = mix(mix(cLeft, cMid, tL), cRight, tR);
+
+    // Boost saturation gently for that velvety YouTube ambient look over #0f0f0f.
     float luma = dot(col, vec3(0.299, 0.587, 0.114));
-    col = clamp(mix(vec3(luma), col, 1.35), 0.0, 1.0);
-    float fadeY = smoothstep(0.0, 1.0, vUv.y);
-    fadeY = fadeY * fadeY;
-    float fadeX = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x);
-    float alpha = 0.42 * fadeY * mix(0.75, 1.0, fadeX);
-    color = vec4(col, alpha);
+    col = clamp(mix(vec3(luma), col, 1.50), 0.0, 1.0);
+
+    float alpha;
+    if (uTopEdge > 0.5) {
+        // Status bar above the video: soft, even tint gently fuller near the video edge.
+        float fade = mix(0.92, 0.62, vUv.y);
+        alpha = 0.46 * fade;
+    } else {
+        // Below the video: rich behind title/buttons/comments, silky fade into #0f0f0f.
+        float fadeY = smoothstep(0.0, 1.0, vUv.y);
+        fadeY = pow(fadeY, 1.55);
+        alpha = 0.46 * fadeY;
+    }
+
+    float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * (1.0 / 255.0);
+    color = vec4(clamp(col + dither, 0.0, 1.0), alpha);
 })";
 
 GLuint compile(GLenum type, const char* source) {
@@ -104,6 +137,7 @@ VideoSurface::VideoSurface(EGLDisplay display)
     m_ambientRectLocation = glGetUniformLocation(m_ambientProgram, "uRect");
     m_ambientUvLocation = glGetUniformLocation(m_ambientProgram, "uUv");
     m_ambientFrameUvLocation = glGetUniformLocation(m_ambientProgram, "uFrameUv");
+    m_ambientTopEdgeLocation = glGetUniformLocation(m_ambientProgram, "uTopEdge");
 
     glGenTextures(1, &m_texture);
     glBindTexture(GL_TEXTURE_EXTERNAL_OES, m_texture);
@@ -224,7 +258,7 @@ void VideoSurface::renderCallback(const ImDrawList*, const ImDrawCmd* command) {
     static_cast<const VideoSurface*>(command->UserCallbackData)->render();
 }
 
-void VideoSurface::drawAmbient(ImDrawList* list, ImVec2 min, ImVec2 max) {
+void VideoSurface::drawAmbient(ImDrawList* list, ImVec2 min, ImVec2 max, bool topEdge) {
     if (m_image == nullptr || max.x <= min.x || max.y <= min.y) {
         return;
     }
@@ -234,13 +268,23 @@ void VideoSurface::drawAmbient(ImDrawList* list, ImVec2 min, ImVec2 max) {
     }
     const auto ndcX = [&](float x) { return x / display.x * 2.0f - 1.0f; };
     const auto ndcY = [&](float y) { return 1.0f - y / display.y * 2.0f; };
-    m_ambientRect = {ndcX(min.x), ndcY(max.y), ndcX(max.x), ndcY(min.y)};
-    list->AddCallback(&VideoSurface::renderAmbientCallback, this);
+    const ImVec4 rect{ndcX(min.x), ndcY(max.y), ndcX(max.x), ndcY(min.y)};
+    if (topEdge) {
+        m_ambientTopRect = rect;
+        list->AddCallback(&VideoSurface::renderAmbientTopCallback, this);
+    } else {
+        m_ambientRect = rect;
+        list->AddCallback(&VideoSurface::renderAmbientCallback, this);
+    }
     list->AddCallback(ImGui::GetPlatformIO().DrawCallback_ResetRenderState, nullptr);
 }
 
 void VideoSurface::renderAmbientCallback(const ImDrawList*, const ImDrawCmd* command) {
-    static_cast<const VideoSurface*>(command->UserCallbackData)->renderAmbient();
+    static_cast<const VideoSurface*>(command->UserCallbackData)->renderAmbient(false);
+}
+
+void VideoSurface::renderAmbientTopCallback(const ImDrawList*, const ImDrawCmd* command) {
+    static_cast<const VideoSurface*>(command->UserCallbackData)->renderAmbient(true);
 }
 
 void VideoSurface::render() const {
@@ -255,15 +299,16 @@ void VideoSurface::render() const {
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
-void VideoSurface::renderAmbient() const {
+void VideoSurface::renderAmbient(bool topEdge) const {
     glDisable(GL_SCISSOR_TEST);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(m_ambientProgram);
-    glUniform4f(m_ambientRectLocation, m_ambientRect.x, m_ambientRect.y, m_ambientRect.z,
-                m_ambientRect.w);
+    const ImVec4& rect = topEdge ? m_ambientTopRect : m_ambientRect;
+    glUniform4f(m_ambientRectLocation, rect.x, rect.y, rect.z, rect.w);
     glUniform4f(m_ambientUvLocation, 0.0f, 0.0f, 1.0f, 1.0f);
     glUniform4f(m_ambientFrameUvLocation, m_uv.x, m_uv.y, m_uv.z, m_uv.w);
+    glUniform1f(m_ambientTopEdgeLocation, topEdge ? 1.0f : 0.0f);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_EXTERNAL_OES, m_texture);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
