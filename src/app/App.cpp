@@ -2507,9 +2507,19 @@ void App::drawWatch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     if (showQueueBar && frame.touch.startedIn(barMin, barMax)) {
         m_touch.setBlocked(true);
     }
+    const bool menuSheet = m_watch.menu != PlayerMenu::None && !sheet;
+    if (menuSheet && frame.touch.startedIn(belowVideo, max)) {
+        m_touch.setBlocked(true);
+    }
     const bool covered =
         sheet && m_sheet.closingAt < 0 && frame.time - m_sheet.openedAt > motion::kSheetDuration;
     if (!covered) {
+        if (m_settings.ambientMode && theme::isDark && m_videoSurface != nullptr &&
+            m_videoSurface->hasFrame()) {
+            const float ambientHeight = std::min(max.y - belowVideo.y, videoHeight * 1.15f);
+            m_videoSurface->drawAmbient(list, belowVideo,
+                                        {max.x, belowVideo.y + ambientHeight});
+        }
         ListHeader header{
             .height = m_watch.headerHeight,
             .draw = [this](Frame& f, ImVec2 origin,
@@ -2527,6 +2537,9 @@ void App::drawWatch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     drawPlayer(frame, min, {max.x, belowVideo.y});
     if (sheet && sheetReady) {
         list->ChannelsMerge();
+    }
+    if (menuSheet) {
+        drawPlayerMenu(frame, belowVideo, max, true);
     }
 }
 
@@ -2560,8 +2573,8 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
                       max.y -
                           c.dp(m_watch.controlsVisible ? kSubtitlesOverControls : kSubtitlesMargin),
                       m_fullscreen, m_player.positionUs());
-    if (m_watch.menu != PlayerMenu::None) {
-        drawPlayerMenu(frame, min, max);
+    if (m_watch.menu != PlayerMenu::None && m_fullscreen) {
+        drawPlayerMenu(frame, min, max, false);
         list->PopClipRect();
         return;
     }
@@ -2959,7 +2972,7 @@ void App::drawZoomableVideo(Frame& frame, ImVec2 min, ImVec2 max) {
     }
 }
 
-void App::drawPlayerMenu(Frame& frame, ImVec2 min, ImVec2 max) {
+void App::drawPlayerMenu(Frame& frame, ImVec2 min, ImVec2 max, bool bottomSheet) {
     std::vector<MenuRow> rows;
     switch (m_watch.menu) {
     case PlayerMenu::None:
@@ -2999,11 +3012,16 @@ void App::drawPlayerMenu(Frame& frame, ImVec2 min, ImVec2 max) {
         }
         rows.push_back({std::string(tr(Text::StableVolume)), m_settings.stableVolume, false, true});
         targets.push_back(PlayerMenu::StableVolume);
-        if (const auto tapped = drawMenu(frame, min, max, tr(Text::Settings), rows)) {
+        rows.push_back({std::string(tr(Text::AmbientMode)), m_settings.ambientMode, false, true});
+        targets.push_back(PlayerMenu::AmbientMode);
+        if (const auto tapped = drawMenu(frame, min, max, tr(Text::Settings), rows, bottomSheet)) {
             if (targets[*tapped] == PlayerMenu::StableVolume) {
                 m_settings.stableVolume = !m_settings.stableVolume;
                 m_player.setStableVolume(m_settings.stableVolume);
                 m_previewPlayer.setStableVolume(m_settings.stableVolume);
+                m_settings.save(m_platform.dataDirectory() / kSettingsFile);
+            } else if (targets[*tapped] == PlayerMenu::AmbientMode) {
+                m_settings.ambientMode = !m_settings.ambientMode;
                 m_settings.save(m_platform.dataDirectory() / kSettingsFile);
             } else {
                 m_watch.menu = targets[*tapped];
@@ -3013,6 +3031,7 @@ void App::drawPlayerMenu(Frame& frame, ImVec2 min, ImVec2 max) {
         break;
     }
     case PlayerMenu::StableVolume:
+    case PlayerMenu::AmbientMode:
         break;
     case PlayerMenu::AudioTrack: {
         const auto audioTracks = m_player.audioTracks();
@@ -3020,7 +3039,7 @@ void App::drawPlayerMenu(Frame& frame, ImVec2 min, ImVec2 max) {
         for (std::size_t index = 0; index < audioTracks.size(); ++index) {
             rows.push_back({audioTracks[index].label, currentAudio == index});
         }
-        if (const auto tapped = drawMenu(frame, min, max, tr(Text::AudioTrack), rows)) {
+        if (const auto tapped = drawMenu(frame, min, max, tr(Text::AudioTrack), rows, bottomSheet)) {
             m_player.selectAudioTrack(*tapped);
             m_watch.menu = PlayerMenu::None;
         }
@@ -3030,7 +3049,7 @@ void App::drawPlayerMenu(Frame& frame, ImVec2 min, ImVec2 max) {
         for (const float speed : kSpeeds) {
             rows.push_back({speedLabel(speed), speed == m_speed});
         }
-        if (const auto tapped = drawMenu(frame, min, max, tr(Text::PlaybackSpeed), rows)) {
+        if (const auto tapped = drawMenu(frame, min, max, tr(Text::PlaybackSpeed), rows, bottomSheet)) {
             m_speed = kSpeeds[*tapped];
             m_player.setSpeed(m_speed);
             m_watch.menu = PlayerMenu::None;
@@ -3048,7 +3067,7 @@ void App::drawPlayerMenu(Frame& frame, ImVec2 min, ImVec2 max) {
         for (std::size_t index = 0; index < qualities.size(); ++index) {
             rows.push_back({qualities[index].label, !automatic && current == index});
         }
-        if (const auto tapped = drawMenu(frame, min, max, tr(Text::Quality), rows)) {
+        if (const auto tapped = drawMenu(frame, min, max, tr(Text::Quality), rows, bottomSheet)) {
             m_player.selectQuality(*tapped == 0 ? std::nullopt : std::optional{*tapped - 1});
             m_watch.menu = PlayerMenu::None;
         }
@@ -3086,7 +3105,7 @@ void App::drawPlayerMenu(Frame& frame, ImVec2 min, ImVec2 max) {
                 }
             }
         }
-        if (const auto tapped = drawMenu(frame, min, max, tr(Text::Subtitles), rows)) {
+        if (const auto tapped = drawMenu(frame, min, max, tr(Text::Subtitles), rows, bottomSheet)) {
             if (*tapped == 0) {
                 m_subtitles->select(std::nullopt);
             } else if (*tapped <= captions.tracks.size()) {
@@ -3106,7 +3125,7 @@ void App::drawPlayerMenu(Frame& frame, ImVec2 min, ImVec2 max) {
         for (const auto& language : captions.translations) {
             rows.push_back({language.name, selection && selection->translateTo == language.code});
         }
-        if (const auto tapped = drawMenu(frame, min, max, tr(Text::AutoTranslate), rows)) {
+        if (const auto tapped = drawMenu(frame, min, max, tr(Text::AutoTranslate), rows, bottomSheet)) {
             // Translate the track on screen, else the one in the language picked before.
             innertube::CaptionChoice choice = innertube::choiceOf(captions, selection);
             if (choice.language.empty()) {
@@ -3124,43 +3143,69 @@ void App::drawPlayerMenu(Frame& frame, ImVec2 min, ImVec2 max) {
 }
 
 std::optional<std::size_t> App::drawMenu(Frame& frame, ImVec2 min, ImVec2 max,
-                                         std::string_view title, std::span<const MenuRow> rows) {
-    constexpr float kRowHeight = 40; // dp
-    constexpr float kWidth = 260;    // dp
-    constexpr float kRadio = 8;      // dp, radio button radius.
+                                         std::string_view title, std::span<const MenuRow> rows,
+                                         bool bottomSheet) {
+    const float kRowHeight = bottomSheet ? 48.0f : 40.0f; // dp
+    constexpr float kWidth = 260;                         // dp
+    constexpr float kRadio = 8;                           // dp, radio button radius.
     const Canvas& c = frame.canvas;
-    c.rect(min, max, theme::kBadge);
+    if (bottomSheet) {
+        c.list()->AddRectFilled(min, {max.x, max.y + m_insets.bottom}, IM_COL32(0, 0, 0, 145));
+    } else {
+        c.rect(min, max, theme::kBadge);
+    }
 
     // A title row, then the rows, scrolling when they do not fit.
     const float gutter = c.dp(theme::kGutter);
     const float rowHeight = c.dp(kRowHeight);
+    const float handlePad = bottomSheet ? c.dp(18.0f) : 0.0f;
+    const float bottomPad = bottomSheet ? (c.dp(10.0f) + m_insets.bottom) : 0.0f;
     const float content = rowHeight * static_cast<float>(rows.size());
-    const float height = std::min(rowHeight + content, max.y - min.y - gutter);
-    const float width = std::min(c.dp(kWidth), max.x - min.x - gutter * 2);
-    const ImVec2 panelMin{(min.x + max.x - width) * 0.5f, (min.y + max.y - height) * 0.5f};
+    const float maxHeight = max.y - min.y - (bottomSheet ? c.dp(12.0f) : gutter);
+    const float height = std::min(handlePad + rowHeight + content + bottomPad, maxHeight + m_insets.bottom);
+    const float width = bottomSheet ? std::min(c.dp(520.0f), max.x - min.x - gutter)
+                                    : std::min(c.dp(kWidth), max.x - min.x - gutter * 2);
+    const ImVec2 panelMin{
+        (min.x + max.x - width) * 0.5f,
+        bottomSheet ? (max.y + m_insets.bottom - height) : (min.y + max.y - height) * 0.5f};
     const ImVec2 panelMax{panelMin.x + width, panelMin.y + height};
-    c.rect(panelMin, panelMax, theme::kSurfaceRaised, theme::kCornerRadius);
+    if (bottomSheet) {
+        c.list()->AddRectFilled(panelMin, panelMax, theme::kSurfaceRaised, c.dp(18.0f),
+                                ImDrawFlags_RoundCornersTop);
+        const float handleW = c.dp(36.0f);
+        const float handleH = c.dp(4.0f);
+        const float cx = (panelMin.x + panelMax.x) * 0.5f;
+        const float cy = panelMin.y + c.dp(10.0f);
+        c.list()->AddRectFilled({cx - handleW * 0.5f, cy - handleH * 0.5f},
+                                {cx + handleW * 0.5f, cy + handleH * 0.5f},
+                                theme::kTrack, handleH * 0.5f);
+    } else {
+        c.rect(panelMin, panelMax, theme::kSurfaceRaised, theme::kCornerRadius);
+    }
 
     const auto textY = [&](float rowTop, float size) {
         return rowTop + (rowHeight - c.lineHeight(size)) * 0.5f;
     };
-    c.text({panelMin.x + gutter, textY(panelMin.y, theme::kCaptionSize)}, theme::kCaptionSize,
-           theme::kTextSecondary, title);
+    const float titleTop = panelMin.y + handlePad;
+    c.text({panelMin.x + gutter, textY(titleTop, bottomSheet ? theme::kBodySize : theme::kCaptionSize)},
+           bottomSheet ? theme::kBodySize : theme::kCaptionSize,
+           bottomSheet ? theme::kTextPrimary : theme::kTextSecondary, title);
 
-    const ImVec2 listMin{panelMin.x, panelMin.y + rowHeight};
-    m_watch.menuScroller.update(m_touch, listMin, panelMax, content, frame.seconds, c.dp(1));
+    const ImVec2 listMin{panelMin.x, titleTop + rowHeight};
+    const ImVec2 listMax{panelMax.x, panelMax.y - bottomPad};
+    m_watch.menuScroller.update(m_touch, listMin, listMax, content, frame.seconds, c.dp(1));
     frame.animating |= m_watch.menuScroller.moving();
     ImDrawList* list = c.list();
-    list->PushClipRect(listMin, panelMax, true);
+    list->PushClipRect(listMin, listMax, true);
     std::optional<std::size_t> tapped;
     for (std::size_t row = 0; row < rows.size(); ++row) {
         const float top =
             listMin.y + rowHeight * static_cast<float>(row) - m_watch.menuScroller.offset();
-        if (top + rowHeight < listMin.y || top > panelMax.y) {
+        if (top + rowHeight < listMin.y || top > listMax.y) {
             continue;
         }
         const ImVec2 rowMin{panelMin.x, std::max(top, listMin.y)};
-        const ImVec2 rowMax{panelMax.x, std::min(top + rowHeight, panelMax.y)};
+        const ImVec2 rowMax{panelMax.x, std::min(top + rowHeight, listMax.y)};
         const MenuRow& entry = rows[row];
         drawPressed(frame, rowMin, rowMax);
         const ImVec2 radio{panelMin.x + gutter + c.dp(kRadio), top + rowHeight * 0.5f};

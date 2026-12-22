@@ -147,6 +147,7 @@ enum class PlayerMenu : std::uint8_t {
     AudioTrack,
     Speed,
     StableVolume,
+    AmbientMode,
     Subtitles,
     Translations, // Languages to machine-translate subtitles into.
 };
@@ -540,7 +541,7 @@ private:
     void drawSearch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max);
     void drawWatch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max);
     void drawPlayer(Frame& frame, ImVec2 min, ImVec2 max);
-    void drawPlayerMenu(Frame& frame, ImVec2 min, ImVec2 max);
+    void drawPlayerMenu(Frame& frame, ImVec2 min, ImVec2 max, bool bottomSheet = false);
     // Pressing and holding on [min, max] plays faster until released, with a pill at `pillTop`.
     // Call before anything else in the area handles taps: the release is not a tap. Returns
     // whether the speed-up is on.
@@ -561,7 +562,8 @@ private:
 
     [[nodiscard]] std::optional<std::size_t> drawMenu(Frame& frame, ImVec2 min, ImVec2 max,
                                                       std::string_view title,
-                                                      std::span<const MenuRow> rows);
+                                                      std::span<const MenuRow> rows,
+                                                      bool bottomSheet = false);
     void setFullscreen(bool fullscreen);
     void drawFeedScreen(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max);
     void drawTitleBar(Frame& frame, std::string_view title, ImVec2 min, float width);
