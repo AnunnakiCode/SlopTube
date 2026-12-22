@@ -31,6 +31,37 @@ in vec2 vUv;
 out vec4 color;
 void main() { color = texture(uTexture, vUv); })";
 
+constexpr const char* kAmbientFragmentShader = R"(#version 300 es
+#extension GL_OES_EGL_image_external_essl3 : require
+precision mediump float;
+uniform samplerExternalOES uTexture;
+uniform vec4 uFrameUv; // visible frame UV bounds (u0, v0, u1, v1)
+in vec2 vUv;           // 0..1 across quad (y=1 at top edge under video, y=0 at bottom)
+out vec4 color;
+void main() {
+    vec3 sum = vec3(0.0);
+    float total = 0.0;
+    for (int ix = 0; ix < 5; ++ix) {
+        float fx = mix(0.12, 0.88, float(ix) / 4.0);
+        float u = mix(uFrameUv.x, uFrameUv.z, clamp(mix(fx, vUv.x, 0.55), 0.04, 0.96));
+        for (int iy = 0; iy < 3; ++iy) {
+            float fy = mix(0.45, 0.94, float(iy) / 2.0);
+            float v = mix(uFrameUv.y, uFrameUv.w, fy);
+            float w = (iy == 2 ? 1.5 : 1.0) * (1.0 - abs(fx - 0.5) * 0.4);
+            sum += texture(uTexture, vec2(u, v)).rgb * w;
+            total += w;
+        }
+    }
+    vec3 col = sum / max(total, 0.001);
+    float luma = dot(col, vec3(0.299, 0.587, 0.114));
+    col = clamp(mix(vec3(luma), col, 1.35), 0.0, 1.0);
+    float fadeY = smoothstep(0.0, 1.0, vUv.y);
+    fadeY = fadeY * fadeY;
+    float fadeX = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x);
+    float alpha = 0.42 * fadeY * mix(0.75, 1.0, fadeX);
+    color = vec4(col, alpha);
+})";
+
 GLuint compile(GLenum type, const char* source) {
     const GLuint shader = glCreateShader(type);
     glShaderSource(shader, 1, &source, nullptr);
@@ -62,6 +93,18 @@ VideoSurface::VideoSurface(EGLDisplay display)
     m_rectLocation = glGetUniformLocation(m_program, "uRect");
     m_uvLocation = glGetUniformLocation(m_program, "uUv");
 
+    const GLuint ambVertex = compile(GL_VERTEX_SHADER, kVertexShader);
+    const GLuint ambFragment = compile(GL_FRAGMENT_SHADER, kAmbientFragmentShader);
+    m_ambientProgram = glCreateProgram();
+    glAttachShader(m_ambientProgram, ambVertex);
+    glAttachShader(m_ambientProgram, ambFragment);
+    glLinkProgram(m_ambientProgram);
+    glDeleteShader(ambVertex);
+    glDeleteShader(ambFragment);
+    m_ambientRectLocation = glGetUniformLocation(m_ambientProgram, "uRect");
+    m_ambientUvLocation = glGetUniformLocation(m_ambientProgram, "uUv");
+    m_ambientFrameUvLocation = glGetUniformLocation(m_ambientProgram, "uFrameUv");
+
     glGenTextures(1, &m_texture);
     glBindTexture(GL_TEXTURE_EXTERNAL_OES, m_texture);
     glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -74,6 +117,7 @@ VideoSurface::~VideoSurface() {
     release();
     glDeleteTextures(1, &m_texture);
     glDeleteProgram(m_program);
+    glDeleteProgram(m_ambientProgram);
 }
 
 bool VideoSurface::update(AImageReader* reader) {
@@ -180,6 +224,25 @@ void VideoSurface::renderCallback(const ImDrawList*, const ImDrawCmd* command) {
     static_cast<const VideoSurface*>(command->UserCallbackData)->render();
 }
 
+void VideoSurface::drawAmbient(ImDrawList* list, ImVec2 min, ImVec2 max) {
+    if (m_image == nullptr || max.x <= min.x || max.y <= min.y) {
+        return;
+    }
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    if (display.x <= 0 || display.y <= 0) {
+        return;
+    }
+    const auto ndcX = [&](float x) { return x / display.x * 2.0f - 1.0f; };
+    const auto ndcY = [&](float y) { return 1.0f - y / display.y * 2.0f; };
+    m_ambientRect = {ndcX(min.x), ndcY(max.y), ndcX(max.x), ndcY(min.y)};
+    list->AddCallback(&VideoSurface::renderAmbientCallback, this);
+    list->AddCallback(ImGui::GetPlatformIO().DrawCallback_ResetRenderState, nullptr);
+}
+
+void VideoSurface::renderAmbientCallback(const ImDrawList*, const ImDrawCmd* command) {
+    static_cast<const VideoSurface*>(command->UserCallbackData)->renderAmbient();
+}
+
 void VideoSurface::render() const {
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_BLEND);
@@ -187,6 +250,20 @@ void VideoSurface::render() const {
     glUniform4f(m_rectLocation, m_rect.x, m_rect.y, m_rect.z, m_rect.w);
     // Flip v: the quad's first row is the bottom of the frame.
     glUniform4f(m_uvLocation, m_drawUv.x, m_drawUv.w, m_drawUv.z, m_drawUv.y);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_EXTERNAL_OES, m_texture);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+void VideoSurface::renderAmbient() const {
+    glDisable(GL_SCISSOR_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glUseProgram(m_ambientProgram);
+    glUniform4f(m_ambientRectLocation, m_ambientRect.x, m_ambientRect.y, m_ambientRect.z,
+                m_ambientRect.w);
+    glUniform4f(m_ambientUvLocation, 0.0f, 0.0f, 1.0f, 1.0f);
+    glUniform4f(m_ambientFrameUvLocation, m_uv.x, m_uv.y, m_uv.z, m_uv.w);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_EXTERNAL_OES, m_texture);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
