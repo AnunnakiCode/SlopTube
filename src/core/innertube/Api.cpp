@@ -1075,7 +1075,7 @@ Result<Page> Api::shorts(std::string_view youtubeCookies) {
                 }
                 parser::videoDetails(*player, item);
             }
-            return item.title.empty();
+            return false;
         });
     };
 
@@ -1264,8 +1264,11 @@ Result<Page> Api::reelSequence(std::string_view token, std::string_view youtubeC
             }
             parser::videoDetails(*player, item);
         }
-        return item.title.empty();
+        return false;
     });
+    if (page.continuation.empty() && !page.items.empty()) {
+        page.continuation = reelSequenceParams(page.items.back().id);
+    }
     return page;
 }
 
