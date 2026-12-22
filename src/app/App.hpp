@@ -556,8 +556,9 @@ private:
     struct MenuRow {
         std::string label;
         bool selected = false;
-        bool submenu = false; // Opens another menu instead of being a choice.
-        bool toggle = false;  // Draws a pill on/off switch on the right.
+        bool submenu = false;       // Opens another menu instead of being a choice.
+        bool toggle = false;        // Draws a pill on/off switch on the right.
+        std::optional<Icon> icon;   // Optional leading vector icon (replaces radio dot).
     };
 
     [[nodiscard]] std::optional<std::size_t> drawMenu(Frame& frame, ImVec2 min, ImVec2 max,

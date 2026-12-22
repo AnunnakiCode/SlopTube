@@ -2995,7 +2995,7 @@ void App::drawPlayerMenu(Frame& frame, ImVec2 min, ImVec2 max, bool bottomSheet)
                 quality += qualities[*current].label;
             }
         }
-        rows.push_back({std::move(quality), false, true});
+        rows.push_back({std::move(quality), false, true, false, Icon::Tune});
         targets.push_back(PlayerMenu::Quality);
 
         const auto audioTracks = m_player.audioTracks();
@@ -3005,18 +3005,18 @@ void App::drawPlayerMenu(Frame& frame, ImVec2 min, ImVec2 max, bool bottomSheet)
                 currentAudio && *currentAudio < audioTracks.size()) {
                 audioLabel += " · " + audioTracks[*currentAudio].label;
             }
-            rows.push_back({std::move(audioLabel), false, true});
+            rows.push_back({std::move(audioLabel), false, true, false, Icon::Mic});
             targets.push_back(PlayerMenu::AudioTrack);
         }
 
         if (!m_player.live()) {
             rows.push_back(
-                {std::string(tr(Text::PlaybackSpeed)) + " · " + speedLabel(m_speed), false, true});
+                {std::string(tr(Text::PlaybackSpeed)) + " · " + speedLabel(m_speed), false, true, false, Icon::Speed});
             targets.push_back(PlayerMenu::Speed);
         }
-        rows.push_back({std::string(tr(Text::StableVolume)), m_settings.stableVolume, false, true});
+        rows.push_back({std::string(tr(Text::StableVolume)), m_settings.stableVolume, false, true, Icon::StableVolume});
         targets.push_back(PlayerMenu::StableVolume);
-        rows.push_back({std::string(tr(Text::AmbientMode)), m_settings.ambientMode, false, true});
+        rows.push_back({std::string(tr(Text::AmbientMode)), m_settings.ambientMode, false, true, Icon::AmbientMode});
         targets.push_back(PlayerMenu::AmbientMode);
         if (const auto tapped = drawMenu(frame, min, max, tr(Text::Settings), rows, bottomSheet)) {
             if (targets[*tapped] == PlayerMenu::StableVolume) {
@@ -3213,7 +3213,12 @@ std::optional<std::size_t> App::drawMenu(Frame& frame, ImVec2 min, ImVec2 max,
         const ImVec2 rowMax{panelMax.x, std::min(top + rowHeight, listMax.y)};
         const MenuRow& entry = rows[row];
         drawPressed(frame, rowMin, rowMax);
-        const ImVec2 radio{panelMin.x + gutter + c.dp(kRadio), top + rowHeight * 0.5f};
+        const float leadRadius = entry.icon ? c.dp(11.0f) : c.dp(kRadio);
+        const ImVec2 radio{panelMin.x + gutter + leadRadius, top + rowHeight * 0.5f};
+        const float labelX = radio.x + leadRadius + gutter;
+        if (entry.icon) {
+            c.icon(*entry.icon, radio, 20.0f, theme::kTextPrimary);
+        }
         if (entry.toggle) {
             const float trackW = c.dp(36.0f);
             const float trackH = c.dp(20.0f);
@@ -3227,7 +3232,6 @@ std::optional<std::size_t> App::drawMenu(Frame& frame, ImVec2 min, ImVec2 max,
                                                 : (tMin.x + c.dp(2.5f) + thumbR);
             list->AddCircleFilled({thumbX, radio.y}, thumbR,
                                   entry.selected ? theme::kTextPrimary : IM_COL32(190, 190, 195, 255));
-            const float labelX = radio.x + c.dp(kRadio) + gutter;
             c.line({labelX, textY(top, theme::kBodySize)},
                    tMin.x - labelX - gutter,
                    theme::kBodySize, theme::kTextPrimary, entry.label);
@@ -3236,15 +3240,16 @@ std::optional<std::size_t> App::drawMenu(Frame& frame, ImVec2 min, ImVec2 max,
                 c.icon(Icon::ChevronRight, {panelMax.x - gutter - c.dp(kRadio), radio.y},
                        theme::kIconSize, theme::kTextSecondary);
             }
-            if (!entry.submenu || entry.selected) {
-                list->AddCircle(radio, c.dp(kRadio),
-                                entry.selected ? theme::kTextPrimary : theme::kTrack, 0,
-                                c.dp(theme::kIconStroke));
+            if (!entry.icon) {
+                if (!entry.submenu || entry.selected) {
+                    list->AddCircle(radio, c.dp(kRadio),
+                                    entry.selected ? theme::kTextPrimary : theme::kTrack, 0,
+                                    c.dp(theme::kIconStroke));
+                }
+                if (entry.selected) {
+                    list->AddCircleFilled(radio, c.dp(kRadio) * 0.5f, theme::kTextPrimary);
+                }
             }
-            if (entry.selected) {
-                list->AddCircleFilled(radio, c.dp(kRadio) * 0.5f, theme::kTextPrimary);
-            }
-            const float labelX = radio.x + c.dp(kRadio) + gutter;
             c.line({labelX, textY(top, theme::kBodySize)},
                    panelMax.x - labelX - gutter - (entry.submenu ? c.dp(kRadio * 2) : 0),
                    theme::kBodySize, theme::kTextPrimary, entry.label);
