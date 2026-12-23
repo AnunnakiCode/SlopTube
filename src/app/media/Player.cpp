@@ -1429,8 +1429,7 @@ void Player::decodeLoop(Session& session) {
         }
         const bool fed = feed(input.demuxer(), tracks, &session.bufferedUs);
         if (AMediaExtractor* ex = input.demuxer(); ex != nullptr) {
-            bool eos = false;
-            const std::int64_t cached = AMediaExtractor_getCachedDuration(ex, &eos);
+            const std::int64_t cached = AMediaExtractor_getCachedDuration(ex);
             if (cached > 0) {
                 const std::int64_t est = session.clockUs() + cached;
                 std::int64_t prev = session.bufferedUs.load(std::memory_order_relaxed);
