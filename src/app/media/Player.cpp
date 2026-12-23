@@ -1450,6 +1450,20 @@ void Player::decodeLoop(Session& session) {
 
     while (!session.stopRequested) {
         bool progressed = false;
+        if (!main->live) {
+            const std::int64_t durUs = session.durationUs.load(std::memory_order_relaxed);
+            std::int64_t bufUs = 0;
+            if (main->sabr) {
+                bufUs = static_cast<std::int64_t>(m_network.sabrVEndSec()) * 1'000'000LL;
+            } else if (main->source && durUs > 0) {
+                bufUs = static_cast<std::int64_t>(main->source->bufferedFraction() *
+                                                   static_cast<double>(durUs));
+            }
+            if (bufUs > 0) {
+                const std::int64_t clamped = durUs > 0 ? std::min(bufUs, durUs) : bufUs;
+                session.bufferedUs.store(clamped, std::memory_order_relaxed);
+            }
+        }
 
         if (std::int64_t target = session.seekRequestUs.exchange(-1); target >= 0) {
             session.bufferedUs.store(target, std::memory_order_relaxed);

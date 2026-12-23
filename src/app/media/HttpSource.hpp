@@ -123,6 +123,8 @@ public:
     void cancel() override;
     void setBriefReadAhead(bool brief) override;
     [[nodiscard]] bool failed() const { return m_failed.load(); }
+    // Furthest contiguous byte position downloaded ahead of the read block, in [0, 1].
+    [[nodiscard]] double bufferedFraction() const;
 
 private:
     using Block = std::string; // Response bodies are moved in without copying.
@@ -141,7 +143,7 @@ private:
     NetworkStats& m_stats;
     AMediaDataSource* m_dataSource = nullptr;
 
-    std::mutex m_mutex;
+    mutable std::mutex m_mutex;
     std::condition_variable m_changed;
     std::map<std::int64_t, Block> m_blocks;
     std::int64_t m_readBlock = 0;          // Block most recently requested by the extractor.

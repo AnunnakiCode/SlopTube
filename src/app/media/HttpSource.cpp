@@ -81,6 +81,19 @@ HttpSource::~HttpSource() {
     AMediaDataSource_delete(m_dataSource);
 }
 
+double HttpSource::bufferedFraction() const {
+    std::lock_guard lock(m_mutex);
+    if (m_size <= 0) {
+        return 0.0;
+    }
+    std::int64_t end = m_readBlock;
+    while (m_blocks.contains(end + 1)) {
+        ++end;
+    }
+    const std::int64_t bytes = std::min(m_size, (end + 1) * kBlockSize);
+    return std::clamp(static_cast<double>(bytes) / static_cast<double>(m_size), 0.0, 1.0);
+}
+
 void HttpSource::cancel() {
     {
         const std::scoped_lock lock(m_mutex); // Pairs with waiters so the wake-up is not lost.
