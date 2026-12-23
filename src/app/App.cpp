@@ -2829,6 +2829,10 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
                                barY + c.dp(theme::kProgressHeight) * 0.5f},
                               c.dp(seeking ? theme::kScrubHandle : theme::kProgressHandle),
                               theme::kAccent);
+    } else if (!m_fullscreen && !m_watch.fine) {
+        // Thin translucent white edge line separating the portrait video from the title area.
+        const float lineH = std::max(1.0f, c.dp(1.0f));
+        c.rect({min.x, max.y - lineH}, {max.x, max.y}, IM_COL32(255, 255, 255, 95));
     }
     if (m_watch.controlsVisible && !hideControls && !autoplaying) {
         // Controls stay clear of a display cutout beside a fullscreen video.
