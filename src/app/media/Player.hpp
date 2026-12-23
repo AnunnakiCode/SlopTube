@@ -97,6 +97,8 @@ public:
 
     [[nodiscard]] bool buffering() const;
     [[nodiscard]] std::int64_t positionUs() const;
+    // Furthest timestamp currently buffered/cached ahead of playback in microseconds.
+    [[nodiscard]] std::int64_t bufferedUs() const;
 
     [[nodiscard]] std::int64_t durationUs() const;
 

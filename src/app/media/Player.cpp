@@ -378,7 +378,8 @@ void signalEnd(Track& track) {
 
 // Moves one compressed sample from `extractor` to the decoder owning it; returns whether one
 // moved. Several tracks may share an extractor (progressive streams).
-bool feed(AMediaExtractor* extractor, std::span<Track* const> tracks) {
+bool feed(AMediaExtractor* extractor, std::span<Track* const> tracks,
+          std::atomic<std::int64_t>* bufferedOut = nullptr) {
     const ssize_t index = AMediaExtractor_getSampleTrackIndex(extractor);
     if (index < 0) {
         for (Track* track : tracks) {
@@ -406,6 +407,12 @@ bool feed(AMediaExtractor* extractor, std::span<Track* const> tracks) {
     const ssize_t size = AMediaExtractor_readSampleData(extractor, buffer, capacity);
     const std::int64_t rawTime = AMediaExtractor_getSampleTime(extractor);
     const std::int64_t time = rawTime >= 0 ? rawTime + (*owner)->ptsOffsetUs : 0;
+    if (bufferedOut != nullptr && time > 0) {
+        std::int64_t prev = bufferedOut->load(std::memory_order_relaxed);
+        while (time > prev &&
+               !bufferedOut->compare_exchange_weak(prev, time, std::memory_order_relaxed)) {
+        }
+    }
     AMediaCodec_queueInputBuffer(codec, static_cast<std::size_t>(slot), 0,
                                  static_cast<std::size_t>(std::max<ssize_t>(size, 0)),
                                  static_cast<std::uint64_t>(std::max<std::int64_t>(time, 0)), 0);
@@ -552,6 +559,7 @@ struct Player::Session {
     std::atomic<bool> paused;
     std::atomic<std::int64_t> seekRequestUs = -1;
     std::atomic<std::int64_t> durationUs = 0;
+    std::atomic<std::int64_t> bufferedUs = 0;
     std::atomic<AImageReader*> reader = nullptr; // Created by the decoder, deleted with us.
     std::atomic<int> videoWidth = 0;
     std::atomic<int> videoHeight = 0;
@@ -1083,6 +1091,16 @@ std::int64_t Player::positionUs() const {
     return m_session->clockUs();
 }
 
+std::int64_t Player::bufferedUs() const {
+    if (!m_session) {
+        return 0;
+    }
+    const std::int64_t pos = m_session->clockUs();
+    const std::int64_t dur = m_session->durationUs.load();
+    const std::int64_t buf = std::max(pos, m_session->bufferedUs.load(std::memory_order_relaxed));
+    return dur > 0 ? std::min(buf, dur) : buf;
+}
+
 bool Player::live() const {
     return m_session && m_session->info.details.live;
 }
@@ -1409,7 +1427,20 @@ void Player::decodeLoop(Session& session) {
                 session.freezeEdge();
             }
         }
-        return feed(input.demuxer(), tracks);
+        const bool fed = feed(input.demuxer(), tracks, &session.bufferedUs);
+        if (AMediaExtractor* ex = input.demuxer(); ex != nullptr) {
+            bool eos = false;
+            const std::int64_t cached = AMediaExtractor_getCachedDuration(ex, &eos);
+            if (cached > 0) {
+                const std::int64_t est = session.clockUs() + cached;
+                std::int64_t prev = session.bufferedUs.load(std::memory_order_relaxed);
+                while (est > prev &&
+                       !session.bufferedUs.compare_exchange_weak(
+                           prev, est, std::memory_order_relaxed)) {
+                }
+            }
+        }
+        return fed;
     };
     std::int64_t audioDiscardUs = 0;
     std::int64_t videoDiscardUs = 0;
@@ -1422,6 +1453,7 @@ void Player::decodeLoop(Session& session) {
         bool progressed = false;
 
         if (std::int64_t target = session.seekRequestUs.exchange(-1); target >= 0) {
+            session.bufferedUs.store(target, std::memory_order_relaxed);
             if (main->live) {
                 // A live stream seeks by starting over at the segment holding the target.
                 if (!restartLive(target)) {
