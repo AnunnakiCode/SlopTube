@@ -7,8 +7,10 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -32,11 +34,12 @@ struct Texture {
     [[nodiscard]] ImTextureRef ref() const { return ImTextureRef(static_cast<ImTextureID>(id)); }
 };
 
-// Downloads, decodes (off the UI thread) and uploads remote images, keeping a bounded LRU set
-// of GPU textures. All public methods run on the UI thread.
+// Downloads, caches on disk, decodes (off the UI thread) and uploads remote images, keeping a
+// bounded LRU set of GPU textures. All public methods run on the UI thread.
 class Thumbnails {
 public:
-    Thumbnails(const http::Client& http, TaskQueue& tasks, int decodeWidth, std::size_t capacity);
+    Thumbnails(const http::Client& http, TaskQueue& tasks, int decodeWidth, std::size_t capacity,
+               std::filesystem::path cacheDir = {});
     ~Thumbnails();
 
     Thumbnails(const Thumbnails&) = delete;
@@ -67,6 +70,7 @@ private:
     TaskQueue& m_tasks;
     int m_decodeWidth;
     std::size_t m_capacity;
+    std::filesystem::path m_cacheDir;
     std::uint64_t m_frame = 0;
     std::unordered_map<std::string, Entry> m_entries;
     // Decoded on workers, uploaded a few per frame: a burst landing after a fling would otherwise

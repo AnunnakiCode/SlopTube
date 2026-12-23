@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
+#include <fstream>
 #include <vector>
 
 namespace sloptube::app {
@@ -28,11 +30,113 @@ constexpr std::string_view kThumbnailSuffix = "/hqdefault.jpg";
 // Avatar URLs carry their size as "=s<pixels>" followed by more options or the end.
 constexpr std::string_view kAvatarSizeMarker = "=s";
 
-// Requests not drawn for this many frames are abandoned (scrolled past during a fling).
-constexpr std::uint64_t kAbandonAfterFrames = 30;
+// Requests not drawn for this many frames are abandoned (~1.5 s at 60 fps).
+constexpr std::uint64_t kAbandonAfterFrames = 90;
 
-// Texture uploads per frame: about 1 ms each for a 480x360 thumbnail on the target phone.
-constexpr int kUploadsPerFrame = 2;
+// Texture uploads per frame: up to 4 keeps fast scrolls snappy without stalling frames.
+constexpr int kUploadsPerFrame = 4;
+
+// Bounded disk cache for encoded thumbnails and avatars.
+constexpr std::uintmax_t kMaxCacheBytes = 40ULL * 1024ULL * 1024ULL;
+constexpr std::uintmax_t kTrimTargetBytes = 30ULL * 1024ULL * 1024ULL;
+constexpr std::size_t kMaxEntryBytes = 2ULL * 1024ULL * 1024ULL;
+
+std::filesystem::path cachePathForUrl(const std::filesystem::path& cacheDir,
+                                      std::string_view url) {
+    // FNV-1a 64-bit hash: fast, stable across runs, zero extra dependencies.
+    std::uint64_t hash = 14695981039346656037ULL;
+    for (unsigned char ch : url) {
+        hash ^= static_cast<std::uint64_t>(ch);
+        hash *= 1099511628211ULL;
+    }
+    return cacheDir / std::format("{:016x}.img", hash);
+}
+
+bool readFile(const std::filesystem::path& path, std::string& out) {
+    std::error_code ec;
+    const auto sz = std::filesystem::file_size(path, ec);
+    if (ec || sz == 0 || sz > kMaxEntryBytes) {
+        return false;
+    }
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return false;
+    }
+    out.resize(static_cast<std::size_t>(sz));
+    in.read(out.data(), static_cast<std::streamsize>(sz));
+    return in.gcount() == static_cast<std::streamsize>(sz);
+}
+
+void writeFileAtomic(const std::filesystem::path& path, const std::string& data) {
+    if (data.empty() || data.size() > kMaxEntryBytes) {
+        return;
+    }
+    std::error_code ec;
+    auto tmp = path;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            return;
+        }
+        out.write(data.data(), static_cast<std::streamsize>(data.size()));
+        if (!out) {
+            std::filesystem::remove(tmp, ec);
+            return;
+        }
+    }
+    std::filesystem::rename(tmp, path, ec);
+    if (ec) {
+        std::filesystem::remove(tmp, ec);
+    }
+}
+
+void pruneCache(const std::filesystem::path& cacheDir) {
+    std::error_code ec;
+    if (!std::filesystem::is_directory(cacheDir, ec)) {
+        return;
+    }
+    struct Item {
+        std::filesystem::path path;
+        std::uintmax_t size = 0;
+        std::filesystem::file_time_type mtime;
+    };
+    std::vector<Item> items;
+    std::uintmax_t total = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(cacheDir, ec)) {
+        if (ec || !entry.is_regular_file(ec)) {
+            continue;
+        }
+        const auto ext = entry.path().extension();
+        if (ext == ".tmp") {
+            std::filesystem::remove(entry.path(), ec);
+            continue;
+        }
+        const auto sz = entry.file_size(ec);
+        if (ec) {
+            continue;
+        }
+        const auto mt = entry.last_write_time(ec);
+        if (ec) {
+            continue;
+        }
+        total += sz;
+        items.push_back({entry.path(), sz, mt});
+    }
+    if (total <= kMaxCacheBytes) {
+        return;
+    }
+    std::ranges::sort(items, [](const Item& a, const Item& b) { return a.mtime < b.mtime; });
+    for (const auto& item : items) {
+        if (total <= kTrimTargetBytes) {
+            break;
+        }
+        std::filesystem::remove(item.path, ec);
+        if (!ec) {
+            total -= item.size;
+        }
+    }
+}
 
 bool decode(const std::string& encoded, int maxWidth, Decoded& out) {
     AImageDecoder* decoder = nullptr;
@@ -156,11 +260,18 @@ std::string avatarUrl(std::string_view url, int pixels) {
 }
 
 Thumbnails::Thumbnails(const http::Client& http, TaskQueue& tasks, int decodeWidth,
-                       std::size_t capacity)
+                       std::size_t capacity, std::filesystem::path cacheDir)
     : m_http(http)
     , m_tasks(tasks)
     , m_decodeWidth(decodeWidth)
-    , m_capacity(capacity) {}
+    , m_capacity(capacity)
+    , m_cacheDir(std::move(cacheDir)) {
+    if (!m_cacheDir.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(m_cacheDir, ec);
+        m_tasks.run([dir = m_cacheDir] { pruneCache(dir); });
+    }
+}
 
 Thumbnails::~Thumbnails() {
     for (auto& [url, entry] : m_entries) {
@@ -171,7 +282,7 @@ Thumbnails::~Thumbnails() {
 
 void Thumbnails::beginFrame() {
     ++m_frame;
-    // The images on screen most recently first, a couple per frame.
+    // The images on screen most recently first, a few per frame.
     for (int uploaded = 0; uploaded < kUploadsPerFrame && !m_decoded.empty(); ++uploaded) {
         const auto lastUsed = [&](const auto& pending) {
             const auto entry = m_entries.find(pending.first);
@@ -206,15 +317,37 @@ const Texture* Thumbnails::get(const std::string& url, int maxWidth) {
 
     entry.cancelled = std::make_shared<std::atomic<bool>>(false);
     m_tasks.run([this, url, cancelled = entry.cancelled, alive = std::weak_ptr(m_alive),
-                 width = maxWidth > 0 ? maxWidth : m_decodeWidth, &http = m_http,
-                 &tasks = m_tasks] {
+                 width = maxWidth > 0 ? maxWidth : m_decodeWidth, cacheDir = m_cacheDir,
+                 &http = m_http, &tasks = m_tasks] {
         if (cancelled->load()) {
             return;
         }
-        auto response = http.send({.url = url});
+        std::string encoded;
+        std::filesystem::path cachePath;
+        bool fromDisk = false;
+        if (!cacheDir.empty()) {
+            cachePath = cachePathForUrl(cacheDir, url);
+            fromDisk = readFile(cachePath, encoded);
+        }
+        if (!fromDisk) {
+            auto response = http.send({.url = url});
+            if (!response || !response->ok() || cancelled->load()) {
+                return;
+            }
+            encoded = std::move(response->body);
+            if (!cachePath.empty()) {
+                writeFileAtomic(cachePath, encoded);
+            }
+        }
+        if (cancelled->load()) {
+            return;
+        }
         auto decoded = std::make_shared<Decoded>();
-        if (!response || !response->ok() || cancelled->load() ||
-            !decode(response->body, width, *decoded)) {
+        if (!decode(encoded, width, *decoded)) {
+            if (fromDisk && !cachePath.empty()) {
+                std::error_code ec;
+                std::filesystem::remove(cachePath, ec);
+            }
             return;
         }
         tasks.post([this, url, alive, decoded] {
