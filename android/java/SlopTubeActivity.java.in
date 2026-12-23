@@ -409,8 +409,9 @@ protected void onActivityResult(int request, int result, Intent data) {
         runOnUiThread(() -> {
             try {
                 UploadsJob.schedule(this, enabled);
-            } catch (RuntimeException failed) {
-                return; // The scheduler refused: no notifications this time.
+            } catch (Throwable failed) {
+                UploadsJob.writeStatus(this, "error schedule: " + failed.getClass().getSimpleName());
+                return;
             }
             if (enabled && Build.VERSION.SDK_INT >= 33
                     && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
