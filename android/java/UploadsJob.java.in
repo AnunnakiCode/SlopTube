@@ -94,12 +94,18 @@ public final class UploadsJob extends JobService {
                                 .build());
             }
         }
-        // Always refresh the immediate 3s check so toggling ON triggers a prompt run.
-        scheduleAlarm(context, 3_000L);
-        File statusFile = new File(context.getFilesDir(), "uploads_status.txt");
-        if (!statusFile.exists()) {
-            writeStatus(context, "programada (esperando alarma 3s)");
-        }
+        // Schedule periodic background checks AND run one right now in this process
+        // so HyperOS/MIUI battery throttling cannot delay the check.
+        scheduleAlarm(context, PERIOD_MS);
+        final Context app = context.getApplicationContext();
+        new Thread(() -> {
+            try {
+                runCheck(app);
+            } catch (Throwable failed) {
+                Log.w(TAG, "direct check failed", failed);
+                writeStatus(app, "error check: " + failed.getClass().getSimpleName());
+            }
+        }).start();
     }
 
     static void writeStatus(Context context, String detail) {
@@ -166,7 +172,7 @@ public final class UploadsJob extends JobService {
         return true; // Try again later.
     }
 
-    private static void runCheck(Context context) {
+    private static synchronized void runCheck(Context context) {
         Locale locale = Locale.getDefault();
         String[] found = nativeNewUploads(context.getFilesDir().getAbsolutePath(),
                 locale.getLanguage(), locale.getCountry());
@@ -215,6 +221,7 @@ public final class UploadsJob extends JobService {
             Notification notification = builder.build();
             manager.notify(videoId.hashCode(), notification);
         }
+        writeStatus(context, "notificadas: " + count);
     }
 
     private static Bitmap thumbnail(String videoId) {
