@@ -136,7 +136,7 @@ std::string pillTime(std::int64_t timeMs) {
 // The progress bar over [x0, x1], filled up to `filledX`, split at the chapters.
 void drawProgressBar(const Canvas& c, float x0, float x1, float y0, float y1, float filledX,
                      float bufferedX, std::span<const innertube::Chapter> chapters,
-                     std::int64_t durationMs, float gapDp) {
+                     std::int64_t durationMs, float gapDp, ImU32 fillColor = theme::kAccent) {
     const auto xAt = [&](std::int64_t ms) {
         return x0 + (x1 - x0) * std::clamp(static_cast<float>(ms) / static_cast<float>(durationMs),
                                            0.0f, 1.0f);
@@ -154,7 +154,7 @@ void drawProgressBar(const Canvas& c, float x0, float x1, float y0, float y1, fl
             c.rect({from, y0}, {std::min(to, bufferedX), y1}, IM_COL32(255, 255, 255, 145));
         }
         if (filledX > from) {
-            c.rect({from, y0}, {std::min(to, filledX), y1}, theme::kAccent);
+            c.rect({from, y0}, {std::min(to, filledX), y1}, fillColor);
         }
     }
 }
@@ -2829,10 +2829,11 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
                                barY + c.dp(theme::kProgressHeight) * 0.5f},
                               c.dp(seeking ? theme::kScrubHandle : theme::kProgressHandle),
                               theme::kAccent);
-    } else if (!m_fullscreen && !m_watch.fine) {
-        // Thin translucent white edge line separating the portrait video from the title area.
-        const float lineH = std::max(1.0f, c.dp(1.0f));
-        c.rect({min.x, max.y - lineH}, {max.x, max.y}, IM_COL32(255, 255, 255, 95));
+    } else if (!m_fullscreen && !m_watch.fine && durationMs > 0) {
+        // Passive chapter-split progress bar at 3 dp height: white played + translucent grey track.
+        const float playedX = toX(playedMs);
+        drawProgressBar(c, min.x, max.x, barY, max.y, playedX, playedX, chapters, durationMs,
+                        kChapterGap, IM_COL32(255, 255, 255, 220));
     }
     if (m_watch.controlsVisible && !hideControls && !autoplaying) {
         // Controls stay clear of a display cutout beside a fullscreen video.
