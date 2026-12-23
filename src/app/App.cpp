@@ -151,7 +151,7 @@ void drawProgressBar(const Canvas& c, float x0, float x1, float y0, float y1, fl
         }
         c.rect({from, y0}, {to, y1}, theme::kTrack);
         if (bufferedX > from) {
-            c.rect({from, y0}, {std::min(to, bufferedX), y1}, IM_COL32(255, 255, 255, 115));
+            c.rect({from, y0}, {std::min(to, bufferedX), y1}, IM_COL32(255, 255, 255, 145));
         }
         if (filledX > from) {
             c.rect({from, y0}, {std::min(to, filledX), y1}, theme::kAccent);
