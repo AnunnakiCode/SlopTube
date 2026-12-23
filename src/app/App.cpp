@@ -2830,10 +2830,11 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
                               c.dp(seeking ? theme::kScrubHandle : theme::kProgressHandle),
                               theme::kAccent);
     } else if (!m_fullscreen && !m_watch.fine && durationMs > 0) {
-        // Passive chapter-split progress bar at 3 dp height: white played + translucent grey track.
+        // Passive chapter-split progress bar matching YouTube's 2 dp height and softer white tone.
+        const float passiveY = max.y - c.dp(2.0f);
         const float playedX = toX(playedMs);
-        drawProgressBar(c, min.x, max.x, barY, max.y, playedX, playedX, chapters, durationMs,
-                        kChapterGap, IM_COL32(255, 255, 255, 220));
+        drawProgressBar(c, min.x, max.x, passiveY, max.y, playedX, playedX, chapters, durationMs,
+                        kChapterGap, IM_COL32(255, 255, 255, 190));
     }
     if (m_watch.controlsVisible && !hideControls && !autoplaying) {
         // Controls stay clear of a display cutout beside a fullscreen video.
