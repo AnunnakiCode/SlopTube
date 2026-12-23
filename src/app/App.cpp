@@ -135,8 +135,8 @@ std::string pillTime(std::int64_t timeMs) {
 
 // The progress bar over [x0, x1], filled up to `filledX`, split at the chapters.
 void drawProgressBar(const Canvas& c, float x0, float x1, float y0, float y1, float filledX,
-                     std::span<const innertube::Chapter> chapters, std::int64_t durationMs,
-                     float gapDp) {
+                     float bufferedX, std::span<const innertube::Chapter> chapters,
+                     std::int64_t durationMs, float gapDp) {
     const auto xAt = [&](std::int64_t ms) {
         return x0 + (x1 - x0) * std::clamp(static_cast<float>(ms) / static_cast<float>(durationMs),
                                            0.0f, 1.0f);
@@ -150,6 +150,9 @@ void drawProgressBar(const Canvas& c, float x0, float x1, float y0, float y1, fl
             continue;
         }
         c.rect({from, y0}, {to, y1}, theme::kTrack);
+        if (bufferedX > from) {
+            c.rect({from, y0}, {std::min(to, bufferedX), y1}, IM_COL32(255, 255, 255, 115));
+        }
         if (filledX > from) {
             c.rect({from, y0}, {std::min(to, filledX), y1}, theme::kAccent);
         }
@@ -2816,8 +2819,12 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
         m_watch.info ? std::span<const innertube::Chapter>(m_watch.info->chapters)
                      : std::span<const innertube::Chapter>();
     if ((m_watch.controlsVisible || seeking) && !m_watch.fine && durationMs > 0) {
-        drawProgressBar(c, min.x, max.x, barY, max.y, toX(playedMs), chapters, durationMs,
-                        seeking ? kSeekingChapterGap : kChapterGap);
+        const std::int64_t bufferedMs = live
+                                            ? playedMs
+                                            : std::clamp<std::int64_t>(
+                                                  m_player.bufferedUs() / 1000, playedMs, durationMs);
+        drawProgressBar(c, min.x, max.x, barY, max.y, toX(playedMs), toX(bufferedMs),
+                        chapters, durationMs, seeking ? kSeekingChapterGap : kChapterGap);
         list->AddCircleFilled({seeking ? toX(m_watch.seek->targetMs) : toX(playedMs),
                                barY + c.dp(theme::kProgressHeight) * 0.5f},
                               c.dp(seeking ? theme::kScrubHandle : theme::kProgressHandle),
