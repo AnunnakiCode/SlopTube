@@ -303,20 +303,12 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
         switchRow(frame, "Última revisión", status, {min.x, y}, width, std::nullopt);
         y += row;
         if (switchRow(frame, "Revisar ahora",
-                      "Busca videos nuevos de tus suscripciones al instante",
+                      "Busca videos nuevos y envía las notificaciones al instante",
                       {min.x, y}, width, std::nullopt) &&
             !screen.feed->scroller.moving()) {
             later([this] {
-                showToast("Revisando suscripciones...");
-                innertube::Locale locale;
-                locale.region = m_api.region();
-                const auto dataDir = m_platform.dataDirectory();
-                m_tasks.run([this, dataDir, locale = std::move(locale)] {
-                    const auto found = newUploads(dataDir, locale);
-                    m_tasks.post([this, count = found.size()] {
-                        showToast("Revisado: " + std::to_string(count) + " nuevos");
-                    });
-                });
+                showToast("Revisando y notificando...");
+                m_platform.setUploadNotifications(true);
             });
         }
         y += row;
