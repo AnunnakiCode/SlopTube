@@ -85,18 +85,33 @@ public final class UploadsJob extends JobService {
             return;
         }
         if (scheduler != null) {
-            JobInfo existing = scheduler.getPendingJob(JOB_ID);
-            if (existing == null || existing.getIntervalMillis() != PERIOD_MS) {
-                scheduler.schedule(new JobInfo.Builder(JOB_ID, new ComponentName(context, UploadsJob.class))
-                                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                                .setPeriodic(PERIOD_MS)
-                                .setPersisted(true)
-                                .build());
+            try {
+                JobInfo existing = scheduler.getPendingJob(JOB_ID);
+                if (existing == null || existing.getIntervalMillis() != PERIOD_MS) {
+                    scheduler.schedule(new JobInfo.Builder(JOB_ID, new ComponentName(context, UploadsJob.class))
+                                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                                    .setPeriodic(PERIOD_MS)
+                                    .setPersisted(true)
+                                    .build());
+                }
+            } catch (Throwable failed) {
+                Log.w(TAG, "persisted JobScheduler failed, retrying without setPersisted", failed);
+                try {
+                    scheduler.schedule(new JobInfo.Builder(JOB_ID, new ComponentName(context, UploadsJob.class))
+                                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                                    .setPeriodic(PERIOD_MS)
+                                    .build());
+                } catch (Throwable ignored) {
+                    Log.w(TAG, "JobScheduler unavailable", ignored);
+                }
             }
         }
-        // Schedule periodic background checks AND run one right now in this process
-        // so HyperOS/MIUI battery throttling cannot delay the check.
-        scheduleAlarm(context, PERIOD_MS);
+        // Schedule periodic background alarm safely without aborting if restricted.
+        try {
+            scheduleAlarm(context, PERIOD_MS);
+        } catch (Throwable failed) {
+            Log.w(TAG, "scheduleAlarm failed", failed);
+        }
         final Context app = context.getApplicationContext();
         new Thread(() -> {
             try {
