@@ -36,8 +36,8 @@ using innertube::Item;
 using innertube::ItemKind;
 
 constexpr std::size_t kWorkerThreads = 8;
-constexpr std::size_t kThumbnailCapacity = 48;
-constexpr int kThumbnailDecodeWidth = 1280; // Source resolution of maxresdefault.jpg.
+constexpr std::size_t kThumbnailCapacity = 160;
+constexpr int kThumbnailDecodeWidth = 640; // Sharp on phones, 4x less decode/upload than 1280.
 constexpr std::string_view kWordmarkAccent = "Slop";
 constexpr std::string_view kWordmarkRest = "Tube";
 
@@ -222,7 +222,8 @@ App::App(android_app* native)
     m_fonts = loadFonts(*io.Fonts, theme::kTitleSize * m_density, m_platform.locale().language,
                         m_platform.locale().region, m_emoji);
     m_thumbnails =
-        std::make_unique<Thumbnails>(m_http, m_tasks, kThumbnailDecodeWidth, kThumbnailCapacity);
+        std::make_unique<Thumbnails>(m_http, m_tasks, kThumbnailDecodeWidth, kThumbnailCapacity,
+                                     m_platform.dataDirectory() / "thumb_cache");
     m_avatars =
         std::make_unique<Avatars>(m_api, m_tasks, m_platform.dataDirectory() / kAvatarCacheFile);
     m_videoSurface = std::make_unique<media::VideoSurface>(m_display.eglDisplay());
