@@ -3,7 +3,6 @@
 
 #include "app/App.hpp"
 #include "app/DataFiles.hpp"
-#include "app/notifications/Uploads.hpp"
 #include "app/ui/Strings.hpp"
 #include "app/ui/Theme.hpp"
 #include "core/BuildInfo.hpp"
@@ -293,25 +292,6 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
         }
     } else if (page == kNotificationsPage) {
         toggleRow(kToggles[3]);
-        std::string status = "Sin revisiones aún (esperando ~15 min)";
-        if (std::ifstream in(m_platform.dataDirectory() / "uploads_status.txt"); in) {
-            std::string line;
-            if (std::getline(in, line) && !line.empty()) {
-                status = std::move(line);
-            }
-        }
-        switchRow(frame, "Última revisión", status, {min.x, y}, width, std::nullopt);
-        y += row;
-        if (switchRow(frame, "Revisar ahora",
-                      "Busca videos nuevos y envía las notificaciones al instante",
-                      {min.x, y}, width, std::nullopt) &&
-            !screen.feed->scroller.moving()) {
-            later([this] {
-                showToast("Revisando y notificando...");
-                m_platform.setUploadNotifications(true);
-            });
-        }
-        y += row;
     } else if (page == kUpdatesPage) {
         if (switchRow(frame, tr(Text::CheckUpdatesAutomatically), tr(Text::CheckUpdatesDetail),
                       {min.x, y}, width, m_settings.checkUpdates) &&
