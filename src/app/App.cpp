@@ -627,6 +627,14 @@ void App::openVideo(Item item, VideoSource source, bool recordHistory) {
     m_watch = WatchState{.item = std::move(item), .source = std::move(source)};
     m_watch.queueRepeat = prevRepeat;
     m_watch.queueScroller = prevQueueScroller;
+    // Immediately move/prepend the opened video to the front of the local History shelf.
+    if (m_session.signedIn() && !m_watch.item.id.empty() && m_watch.item.kind == ItemKind::Video) {
+        auto& historyItems = m_historyShelf->page.items;
+        std::erase_if(historyItems,
+                      [&](const Item& existing) { return existing.id == m_watch.item.id; });
+        historyItems.insert(historyItems.begin(), m_watch.item);
+        m_historyShelf->loaded = true;
+    }
     if (auto local = m_downloads->localCaptions(id)) {
         m_subtitles->openLocal(id, std::move(*local));
     } else {
@@ -1486,6 +1494,10 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
             }
             if (!result) {
                 feed->error = std::move(result.error().message);
+                if (append) {
+                    // Stop the bottom pagination spinner from looping on a failing continuation.
+                    feed->page.continuation.clear();
+                }
                 return;
             }
             if (feed->keep) {
@@ -1555,7 +1567,11 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
                 }
             }
             if (append) {
-                innertube::appendPage(feed->page, std::move(*result));
+                if (result->items.empty()) {
+                    feed->page.continuation.clear();
+                } else {
+                    innertube::appendPage(feed->page, std::move(*result));
+                }
             } else {
                 feed->page = std::move(*result);
             }
