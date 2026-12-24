@@ -5,12 +5,17 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -35,7 +40,8 @@ struct Texture {
 };
 
 // Downloads, caches on disk, decodes (off the UI thread) and uploads remote images, keeping a
-// bounded LRU set of GPU textures. All public methods run on the UI thread.
+// bounded LRU set of GPU textures. Cached reads run on a dedicated local pool so they never wait
+// behind slow network calls. All public methods run on the UI thread.
 class Thumbnails {
 public:
     Thumbnails(const http::Client& http, TaskQueue& tasks, int decodeWidth, std::size_t capacity,
@@ -63,6 +69,8 @@ private:
         std::shared_ptr<std::atomic<bool>> cancelled;
     };
 
+    void enqueueDisk(std::function<void()> task);
+    void diskWorkerLoop();
     void evict();
     void upload(const std::string& url, const Decoded& decoded);
 
@@ -77,6 +85,14 @@ private:
     // be uploaded in one frame (about 1 ms per thumbnail).
     std::vector<std::pair<std::string, std::shared_ptr<Decoded>>> m_decoded;
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+
+    // Dedicated LIFO worker pool for local disk-cache reads so cached thumbnails appear
+    // instantly even when the shared network queue is saturated.
+    std::mutex m_diskMutex;
+    std::condition_variable m_diskCv;
+    std::deque<std::function<void()>> m_diskQueue;
+    bool m_stopping = false;
+    std::vector<std::thread> m_diskWorkers;
 };
 
 [[nodiscard]] std::string thumbnailUrl(std::string_view videoId);

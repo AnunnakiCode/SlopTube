@@ -36,6 +36,9 @@ constexpr std::uint64_t kAbandonAfterFrames = 90;
 // Texture uploads per frame: up to 4 keeps fast scrolls snappy without stalling frames.
 constexpr int kUploadsPerFrame = 4;
 
+// Dedicated threads for local disk-cache reads/decodes (never wait on HTTP).
+constexpr std::size_t kDiskWorkerCount = 2;
+
 // Bounded disk cache for encoded thumbnails and avatars.
 constexpr std::uintmax_t kMaxCacheBytes = 40ULL * 1024ULL * 1024ULL;
 constexpr std::uintmax_t kTrimTargetBytes = 30ULL * 1024ULL * 1024ULL;
@@ -269,14 +272,51 @@ Thumbnails::Thumbnails(const http::Client& http, TaskQueue& tasks, int decodeWid
     if (!m_cacheDir.empty()) {
         std::error_code ec;
         std::filesystem::create_directories(m_cacheDir, ec);
-        m_tasks.run([dir = m_cacheDir] { pruneCache(dir); });
+        m_diskWorkers.reserve(kDiskWorkerCount);
+        for (std::size_t i = 0; i < kDiskWorkerCount; ++i) {
+            m_diskWorkers.emplace_back([this] { diskWorkerLoop(); });
+        }
+        enqueueDisk([dir = m_cacheDir] { pruneCache(dir); });
     }
 }
 
 Thumbnails::~Thumbnails() {
+    {
+        const std::scoped_lock lock(m_diskMutex);
+        m_stopping = true;
+    }
+    m_diskCv.notify_all();
+    for (auto& worker : m_diskWorkers) {
+        worker.join();
+    }
     for (auto& [url, entry] : m_entries) {
         entry.cancelled->store(true);
         glDeleteTextures(1, &entry.texture.id);
+    }
+}
+
+void Thumbnails::enqueueDisk(std::function<void()> task) {
+    {
+        const std::scoped_lock lock(m_diskMutex);
+        m_diskQueue.push_back(std::move(task));
+    }
+    m_diskCv.notify_one();
+}
+
+void Thumbnails::diskWorkerLoop() {
+    for (;;) {
+        std::function<void()> task;
+        {
+            std::unique_lock lock(m_diskMutex);
+            m_diskCv.wait(lock, [this] { return m_stopping || !m_diskQueue.empty(); });
+            if (m_stopping && m_diskQueue.empty()) {
+                return;
+            }
+            // LIFO: serve the images most recently visible on screen first.
+            task = std::move(m_diskQueue.back());
+            m_diskQueue.pop_back();
+        }
+        task();
     }
 }
 
@@ -316,38 +356,28 @@ const Texture* Thumbnails::get(const std::string& url, int maxWidth) {
     }
 
     entry.cancelled = std::make_shared<std::atomic<bool>>(false);
-    m_tasks.run([this, url, cancelled = entry.cancelled, alive = std::weak_ptr(m_alive),
-                 width = maxWidth > 0 ? maxWidth : m_decodeWidth, cacheDir = m_cacheDir,
-                 &http = m_http, &tasks = m_tasks] {
+    const int width = maxWidth > 0 ? maxWidth : m_decodeWidth;
+    auto cancelled = entry.cancelled;
+    auto alive = std::weak_ptr(m_alive);
+
+    auto fetchFromNetwork = [this, url, cancelled, alive, width, cacheDir = m_cacheDir,
+                             &http = m_http, &tasks = m_tasks] {
         if (cancelled->load()) {
             return;
         }
-        std::string encoded;
-        std::filesystem::path cachePath;
-        bool fromDisk = false;
-        if (!cacheDir.empty()) {
-            cachePath = cachePathForUrl(cacheDir, url);
-            fromDisk = readFile(cachePath, encoded);
+        auto response = http.send({.url = url});
+        if (!response || !response->ok() || cancelled->load()) {
+            return;
         }
-        if (!fromDisk) {
-            auto response = http.send({.url = url});
-            if (!response || !response->ok() || cancelled->load()) {
-                return;
-            }
-            encoded = std::move(response->body);
-            if (!cachePath.empty()) {
-                writeFileAtomic(cachePath, encoded);
-            }
+        std::string encoded = std::move(response->body);
+        if (!cacheDir.empty()) {
+            writeFileAtomic(cachePathForUrl(cacheDir, url), encoded);
         }
         if (cancelled->load()) {
             return;
         }
         auto decoded = std::make_shared<Decoded>();
         if (!decode(encoded, width, *decoded)) {
-            if (fromDisk && !cachePath.empty()) {
-                std::error_code ec;
-                std::filesystem::remove(cachePath, ec);
-            }
             return;
         }
         tasks.post([this, url, alive, decoded] {
@@ -355,7 +385,36 @@ const Texture* Thumbnails::get(const std::string& url, int maxWidth) {
                 m_decoded.emplace_back(url, decoded);
             }
         });
-    });
+    };
+
+    if (!m_diskWorkers.empty()) {
+        enqueueDisk([this, url, cancelled, alive, width, cacheDir = m_cacheDir,
+                     &tasks = m_tasks, fetchFromNetwork = std::move(fetchFromNetwork)]() mutable {
+            if (cancelled->load()) {
+                return;
+            }
+            const auto cachePath = cachePathForUrl(cacheDir, url);
+            std::string encoded;
+            if (readFile(cachePath, encoded)) {
+                auto decoded = std::make_shared<Decoded>();
+                if (decode(encoded, width, *decoded)) {
+                    tasks.post([this, url, alive, decoded] {
+                        if (!alive.expired()) {
+                            m_decoded.emplace_back(url, decoded);
+                        }
+                    });
+                    return;
+                }
+                std::error_code ec;
+                std::filesystem::remove(cachePath, ec);
+            }
+            if (!cancelled->load()) {
+                tasks.run(std::move(fetchFromNetwork));
+            }
+        });
+    } else {
+        m_tasks.run(std::move(fetchFromNetwork));
+    }
     return nullptr;
 }
 
