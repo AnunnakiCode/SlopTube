@@ -4484,7 +4484,15 @@ void appendPage(Page& page, Page next) {
         });
     };
     std::erase_if(next.items, present);
-    page.continuation = next.items.empty() ? std::string() : std::move(next.continuation);
+    const bool sameToken = !next.continuation.empty() && next.continuation == page.continuation;
+    if (next.continuation.empty() || sameToken) {
+        page.continuation.clear();
+    } else if (!next.items.empty() || !next.posts.empty() ||
+               page.source == Endpoint::ChannelTab) {
+        page.continuation = std::move(next.continuation);
+    } else {
+        page.continuation.clear();
+    }
     page.items.insert(page.items.end(), std::make_move_iterator(next.items.begin()),
                       std::make_move_iterator(next.items.end()));
 }
