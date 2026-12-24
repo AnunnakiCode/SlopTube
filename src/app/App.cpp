@@ -349,10 +349,11 @@ void App::onWindowCreated(ANativeWindow* window) {
     ImGui_ImplAndroid_Init(window);
     onInsetsChanged();
 
-    // Refresh YouTube watch history when returning to the app.
+    // Refresh YouTube watch history silently when returning to the app without wiping items.
     if (m_session.signedIn() && !m_historyShelf->loading) {
-        m_historyShelf->page = {};
-        m_historyShelf->loaded = false;
+        if (!m_historyShelf->page.items.empty()) {
+            m_historyShelf->refreshing = true;
+        }
         load(m_historyShelf, [this] {
             return m_api.feed(innertube::Feed::History);
         });
@@ -2364,6 +2365,11 @@ void App::drawYou(Frame& frame, ImVec2 min, ImVec2 max) {
                     later([this] {
                         Screen screen{.route = Route::History,
                                       .title = std::string(tr(Text::History))};
+                        if (!m_historyShelf->page.items.empty()) {
+                            screen.feed->page = m_historyShelf->page;
+                            screen.feed->loaded = true;
+                            screen.feed->refreshing = true;
+                        }
                         load(screen.feed, [this] { return m_api.feed(innertube::Feed::History); });
                         push(std::move(screen));
                     });
