@@ -1573,12 +1573,21 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
             }
             if (append) {
                 const bool isHome = (feed == m_tabFeeds[std::to_underlying(Tab::Home)]);
+                const bool wasRefill = (feed->page.continuation == "__REFILL__");
                 const bool hasNewToken = !result->continuation.empty() &&
                                          result->continuation != feed->page.continuation;
                 if (result->items.empty() && !(isHome && hasNewToken)) {
                     feed->page.continuation.clear();
                 } else {
+                    const std::size_t beforeCount = feed->page.items.size();
                     innertube::appendPage(feed->page, std::move(*result));
+                    const bool addedAny = feed->page.items.size() > beforeCount;
+                    // When YouTube WEB Home ends (~320 items, next=NO), automatically request a
+                    // fresh Home batch so scrolling keeps going without resetting position.
+                    if (isHome && m_homeChipIndex == 0 && feed->page.continuation.empty() &&
+                        addedAny && !wasRefill) {
+                        feed->page.continuation = "__REFILL__";
+                    }
                 }
             } else {
                 feed->page = std::move(*result);
@@ -1610,6 +1619,13 @@ void App::selectHomeChip(int index) {
 }
 
 void App::loadMore(const std::shared_ptr<Feed>& feed) {
+    if (feed == m_tabFeeds[std::to_underlying(Tab::Home)] && m_homeChipIndex == 0 &&
+        feed->page.continuation == "__REFILL__") {
+        load(feed, [this, cookies = m_youtubeCookies] {
+            return m_api.feed(innertube::Feed::Home, cookies);
+        });
+        return;
+    }
     innertube::Page cursor{.continuation = feed->page.continuation, .source = feed->page.source};
     load(feed, [this, cursor = std::move(cursor), cookies = m_youtubeCookies] {
         return m_api.continuation(cursor, cookies);
