@@ -4478,12 +4478,17 @@ Result<json::Element> Api::post(Endpoint endpoint, ClientKind client, json::Writ
 }
 
 void appendPage(Page& page, Page next) {
-    const auto present = [&](const Item& item) {
-        return std::ranges::any_of(page.items, [&](const Item& existing) {
+    std::vector<Item> unique;
+    unique.reserve(next.items.size());
+    for (auto& item : next.items) {
+        const auto matches = [&](const Item& existing) {
             return existing.kind == item.kind && existing.id == item.id;
-        });
-    };
-    std::erase_if(next.items, present);
+        };
+        if (!std::ranges::any_of(page.items, matches) && !std::ranges::any_of(unique, matches)) {
+            unique.push_back(std::move(item));
+        }
+    }
+    next.items = std::move(unique);
     const bool sameToken = !next.continuation.empty() && next.continuation == page.continuation;
     if (next.continuation.empty() || sameToken) {
         page.continuation.clear();
