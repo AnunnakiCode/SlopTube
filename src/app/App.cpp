@@ -1480,6 +1480,11 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
     const bool append = !wasRefreshing && feed->loaded && !feed->page.items.empty();
     m_tasks.run([this, target = std::weak_ptr(feed), request = std::move(request), append] {
         auto result = request();
+        if (!result) {
+            // One silent retry after a short pause absorbs brief Wi-Fi or server hiccups.
+            std::this_thread::sleep_for(std::chrono::milliseconds(350));
+            result = request();
+        }
         m_tasks.post([this, target, append, result = std::move(result)]() mutable {
             const auto feed = target.lock();
             if (!feed) {
@@ -1567,7 +1572,10 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
                 }
             }
             if (append) {
-                if (result->items.empty()) {
+                const bool isHome = (feed == m_tabFeeds[std::to_underlying(Tab::Home)]);
+                const bool hasNewToken = !result->continuation.empty() &&
+                                         result->continuation != feed->page.continuation;
+                if (result->items.empty() && !(isHome && hasNewToken)) {
                     feed->page.continuation.clear();
                 } else {
                     innertube::appendPage(feed->page, std::move(*result));
