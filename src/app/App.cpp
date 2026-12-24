@@ -35,6 +35,13 @@ namespace {
 using innertube::Item;
 using innertube::ItemKind;
 
+// Home endless rotation state (used only when m_homeChipIndex == 0 / "All").
+// Rotates through m_homeChips[1..] with non-empty tokens after FEwhat_to_watch finishes.
+int g_homeRefillChipIndex = 0;
+int g_homeEmptyAppendStreak = 0;
+constexpr std::string_view kRefillChipSentinel = "__REFILL_CHIP__";
+constexpr int kMaxEmptyAppendStreak = 3;
+
 constexpr std::size_t kWorkerThreads = 8;
 constexpr std::size_t kThumbnailCapacity = 160;
 constexpr int kThumbnailDecodeWidth = 640; // Sharp on phones, 4x less decode/upload than 1280.
@@ -1497,7 +1504,31 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
             if (finishedRefresh) {
                 feed->scroller.setOffset(0.0f);
             }
+            const bool isHome = (feed == m_tabFeeds[std::to_underlying(Tab::Home)]);
+            auto advanceToNextHomeChip = [&]() -> bool {
+                if (!isHome || m_homeChipIndex != 0) {
+                    return false;
+                }
+                for (std::size_t idx = static_cast<std::size_t>(g_homeRefillChipIndex + 1);
+                     idx < m_homeChips.size(); ++idx) {
+                    if (!m_homeChips[idx].token.empty()) {
+                        g_homeRefillChipIndex = static_cast<int>(idx);
+                        feed->page.continuation = std::string(kRefillChipSentinel);
+                        return true;
+                    }
+                }
+                return false;
+            };
             if (!result) {
+                if (append && isHome && m_homeChipIndex == 0 && advanceToNextHomeChip()) {
+                    // Skip a failing background chip source and keep Home scrolling.
+                    feed->error.clear();
+                    if (g_homeEmptyAppendStreak < kMaxEmptyAppendStreak) {
+                        ++g_homeEmptyAppendStreak;
+                        loadMore(feed);
+                    }
+                    return;
+                }
                 feed->error = std::move(result.error().message);
                 if (append) {
                     // Stop the bottom pagination spinner from looping on a failing continuation.
@@ -1516,7 +1547,7 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
                     return item.kind == innertube::ItemKind::Channel ||
                            item.kind == innertube::ItemKind::Short;
                 });
-                if (!result->chips.empty()) {
+                if (!result->chips.empty() && (!append || g_homeRefillChipIndex == 0)) {
                     m_homeChips = result->chips;
                 }
                 if (!append) {
@@ -1572,24 +1603,54 @@ void App::load(const std::shared_ptr<Feed>& feed, PageRequest request) {
                 }
             }
             if (append) {
-                const bool isHome = (feed == m_tabFeeds[std::to_underlying(Tab::Home)]);
-                const bool wasRefill = (feed->page.continuation == "__REFILL__");
+                const bool wasRefill = (feed->page.continuation == kRefillChipSentinel ||
+                                        feed->page.continuation == "__REFILL__");
                 const bool hasNewToken = !result->continuation.empty() &&
                                          result->continuation != feed->page.continuation;
+                bool addedAny = false;
                 if (result->items.empty() && !(isHome && hasNewToken)) {
                     feed->page.continuation.clear();
                 } else {
                     const std::size_t beforeCount = feed->page.items.size();
                     innertube::appendPage(feed->page, std::move(*result));
-                    const bool addedAny = feed->page.items.size() > beforeCount;
-                    // When YouTube WEB Home ends (~320 items, next=NO), automatically request a
-                    // fresh Home batch so scrolling keeps going without resetting position.
-                    if (isHome && m_homeChipIndex == 0 && feed->page.continuation.empty() &&
-                        addedAny && !wasRefill) {
-                        feed->page.continuation = "__REFILL__";
+                    addedAny = feed->page.items.size() > beforeCount;
+                }
+                if (isHome && m_homeChipIndex == 0) {
+                    if (addedAny) {
+                        g_homeEmptyAppendStreak = 0;
+                    }
+                    // When FEwhat_to_watch or the current background chip ends, rotate to the next
+                    // personalized Home chip token (like ReTube's ShelfTail) without resetting scroll.
+                    if (feed->page.continuation.empty()) {
+                        if (!advanceToNextHomeChip() && addedAny && !wasRefill &&
+                            g_homeRefillChipIndex == 0) {
+                            feed->page.continuation = "__REFILL__";
+                        }
+                    }
+                    // If filtering/dedupe left this page empty while more sources remain, immediately
+                    // chain the next request (capped so a broken endpoint cannot loop).
+                    if (!addedAny && !feed->page.continuation.empty() &&
+                        g_homeEmptyAppendStreak < kMaxEmptyAppendStreak) {
+                        ++g_homeEmptyAppendStreak;
+                        loadMore(feed);
                     }
                 }
             } else {
+                if (isHome) {
+                    g_homeRefillChipIndex = 0;
+                    g_homeEmptyAppendStreak = 0;
+                    std::vector<Item> unique;
+                    unique.reserve(result->items.size());
+                    for (auto& item : result->items) {
+                        const bool dup = std::ranges::any_of(unique, [&](const Item& existing) {
+                            return existing.kind == item.kind && existing.id == item.id;
+                        });
+                        if (!dup) {
+                            unique.push_back(std::move(item));
+                        }
+                    }
+                    result->items = std::move(unique);
+                }
                 feed->page = std::move(*result);
             }
         });
@@ -1605,6 +1666,8 @@ void App::selectHomeChip(int index) {
     }
     m_homeChipDir = (index > m_homeChipIndex) ? 1 : (index < m_homeChipIndex ? -1 : 0);
     m_homeChipIndex = index;
+    g_homeRefillChipIndex = 0;
+    g_homeEmptyAppendStreak = 0;
     m_homeChipsScrollToSelected = true;
     m_homeChipAnimStart = -1.0;
     const std::string token =
@@ -1619,12 +1682,24 @@ void App::selectHomeChip(int index) {
 }
 
 void App::loadMore(const std::shared_ptr<Feed>& feed) {
-    if (feed == m_tabFeeds[std::to_underlying(Tab::Home)] && m_homeChipIndex == 0 &&
-        feed->page.continuation == "__REFILL__") {
-        load(feed, [this, cookies = m_youtubeCookies] {
-            return m_api.feed(innertube::Feed::Home, cookies);
-        });
-        return;
+    if (feed == m_tabFeeds[std::to_underlying(Tab::Home)] && m_homeChipIndex == 0) {
+        if (feed->page.continuation == kRefillChipSentinel &&
+            g_homeRefillChipIndex > 0 &&
+            static_cast<std::size_t>(g_homeRefillChipIndex) < m_homeChips.size()) {
+            const std::string token = m_homeChips[static_cast<std::size_t>(g_homeRefillChipIndex)].token;
+            if (!token.empty()) {
+                load(feed, [this, token, cookies = m_youtubeCookies] {
+                    return m_api.homeChip(token, cookies);
+                });
+                return;
+            }
+        }
+        if (feed->page.continuation == "__REFILL__") {
+            load(feed, [this, cookies = m_youtubeCookies] {
+                return m_api.feed(innertube::Feed::Home, cookies);
+            });
+            return;
+        }
     }
     innertube::Page cursor{.continuation = feed->page.continuation, .source = feed->page.source};
     load(feed, [this, cursor = std::move(cursor), cookies = m_youtubeCookies] {
