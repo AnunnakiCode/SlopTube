@@ -3967,7 +3967,7 @@ void App::drawAccentDialog(Frame& frame, ImVec2 min, ImVec2 max) {
     const ImVec2 boxMax{panelMax.x - pad, y + hexBoxH};
     list->AddRect(boxMin, boxMax,
                   validHex ? theme::kOutline : IM_COL32(0xe1, 0x3b, 0x3b, 0xcc),
-                  c.dp(8.0f), 0, std::max(1.0f, c.dp(1.2f)));
+                  c.dp(8.0f), std::max(1.0f, c.dp(1.2f)), 0);
 
     const ImVec2 previewCenter{boxMin.x + c.dp(20.0f), boxMin.y + hexBoxH * 0.5f};
     const float previewR = c.dp(10.0f);
@@ -4187,9 +4187,9 @@ void App::drawAmbientDialog(Frame& frame, ImVec2 min, ImVec2 max) {
         if (i == theme::kThumbAmbientAuto) {
             list->AddCircleFilled({cx, cy}, r, IM_COL32(0x7c, 0x3a, 0xed, 0xff), 32);
             list->PathArcTo({cx, cy}, r * 0.58f, -0.5f, 1.8f, 20);
-            list->PathStroke(IM_COL32(0x3e, 0xa6, 0xff, 0xff), 0, c.dp(7.0f));
+            list->PathStroke(IM_COL32(0x3e, 0xa6, 0xff, 0xff), c.dp(7.0f), 0);
             list->PathArcTo({cx, cy}, r * 0.58f, 1.8f, 3.6f, 20);
-            list->PathStroke(IM_COL32(0xf9, 0x73, 0x16, 0xff), 0, c.dp(7.0f));
+            list->PathStroke(IM_COL32(0xf9, 0x73, 0x16, 0xff), c.dp(7.0f), 0);
         } else if (i == theme::kThumbAmbientNone) {
             list->AddCircleFilled({cx, cy}, r, IM_COL32(0x16, 0x16, 0x16, 0xff), 32);
             list->AddCircle({cx, cy}, r, theme::kOutline, 32, c.dp(2.0f));
@@ -4242,7 +4242,7 @@ void App::drawAmbientDialog(Frame& frame, ImVec2 min, ImVec2 max) {
     const ImVec2 boxMax{panelMax.x - pad, y + hexBoxH};
     list->AddRect(boxMin, boxMax,
                   validHex ? theme::kOutline : IM_COL32(0xe1, 0x3b, 0x3b, 0xcc),
-                  c.dp(8.0f), 0, std::max(1.0f, c.dp(1.2f)));
+                  c.dp(8.0f), std::max(1.0f, c.dp(1.2f)), 0);
 
     const ImVec2 previewCenter{boxMin.x + c.dp(20.0f), boxMin.y + hexBoxH * 0.5f};
     const float previewR = c.dp(10.0f);
