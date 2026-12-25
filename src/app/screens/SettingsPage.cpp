@@ -5,6 +5,9 @@
 #include "app/DataFiles.hpp"
 #include "app/ui/Strings.hpp"
 #include "app/ui/Theme.hpp"
+
+#include <algorithm>
+#include <array>
 #include "core/BuildInfo.hpp"
 
 #include <array>
@@ -203,8 +206,8 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     const float mainRows = build::kChecksForUpdates ? 6.0f : 5.0f;
     float content = row * mainRows + sectionHeaderHeight + gutter * 5.0f + captionHeight;
     if (page == kAppearancePage) {
-        // Theme row + Location row.
-        content = row * 2 + gutter * 2;
+        // Theme + Location + Accent colour + Font family rows.
+        content = row * 4 + gutter * 2;
     } else if (page == kLanguagePage) {
         content = chipBlock + gutter * 2;
     } else if (page == kPlayerPage) {
@@ -275,6 +278,39 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
         if (switchRow(frame, locTitle, currentLocationName(), {min.x, y}, width, std::nullopt) &&
             !screen.feed->scroller.moving()) {
             m_locationDialogOpen = true;
+        }
+        y += row;
+
+        // Color de acento row with live circular color dot on the right.
+        const std::string_view accentTitle =
+            (m_settings.language == 1)
+                ? "Accent color"
+                : (m_settings.language == 2 ? "Couleur d'accentuation" : "Color de acento");
+        constexpr std::array<std::string_view, 6> kAccentEs{"Rojo", "Azul", "Morado", "Verde", "Naranja", "Rosa"};
+        constexpr std::array<std::string_view, 6> kAccentEn{"Red", "Blue", "Purple", "Green", "Orange", "Pink"};
+        constexpr std::array<std::string_view, 6> kAccentFr{"Rouge", "Bleu", "Violet", "Vert", "Orange", "Rose"};
+        const std::size_t aIdx = static_cast<std::size_t>(std::clamp(m_settings.accent, 0, theme::kAccentCount - 1));
+        const std::string_view accentDetail =
+            (m_settings.language == 1) ? kAccentEn[aIdx] : (m_settings.language == 2 ? kAccentFr[aIdx] : kAccentEs[aIdx]);
+        if (switchRow(frame, accentTitle, accentDetail, {min.x, y}, width, std::nullopt) &&
+            !screen.feed->scroller.moving()) {
+            m_accentDialogOpen = true;
+        }
+        c.list()->AddCircleFilled({max.x - gutter - c.dp(12.0f), y + row * 0.5f},
+                                  c.dp(11.0f), theme::kAccent, 24);
+        y += row;
+
+        // Tipo de fuente row.
+        const std::string_view fontTitle =
+            (m_settings.language == 1)
+                ? "Font style"
+                : (m_settings.language == 2 ? "Police" : "Tipo de fuente");
+        constexpr std::array<std::string_view, 4> kFontNames{"Roboto", "Serif", "Condensed", "Monospace"};
+        const std::size_t fIdx = static_cast<std::size_t>(std::clamp(m_settings.fontFamily, 0, 3));
+        const std::string_view fontDetail = kFontNames[fIdx];
+        if (switchRow(frame, fontTitle, fontDetail, {min.x, y}, width, std::nullopt) &&
+            !screen.feed->scroller.moving()) {
+            m_fontDialogOpen = true;
         }
         y += row;
     } else if (page == kLanguagePage) {
