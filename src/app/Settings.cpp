@@ -38,6 +38,14 @@ Settings Settings::load(const std::filesystem::path& file) {
         std::clamp<std::int64_t>(json::integer(*root, "/appearance"), 0, kAppearanceChoices - 1));
     settings.accent = static_cast<int>(
         std::clamp<std::int64_t>(json::integer(*root, "/accent"), 0, kAccentChoices - 1));
+    if (json::has(*root, "/accentHex")) {
+        settings.accentHex = std::string(json::string(*root, "/accentHex"));
+    }
+    settings.thumbAmbient = static_cast<int>(
+        std::clamp<std::int64_t>(json::integer(*root, "/thumbAmbient"), 0, kThumbAmbientChoices - 1));
+    if (json::has(*root, "/thumbAmbientHex")) {
+        settings.thumbAmbientHex = std::string(json::string(*root, "/thumbAmbientHex"));
+    }
     settings.fontFamily = static_cast<int>(
         std::clamp<std::int64_t>(json::integer(*root, "/fontFamily"), 0, kFontChoices - 1));
     if (json::has(*root, "/region")) {
@@ -60,6 +68,9 @@ void Settings::save(const std::filesystem::path& file) const {
         .field("language", static_cast<std::int64_t>(language))
         .field("appearance", static_cast<std::int64_t>(appearance))
         .field("accent", static_cast<std::int64_t>(accent))
+        .field("accentHex", accentHex)
+        .field("thumbAmbient", static_cast<std::int64_t>(thumbAmbient))
+        .field("thumbAmbientHex", thumbAmbientHex)
         .field("fontFamily", static_cast<std::int64_t>(fontFamily))
         .field("region", region)
         .endObject();

@@ -18,6 +18,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <charconv>
 #include <cmath>
 #include <fstream>
@@ -237,7 +238,8 @@ App::App(android_app* native)
     m_settings = Settings::load(m_platform.dataDirectory() / kSettingsFile);
     setLanguage(languageForChoice(m_settings.language, m_platform.locale().language));
     theme::applyMode(m_settings.appearance);
-    theme::applyAccent(m_settings.accent);
+    theme::applyAccent(m_settings.accent, m_settings.accentHex);
+    theme::applyThumbAmbient(m_settings.thumbAmbient, m_settings.thumbAmbientHex);
     if (!m_settings.region.empty()) {
         m_api.setRegion(m_settings.region);
     }
@@ -466,7 +468,7 @@ std::int32_t App::onInput(const AInputEvent* event) {
 bool App::canGoBack() const {
     return m_languageDialogOpen || m_languageConfirmOpen ||
            m_appearanceDialogOpen || m_appearanceConfirmOpen || m_locationDialogOpen ||
-           m_accentDialogOpen || m_fontDialogOpen ||
+           m_accentDialogOpen || m_fontDialogOpen || m_ambientDialogOpen ||
            m_searchFiltersModalOpen || !m_searchDeleteTarget.empty() ||
            m_fullscreen || m_watch.menu != PlayerMenu::None || m_sheet.kind != Sheet::None ||
            !m_stack.empty() || m_tab != Tab::Home || m_mini.watch.has_value();
@@ -488,6 +490,10 @@ void App::goBack() {
     }
     if (m_fontDialogOpen) {
         m_fontDialogOpen = false;
+        return;
+    }
+    if (m_ambientDialogOpen) {
+        m_ambientDialogOpen = false;
         return;
     }
    if (m_appearanceDialogOpen) {
@@ -1905,8 +1911,9 @@ const bool appearanceModal = m_appearanceDialogOpen || m_appearanceConfirmOpen;
 const bool locationModal = m_locationDialogOpen;
 const bool accentModal = m_accentDialogOpen;
 const bool fontModal = m_fontDialogOpen;
+const bool ambientModal = m_ambientDialogOpen;
 const bool modal = m_sheet.modal() || languageModal || appearanceModal || locationModal ||
-                   accentModal || fontModal ||
+                   accentModal || fontModal || ambientModal ||
                    m_searchFiltersModalOpen || !m_searchDeleteTarget.empty();
 
 if (modal) {
@@ -1935,6 +1942,10 @@ if (modal) {
 
     if (fontModal) {
         drawFontDialog(frame, min, max);
+    }
+
+    if (ambientModal) {
+        drawAmbientDialog(frame, min, max);
     }
 
     if (m_searchFiltersModalOpen) {
@@ -3861,33 +3872,46 @@ void App::drawAccentDialog(Frame& frame, ImVec2 min, ImVec2 max) {
     const float pad = c.dp(kPadding);
 
     const float titleH = c.lineHeight(theme::kSheetTitleSize);
-    const float cellH = c.dp(82.0f);
+    const float cellH = c.dp(80.0f);
+    const float hexLabelH = c.lineHeight(theme::kCaptionSize);
+    const float hexBoxH = c.dp(42.0f);
     const float footerH = c.dp(50.0f);
-    const float height = pad + titleH + c.dp(18.0f) + cellH * 2.0f + footerH;
+    const float height =
+        pad + titleH + c.dp(16.0f) + cellH * 2.0f + c.dp(8.0f) + hexLabelH + c.dp(8.0f) +
+        hexBoxH + c.dp(10.0f) + footerH;
 
-    const ImVec2 panelMin{(min.x + max.x - width) * 0.5f,
-                          (min.y + max.y - height) * 0.5f};
+    const bool typing = ImGui::GetIO().WantTextInput;
+    const float centerY = typing ? (min.y + (max.y - min.y) * 0.30f) : ((min.y + max.y) * 0.5f);
+    float topY = centerY - height * 0.5f;
+    topY = std::clamp(topY, min.y + c.dp(16.0f), std::max(min.y + c.dp(16.0f), max.y - height - c.dp(16.0f)));
+    const ImVec2 panelMin{(min.x + max.x - width) * 0.5f, topY};
     const ImVec2 panelMax{panelMin.x + width, panelMin.y + height};
-    c.rect(panelMin, panelMax, theme::kSurfaceRaised, c.dp(8.0f));
+    c.rect(panelMin, panelMax, theme::kSurfaceRaised, c.dp(12.0f));
 
     float y = panelMin.y + pad;
     std::string_view dialogTitle = "Color de acento";
+    std::string_view customLabel = "Personalizado (HEX)";
     std::string_view cancelLabel = "CANCELAR";
+    std::string_view applyLabel = "APLICAR";
     constexpr std::array<std::string_view, 6> kNamesEs{"Rojo", "Azul", "Morado", "Verde", "Naranja", "Rosa"};
     constexpr std::array<std::string_view, 6> kNamesEn{"Red", "Blue", "Purple", "Green", "Orange", "Pink"};
     constexpr std::array<std::string_view, 6> kNamesFr{"Rouge", "Bleu", "Violet", "Vert", "Orange", "Rose"};
     const auto* names = &kNamesEs;
     if (m_settings.language == 1) {
         dialogTitle = "Accent color";
+        customLabel = "Custom (HEX)";
         cancelLabel = "CANCEL";
+        applyLabel = "APPLY";
         names = &kNamesEn;
     } else if (m_settings.language == 2) {
         dialogTitle = "Couleur d'accentuation";
+        customLabel = "Personnalisé (HEX)";
         cancelLabel = "ANNULER";
+        applyLabel = "APPLIQUER";
         names = &kNamesFr;
     }
     medium.text({panelMin.x + pad, y}, theme::kSheetTitleSize, theme::kTextPrimary, dialogTitle);
-    y += titleH + c.dp(18.0f);
+    y += titleH + c.dp(16.0f);
 
     const float innerW = width - pad * 2.0f;
     const float colW = innerW / 3.0f;
@@ -3904,7 +3928,6 @@ void App::drawAccentDialog(Frame& frame, ImVec2 min, ImVec2 max) {
         list->AddCircleFilled({cx, cy}, r, theme::kAccentColors[static_cast<std::size_t>(i)], 32);
         if (selected) {
             list->AddCircle({cx, cy}, r + c.dp(3.0f), theme::kTextPrimary, 32, c.dp(2.0f));
-            // Small crisp white checkmark inside selected swatch.
             const float s = c.dp(6.5f);
             const ImVec2 p0{cx - s, cy + c.dp(0.5f)};
             const ImVec2 p1{cx - s * 0.22f, cy + s * 0.78f};
@@ -3921,19 +3944,88 @@ void App::drawAccentDialog(Frame& frame, ImVec2 min, ImVec2 max) {
             m_settings.accent = i;
             m_accentDialogOpen = false;
             later([this] {
+                theme::applyAccent(m_settings.accent, m_settings.accentHex);
                 applySettings();
-                theme::applyAccent(m_settings.accent);
             });
         }
     }
+    y += cellH * 2.0f + c.dp(8.0f);
+
+    // Custom HEX divider + label
+    const float labelW = c.measure(theme::kCaptionSize, customLabel).x;
+    c.text({panelMin.x + pad, y}, theme::kCaptionSize, theme::kTextSecondary, customLabel);
+    const float lineY = y + hexLabelH * 0.5f;
+    if (panelMin.x + pad + labelW + c.dp(10.0f) < panelMax.x - pad) {
+        list->AddLine({panelMin.x + pad + labelW + c.dp(10.0f), lineY},
+                      {panelMax.x - pad, lineY}, theme::kDivider, std::max(1.0f, c.dp(1.0f)));
+    }
+    y += hexLabelH + c.dp(8.0f);
+
+    ImU32 parsedHex = 0;
+    const bool validHex = theme::parseHexColor(std::string_view(m_accentHexBuf.data()), parsedHex);
+    const ImVec2 boxMin{panelMin.x + pad, y};
+    const ImVec2 boxMax{panelMax.x - pad, y + hexBoxH};
+    list->AddRect(boxMin, boxMax,
+                  validHex ? theme::kOutline : IM_COL32(0xe1, 0x3b, 0x3b, 0xcc),
+                  c.dp(8.0f), 0, std::max(1.0f, c.dp(1.2f)));
+
+    const ImVec2 previewCenter{boxMin.x + c.dp(20.0f), boxMin.y + hexBoxH * 0.5f};
+    const float previewR = c.dp(10.0f);
+    if (validHex) {
+        list->AddCircleFilled(previewCenter, previewR, parsedHex, 24);
+    } else {
+        list->AddCircle(previewCenter, previewR, theme::kOutline, 24, c.dp(1.5f));
+    }
+
+    // Embedded borderless ImGui input for HEX code
+    const ImVec2 inputPos{boxMin.x + c.dp(40.0f), boxMin.y + c.dp(4.0f)};
+    const float inputW = std::max(c.dp(60.0f), boxMax.x - inputPos.x - c.dp(8.0f));
+    ImGui::SetNextWindowPos(inputPos, ImGuiCond_Always);
+    ImGui::SetNextWindowSize({inputW, hexBoxH - c.dp(8.0f)}, ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, IM_COL32(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, IM_COL32(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::kTextPrimary);
+    if (ImGui::Begin("##accent_hex_input", nullptr,
+                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground)) {
+        ImGui::SetCursorPosY(std::max(0.0f, (hexBoxH - c.dp(8.0f) - ImGui::GetFontSize()) * 0.5f));
+        ImGui::SetNextItemWidth(inputW);
+        ImGui::InputText("##hex", m_accentHexBuf.data(), m_accentHexBuf.size());
+    }
+    ImGui::End();
+    ImGui::PopStyleColor(5);
+    ImGui::PopStyleVar(2);
+
+    const float btnH = c.dp(36.0f);
+    const float applyW = medium.measure(theme::kBodySize, applyLabel).x + c.dp(20.0f);
+    const ImVec2 applyMax{panelMax.x - c.dp(12.0f), panelMax.y - c.dp(10.0f)};
+    const ImVec2 applyMin{applyMax.x - applyW, applyMax.y - btnH};
+    drawPressed(frame, applyMin, applyMax);
+    medium.text({applyMin.x + c.dp(10.0f),
+                 applyMin.y + (btnH - c.lineHeight(theme::kBodySize)) * 0.5f},
+                theme::kBodySize, validHex ? theme::kAccent : theme::kTextSecondary, applyLabel);
+    if (validHex && m_touch.tapped(applyMin, applyMax)) {
+        const std::string normalized = theme::formatHexColor(parsedHex);
+        m_settings.accent = theme::kAccentCustomIndex;
+        m_settings.accentHex = normalized;
+        m_accentDialogOpen = false;
+        later([this] {
+            theme::applyAccent(m_settings.accent, m_settings.accentHex);
+            applySettings();
+        });
+    }
 
     const float cancelW = medium.measure(theme::kBodySize, cancelLabel).x + c.dp(20.0f);
-    const float cancelH = c.dp(36.0f);
-    const ImVec2 cancelMax{panelMax.x - c.dp(12.0f), panelMax.y - c.dp(10.0f)};
-    const ImVec2 cancelMin{cancelMax.x - cancelW, cancelMax.y - cancelH};
+    const ImVec2 cancelMax{applyMin.x - c.dp(6.0f), panelMax.y - c.dp(10.0f)};
+    const ImVec2 cancelMin{cancelMax.x - cancelW, cancelMax.y - btnH};
     drawPressed(frame, cancelMin, cancelMax);
     medium.text({cancelMin.x + c.dp(10.0f),
-                 cancelMin.y + (cancelH - c.lineHeight(theme::kBodySize)) * 0.5f},
+                 cancelMin.y + (btnH - c.lineHeight(theme::kBodySize)) * 0.5f},
                 theme::kBodySize, theme::kTextPrimary, cancelLabel);
     if (m_touch.tapped(cancelMin, cancelMax)) {
         m_accentDialogOpen = false;
@@ -4021,6 +4113,196 @@ void App::drawFontDialog(Frame& frame, ImVec2 min, ImVec2 max) {
                 theme::kBodySize, theme::kTextPrimary, cancelLabel);
     if (m_touch.tapped(cancelMin, cancelMax)) {
         m_fontDialogOpen = false;
+    }
+}
+
+void App::drawAmbientDialog(Frame& frame, ImVec2 min, ImVec2 max) {
+    constexpr float kWidth = 286.0f;
+    constexpr float kPadding = 24.0f;
+
+    const Canvas& c = frame.canvas;
+    const Canvas medium = c.with(Weight::Medium);
+    ImDrawList* list = c.list();
+
+    list->AddRectFilled(min, max, IM_COL32(0x00, 0x00, 0x00, 0x88));
+
+    const float gutter = c.dp(theme::kGutter);
+    const float width = std::min(c.dp(kWidth), max.x - min.x - gutter * 4.0f);
+    const float pad = c.dp(kPadding);
+
+    const float titleH = c.lineHeight(theme::kSheetTitleSize);
+    const float cellH = c.dp(80.0f);
+    const float hexLabelH = c.lineHeight(theme::kCaptionSize);
+    const float hexBoxH = c.dp(42.0f);
+    const float footerH = c.dp(50.0f);
+    const float height =
+        pad + titleH + c.dp(16.0f) + cellH * 2.0f + c.dp(8.0f) + hexLabelH + c.dp(8.0f) +
+        hexBoxH + c.dp(10.0f) + footerH;
+
+    const bool typing = ImGui::GetIO().WantTextInput;
+    const float centerY = typing ? (min.y + (max.y - min.y) * 0.30f) : ((min.y + max.y) * 0.5f);
+    float topY = centerY - height * 0.5f;
+    topY = std::clamp(topY, min.y + c.dp(16.0f), std::max(min.y + c.dp(16.0f), max.y - height - c.dp(16.0f)));
+    const ImVec2 panelMin{(min.x + max.x - width) * 0.5f, topY};
+    const ImVec2 panelMax{panelMin.x + width, panelMin.y + height};
+    c.rect(panelMin, panelMax, theme::kSurfaceRaised, c.dp(12.0f));
+
+    float y = panelMin.y + pad;
+    std::string_view dialogTitle = "Color de ambiente";
+    std::string_view customLabel = "Personalizado (HEX)";
+    std::string_view cancelLabel = "CANCELAR";
+    std::string_view applyLabel = "APLICAR";
+    constexpr std::array<std::string_view, 6> kNamesEs{"Auto", "Ninguno", "Acento", "Rojo", "Morado", "Verde"};
+    constexpr std::array<std::string_view, 6> kNamesEn{"Auto", "None", "Accent", "Red", "Purple", "Green"};
+    constexpr std::array<std::string_view, 6> kNamesFr{"Auto", "Aucun", "Accent", "Rouge", "Violet", "Vert"};
+    const auto* names = &kNamesEs;
+    if (m_settings.language == 1) {
+        dialogTitle = "Ambient color";
+        customLabel = "Custom (HEX)";
+        cancelLabel = "CANCEL";
+        applyLabel = "APPLY";
+        names = &kNamesEn;
+    } else if (m_settings.language == 2) {
+        dialogTitle = "Couleur d'ambiance";
+        customLabel = "Personnalisé (HEX)";
+        cancelLabel = "ANNULER";
+        applyLabel = "APPLIQUER";
+        names = &kNamesFr;
+    }
+    medium.text({panelMin.x + pad, y}, theme::kSheetTitleSize, theme::kTextPrimary, dialogTitle);
+    y += titleH + c.dp(16.0f);
+
+    const float innerW = width - pad * 2.0f;
+    const float colW = innerW / 3.0f;
+    const float r = c.dp(22.0f);
+    for (int i = 0; i < 6; ++i) {
+        const int row = i / 3;
+        const int col = i % 3;
+        const float cx = panelMin.x + pad + colW * (static_cast<float>(col) + 0.5f);
+        const float cy = y + cellH * static_cast<float>(row) + r + c.dp(4.0f);
+        const ImVec2 hitMin{cx - colW * 0.45f, y + cellH * static_cast<float>(row)};
+        const ImVec2 hitMax{cx + colW * 0.45f, y + cellH * static_cast<float>(row + 1) - c.dp(6.0f)};
+
+        const bool selected = (m_settings.thumbAmbient == i);
+        if (i == theme::kThumbAmbientAuto) {
+            list->AddCircleFilled({cx, cy}, r, IM_COL32(0x7c, 0x3a, 0xed, 0xff), 32);
+            list->PathArcTo({cx, cy}, r * 0.58f, -0.5f, 1.8f, 20);
+            list->PathStroke(IM_COL32(0x3e, 0xa6, 0xff, 0xff), 0, c.dp(7.0f));
+            list->PathArcTo({cx, cy}, r * 0.58f, 1.8f, 3.6f, 20);
+            list->PathStroke(IM_COL32(0xf9, 0x73, 0x16, 0xff), 0, c.dp(7.0f));
+        } else if (i == theme::kThumbAmbientNone) {
+            list->AddCircleFilled({cx, cy}, r, IM_COL32(0x16, 0x16, 0x16, 0xff), 32);
+            list->AddCircle({cx, cy}, r, theme::kOutline, 32, c.dp(2.0f));
+            const float d = r * 0.68f;
+            list->AddLine({cx - d, cy - d}, {cx + d, cy + d}, theme::kOutline, c.dp(2.0f));
+        } else if (i == theme::kThumbAmbientAccent) {
+            list->AddCircleFilled({cx, cy}, r, theme::kAccent, 32);
+        } else {
+            list->AddCircleFilled({cx, cy}, r, theme::kThumbAmbientColors[static_cast<std::size_t>(i - 3)], 32);
+        }
+
+        if (selected) {
+            list->AddCircle({cx, cy}, r + c.dp(3.0f), theme::kTextPrimary, 32, c.dp(2.0f));
+            const float s = c.dp(6.5f);
+            const ImVec2 p0{cx - s, cy + c.dp(0.5f)};
+            const ImVec2 p1{cx - s * 0.22f, cy + s * 0.78f};
+            const ImVec2 p2{cx + s * 1.05f, cy - s * 0.65f};
+            list->AddLine(p0, p1, IM_COL32(0xff, 0xff, 0xff, 0xff), c.dp(2.4f));
+            list->AddLine(p1, p2, IM_COL32(0xff, 0xff, 0xff, 0xff), c.dp(2.4f));
+        }
+        const std::string_view label = (*names)[static_cast<std::size_t>(i)];
+        const float lw = c.measure(theme::kCaptionSize, label).x;
+        c.text({cx - lw * 0.5f, cy + r + c.dp(8.0f)}, theme::kCaptionSize,
+               selected ? theme::kTextPrimary : theme::kTextSecondary, label);
+
+        if (m_touch.tapped(hitMin, hitMax)) {
+            m_settings.thumbAmbient = i;
+            m_ambientDialogOpen = false;
+            later([this] {
+                theme::applyThumbAmbient(m_settings.thumbAmbient, m_settings.thumbAmbientHex);
+                applySettings();
+            });
+        }
+    }
+    y += cellH * 2.0f + c.dp(8.0f);
+
+    // Custom HEX divider + label
+    const float labelW = c.measure(theme::kCaptionSize, customLabel).x;
+    c.text({panelMin.x + pad, y}, theme::kCaptionSize, theme::kTextSecondary, customLabel);
+    const float lineY = y + hexLabelH * 0.5f;
+    if (panelMin.x + pad + labelW + c.dp(10.0f) < panelMax.x - pad) {
+        list->AddLine({panelMin.x + pad + labelW + c.dp(10.0f), lineY},
+                      {panelMax.x - pad, lineY}, theme::kDivider, std::max(1.0f, c.dp(1.0f)));
+    }
+    y += hexLabelH + c.dp(8.0f);
+
+    ImU32 parsedHex = 0;
+    const bool validHex = theme::parseHexColor(std::string_view(m_ambientHexBuf.data()), parsedHex);
+    const ImVec2 boxMin{panelMin.x + pad, y};
+    const ImVec2 boxMax{panelMax.x - pad, y + hexBoxH};
+    list->AddRect(boxMin, boxMax,
+                  validHex ? theme::kOutline : IM_COL32(0xe1, 0x3b, 0x3b, 0xcc),
+                  c.dp(8.0f), 0, std::max(1.0f, c.dp(1.2f)));
+
+    const ImVec2 previewCenter{boxMin.x + c.dp(20.0f), boxMin.y + hexBoxH * 0.5f};
+    const float previewR = c.dp(10.0f);
+    if (validHex) {
+        list->AddCircleFilled(previewCenter, previewR, parsedHex, 24);
+    } else {
+        list->AddCircle(previewCenter, previewR, theme::kOutline, 24, c.dp(1.5f));
+    }
+
+    const ImVec2 inputPos{boxMin.x + c.dp(40.0f), boxMin.y + c.dp(4.0f)};
+    const float inputW = std::max(c.dp(60.0f), boxMax.x - inputPos.x - c.dp(8.0f));
+    ImGui::SetNextWindowPos(inputPos, ImGuiCond_Always);
+    ImGui::SetNextWindowSize({inputW, hexBoxH - c.dp(8.0f)}, ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, IM_COL32(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, IM_COL32(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::kTextPrimary);
+    if (ImGui::Begin("##ambient_hex_input", nullptr,
+                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground)) {
+        ImGui::SetCursorPosY(std::max(0.0f, (hexBoxH - c.dp(8.0f) - ImGui::GetFontSize()) * 0.5f));
+        ImGui::SetNextItemWidth(inputW);
+        ImGui::InputText("##hex", m_ambientHexBuf.data(), m_ambientHexBuf.size());
+    }
+    ImGui::End();
+    ImGui::PopStyleColor(5);
+    ImGui::PopStyleVar(2);
+
+    const float btnH = c.dp(36.0f);
+    const float applyW = medium.measure(theme::kBodySize, applyLabel).x + c.dp(20.0f);
+    const ImVec2 applyMax{panelMax.x - c.dp(12.0f), panelMax.y - c.dp(10.0f)};
+    const ImVec2 applyMin{applyMax.x - applyW, applyMax.y - btnH};
+    drawPressed(frame, applyMin, applyMax);
+    medium.text({applyMin.x + c.dp(10.0f),
+                 applyMin.y + (btnH - c.lineHeight(theme::kBodySize)) * 0.5f},
+                theme::kBodySize, validHex ? theme::kAccent : theme::kTextSecondary, applyLabel);
+    if (validHex && m_touch.tapped(applyMin, applyMax)) {
+        const std::string normalized = theme::formatHexColor(parsedHex);
+        m_settings.thumbAmbient = theme::kThumbAmbientCustom;
+        m_settings.thumbAmbientHex = normalized;
+        m_ambientDialogOpen = false;
+        later([this] {
+            theme::applyThumbAmbient(m_settings.thumbAmbient, m_settings.thumbAmbientHex);
+            applySettings();
+        });
+    }
+
+    const float cancelW = medium.measure(theme::kBodySize, cancelLabel).x + c.dp(20.0f);
+    const ImVec2 cancelMax{applyMin.x - c.dp(6.0f), panelMax.y - c.dp(10.0f)};
+    const ImVec2 cancelMin{cancelMax.x - cancelW, cancelMax.y - btnH};
+    drawPressed(frame, cancelMin, cancelMax);
+    medium.text({cancelMin.x + c.dp(10.0f),
+                 cancelMin.y + (btnH - c.lineHeight(theme::kBodySize)) * 0.5f},
+                theme::kBodySize, theme::kTextPrimary, cancelLabel);
+    if (m_touch.tapped(cancelMin, cancelMax)) {
+        m_ambientDialogOpen = false;
     }
 }
 

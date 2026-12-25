@@ -402,6 +402,7 @@ private:
     void drawLocationDialog(Frame& frame, ImVec2 min, ImVec2 max);
     void drawAccentDialog(Frame& frame, ImVec2 min, ImVec2 max);
     void drawFontDialog(Frame& frame, ImVec2 min, ImVec2 max);
+    void drawAmbientDialog(Frame& frame, ImVec2 min, ImVec2 max);
     [[nodiscard]] std::string_view currentLocationName() const;
     void applySettings();
     // Sizes everything for Settings::interfaceSize and Android's text size.
@@ -791,9 +792,12 @@ private:
     bool m_locationDialogOpen = false;
     Scroller m_locationScroller;
 
-    // Accent colour and font family pickers.
+    // Accent colour, font family, and thumbnail ambient colour pickers.
     bool m_accentDialogOpen = false;
     bool m_fontDialogOpen = false;
+    bool m_ambientDialogOpen = false;
+    std::array<char, 16> m_accentHexBuf{};
+    std::array<char, 16> m_ambientHexBuf{};
 
     struct UpdateState {
         std::optional<Release> available;

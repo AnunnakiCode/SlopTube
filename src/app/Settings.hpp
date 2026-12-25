@@ -13,7 +13,8 @@ inline constexpr int kInterfaceSizes = static_cast<int>(kInterfaceScales.size())
 inline constexpr int kLanguageChoices = 4;
 // Settings::appearance: 0 follows the phone, 1 light, 2 dark, 3 AMOLED.
 inline constexpr int kAppearanceChoices = 4;
-inline constexpr int kAccentChoices = 6;
+inline constexpr int kAccentChoices = 7;
+inline constexpr int kThumbAmbientChoices = 7;
 inline constexpr int kFontChoices = 4;
 
 // Preferences of the Settings screen, kept in the data directory.
@@ -31,8 +32,12 @@ struct Settings {
     int language = 0;
     // Appearance: 0 follows the phone, 1 light, 2 dark, 3 AMOLED.
     int appearance = 0;
-    // Accent colour: 0 red, 1 blue, 2 purple, 3 green, 4 orange, 5 pink.
+    // Accent colour: 0 red, 1 blue, 2 purple, 3 green, 4 orange, 5 pink, 6 custom HEX.
     int accent = 0;
+    std::string accentHex = "#00E5FF";
+    // Thumbnail ambient colour: 0 auto, 1 none, 2 accent, 3 red, 4 purple, 5 green, 6 custom HEX.
+    int thumbAmbient = 0;
+    std::string thumbAmbientHex = "#00E5FF";
     // Font family: 0 Roboto, 1 Serif, 2 Condensed, 3 Monospace.
     int fontFamily = 0;
     // Region override (ISO 3166-1 alpha-2, e.g. "PE", "US"); empty uses device locale.
