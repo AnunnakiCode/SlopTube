@@ -8,9 +8,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include "core/BuildInfo.hpp"
-
-#include <array>
 #include <cmath>
 #include <filesystem>
 #include <format>
@@ -206,8 +205,8 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     const float mainRows = build::kChecksForUpdates ? 6.0f : 5.0f;
     float content = row * mainRows + sectionHeaderHeight + gutter * 5.0f + captionHeight;
     if (page == kAppearancePage) {
-        // Theme + Location + Accent colour + Font family rows.
-        content = row * 4 + gutter * 2;
+        // Theme + Location + Accent colour + Font family + Thumbnail ambient colour rows.
+        content = row * 5 + gutter * 2;
     } else if (page == kLanguagePage) {
         content = chipBlock + gutter * 2;
     } else if (page == kPlayerPage) {
@@ -289,11 +288,20 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
         constexpr std::array<std::string_view, 6> kAccentEs{"Rojo", "Azul", "Morado", "Verde", "Naranja", "Rosa"};
         constexpr std::array<std::string_view, 6> kAccentEn{"Red", "Blue", "Purple", "Green", "Orange", "Pink"};
         constexpr std::array<std::string_view, 6> kAccentFr{"Rouge", "Bleu", "Violet", "Vert", "Orange", "Rose"};
-        const std::size_t aIdx = static_cast<std::size_t>(std::clamp(m_settings.accent, 0, theme::kAccentCount - 1));
-        const std::string_view accentDetail =
-            (m_settings.language == 1) ? kAccentEn[aIdx] : (m_settings.language == 2 ? kAccentFr[aIdx] : kAccentEs[aIdx]);
+        std::string_view accentDetail;
+        if (m_settings.accent == theme::kAccentCustomIndex) {
+            accentDetail = m_settings.accentHex;
+        } else {
+            const std::size_t aIdx = static_cast<std::size_t>(std::clamp(m_settings.accent, 0, theme::kAccentCount - 1));
+            accentDetail =
+                (m_settings.language == 1) ? kAccentEn[aIdx] : (m_settings.language == 2 ? kAccentFr[aIdx] : kAccentEs[aIdx]);
+        }
         if (switchRow(frame, accentTitle, accentDetail, {min.x, y}, width, std::nullopt) &&
             !screen.feed->scroller.moving()) {
+            const std::string seed = (m_settings.accent == theme::kAccentCustomIndex)
+                                         ? m_settings.accentHex
+                                         : theme::formatHexColor(theme::kAccent);
+            std::snprintf(m_accentHexBuf.data(), m_accentHexBuf.size(), "%s", seed.c_str());
             m_accentDialogOpen = true;
         }
         c.list()->AddCircleFilled({max.x - gutter - c.dp(12.0f), y + row * 0.5f},
@@ -311,6 +319,55 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
         if (switchRow(frame, fontTitle, fontDetail, {min.x, y}, width, std::nullopt) &&
             !screen.feed->scroller.moving()) {
             m_fontDialogOpen = true;
+        }
+        y += row;
+
+        // Color de ambiente row (glow under thumbnails).
+        const std::string_view ambientTitle =
+            (m_settings.language == 1)
+                ? "Ambient color"
+                : (m_settings.language == 2 ? "Couleur d'ambiance" : "Color de ambiente");
+        constexpr std::array<std::string_view, 6> kAmbEs{"Auto", "Ninguno", "Acento", "Rojo", "Morado", "Verde"};
+        constexpr std::array<std::string_view, 6> kAmbEn{"Auto", "None", "Accent", "Red", "Purple", "Green"};
+        constexpr std::array<std::string_view, 6> kAmbFr{"Auto", "Aucun", "Accent", "Rouge", "Violet", "Vert"};
+        std::string_view ambientDetail;
+        if (m_settings.thumbAmbient == theme::kThumbAmbientCustom) {
+            ambientDetail = m_settings.thumbAmbientHex;
+        } else {
+            const std::size_t ambIdx = static_cast<std::size_t>(std::clamp(m_settings.thumbAmbient, 0, 5));
+            ambientDetail =
+                (m_settings.language == 1) ? kAmbEn[ambIdx] : (m_settings.language == 2 ? kAmbFr[ambIdx] : kAmbEs[ambIdx]);
+        }
+        if (switchRow(frame, ambientTitle, ambientDetail, {min.x, y}, width, std::nullopt) &&
+            !screen.feed->scroller.moving()) {
+            const ImU32 seedColor =
+                (m_settings.thumbAmbient == theme::kThumbAmbientCustom)
+                    ? theme::thumbAmbientCustomColor
+                    : (m_settings.thumbAmbient == theme::kThumbAmbientAccent ? theme::kAccent
+                                                                             : theme::thumbAmbientCustomColor);
+            const std::string seed = (m_settings.thumbAmbient == theme::kThumbAmbientCustom)
+                                         ? m_settings.thumbAmbientHex
+                                         : theme::formatHexColor(seedColor);
+            std::snprintf(m_ambientHexBuf.data(), m_ambientHexBuf.size(), "%s", seed.c_str());
+            m_ambientDialogOpen = true;
+        }
+        {
+            const ImVec2 dotCenter{max.x - gutter - c.dp(12.0f), y + row * 0.5f};
+            const float dotR = c.dp(11.0f);
+            if (m_settings.thumbAmbient == theme::kThumbAmbientAuto) {
+                c.list()->AddCircleFilled(dotCenter, dotR, IM_COL32(0x7c, 0x3a, 0xed, 0xff), 24);
+                c.list()->PathArcTo(dotCenter, dotR * 0.55f, -0.5f, 1.8f, 16);
+                c.list()->PathStroke(IM_COL32(0x3e, 0xa6, 0xff, 0xff), 0, c.dp(3.5f));
+                c.list()->PathArcTo(dotCenter, dotR * 0.55f, 1.8f, 3.6f, 16);
+                c.list()->PathStroke(IM_COL32(0xf9, 0x73, 0x16, 0xff), 0, c.dp(3.5f));
+            } else if (m_settings.thumbAmbient == theme::kThumbAmbientNone) {
+                c.list()->AddCircle(dotCenter, dotR, theme::kOutline, 24, c.dp(1.8f));
+                const float d = dotR * 0.68f;
+                c.list()->AddLine({dotCenter.x - d, dotCenter.y - d},
+                                  {dotCenter.x + d, dotCenter.y + d}, theme::kOutline, c.dp(1.8f));
+            } else {
+                c.list()->AddCircleFilled(dotCenter, dotR, theme::resolveThumbAmbientColor(0), 24);
+            }
         }
         y += row;
     } else if (page == kLanguagePage) {
