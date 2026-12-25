@@ -39,6 +39,21 @@ inline constexpr Palette kDarkPalette{
     .divider = IM_COL32(0xff, 0xff, 0xff, 0x1a),
 };
 
+inline constexpr Palette kAmoledPalette{
+    .background = IM_COL32(0x00, 0x00, 0x00, 0xff),
+    .surface = IM_COL32(0x14, 0x14, 0x14, 0xff),
+    .surfaceRaised = IM_COL32(0x12, 0x12, 0x12, 0xff),
+    .toast = IM_COL32(0xf1, 0xf1, 0xf1, 0xf0),
+    .surfacePressed = IM_COL32(0x28, 0x28, 0x28, 0xff),
+    .placeholder = IM_COL32(0x12, 0x12, 0x12, 0xff),
+    .textPrimary = IM_COL32(0xf1, 0xf1, 0xf1, 0xff),
+    .textSecondary = IM_COL32(0xaa, 0xaa, 0xaa, 0xff),
+    .textOnLight = IM_COL32(0x00, 0x00, 0x00, 0xff),
+    .link = IM_COL32(0x3e, 0xa6, 0xff, 0xff),
+    .outline = IM_COL32(0x38, 0x38, 0x38, 0xff),
+    .divider = IM_COL32(0xff, 0xff, 0xff, 0x16),
+};
+
 inline constexpr Palette kLightPalette{
     .background = IM_COL32(0xff, 0xff, 0xff, 0xff),
     .surface = IM_COL32(0xf2, 0xf2, 0xf2, 0xff),
@@ -82,10 +97,13 @@ inline constexpr ImU32 kOverlayButton = IM_COL32(0xff, 0xff, 0xff, 0x4d);
 inline bool deviceDark = true;
 // Whether the dark colours are the ones in use.
 inline bool isDark = true;
+// Whether pure black AMOLED dark colours are in use.
+inline bool isAmoled = false;
 
-inline void apply(bool dark) {
-    const Palette& palette = dark ? kDarkPalette : kLightPalette;
+inline void apply(bool dark, bool amoled = false) {
+    const Palette& palette = dark ? (amoled ? kAmoledPalette : kDarkPalette) : kLightPalette;
     isDark = dark;
+    isAmoled = dark && amoled;
     kBackground = palette.background;
     kSurface = palette.surface;
     kSurfaceRaised = palette.surfaceRaised;
@@ -100,21 +118,26 @@ inline void apply(bool dark) {
     kDivider = palette.divider;
 }
 
-// Settings::appearance: 0 follows the phone, 1 light, 2 dark.
+// Settings::appearance: 0 follows the phone, 1 light, 2 dark, 3 AMOLED.
 inline void applyMode(int mode) {
-    apply(mode == 0 ? deviceDark : mode == 2);
+    if (mode == 3) {
+        apply(true, true);
+    } else {
+        apply(mode == 0 ? deviceDark : mode == 2, false);
+    }
 }
 
 // While alive, the dark colours are used whatever the theme: for what is drawn over a video.
 class DarkScope {
 public:
-    DarkScope() : m_wasDark(isDark) { apply(true); }
-    ~DarkScope() { apply(m_wasDark); }
+    DarkScope() : m_wasDark(isDark), m_wasAmoled(isAmoled) { apply(true, m_wasAmoled); }
+    ~DarkScope() { apply(m_wasDark, m_wasAmoled); }
     DarkScope(const DarkScope&) = delete;
     DarkScope& operator=(const DarkScope&) = delete;
 
 private:
     bool m_wasDark;
+    bool m_wasAmoled;
 };
 
 // Layout (dp).
