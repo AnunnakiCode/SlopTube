@@ -237,6 +237,7 @@ App::App(android_app* native)
     m_settings = Settings::load(m_platform.dataDirectory() / kSettingsFile);
     setLanguage(languageForChoice(m_settings.language, m_platform.locale().language));
     theme::applyMode(m_settings.appearance);
+    theme::applyAccent(m_settings.accent);
     if (!m_settings.region.empty()) {
         m_api.setRegion(m_settings.region);
     }
@@ -258,7 +259,7 @@ App::App(android_app* native)
     applyScale();
     // Glyphs are rasterised on demand at any size, so the fonts follow later scale changes.
     m_fonts = loadFonts(*io.Fonts, theme::kTitleSize * m_density, m_platform.locale().language,
-                        m_platform.locale().region, m_emoji);
+                        m_platform.locale().region, m_emoji, m_settings.fontFamily);
     m_thumbnails =
         std::make_unique<Thumbnails>(m_http, m_tasks, kThumbnailDecodeWidth, kThumbnailCapacity,
                                      m_platform.dataDirectory() / "thumb_cache");
@@ -465,6 +466,7 @@ std::int32_t App::onInput(const AInputEvent* event) {
 bool App::canGoBack() const {
     return m_languageDialogOpen || m_languageConfirmOpen ||
            m_appearanceDialogOpen || m_appearanceConfirmOpen || m_locationDialogOpen ||
+           m_accentDialogOpen || m_fontDialogOpen ||
            m_searchFiltersModalOpen || !m_searchDeleteTarget.empty() ||
            m_fullscreen || m_watch.menu != PlayerMenu::None || m_sheet.kind != Sheet::None ||
            !m_stack.empty() || m_tab != Tab::Home || m_mini.watch.has_value();
@@ -480,6 +482,14 @@ void App::goBack() {
     m_appearanceConfirmOpen = false;
     return;
   }
+    if (m_accentDialogOpen) {
+        m_accentDialogOpen = false;
+        return true;
+    }
+    if (m_fontDialogOpen) {
+        m_fontDialogOpen = false;
+        return true;
+    }
    if (m_appearanceDialogOpen) {
     m_appearanceDialogOpen = false;
     return;
@@ -1893,7 +1903,10 @@ void App::drawInterface(Frame& frame, ImVec2 min, ImVec2 max, ImVec2 display) {
     const bool languageModal = m_languageDialogOpen || m_languageConfirmOpen;
 const bool appearanceModal = m_appearanceDialogOpen || m_appearanceConfirmOpen;
 const bool locationModal = m_locationDialogOpen;
+const bool accentModal = m_accentDialogOpen;
+const bool fontModal = m_fontDialogOpen;
 const bool modal = m_sheet.modal() || languageModal || appearanceModal || locationModal ||
+                   accentModal || fontModal ||
                    m_searchFiltersModalOpen || !m_searchDeleteTarget.empty();
 
 if (modal) {
@@ -1914,6 +1927,14 @@ if (modal) {
 
     if (locationModal) {
         drawLocationDialog(frame, min, max);
+    }
+
+    if (accentModal) {
+        drawAccentDialog(frame, min, max);
+    }
+
+    if (fontModal) {
+        drawFontDialog(frame, min, max);
     }
 
     if (m_searchFiltersModalOpen) {
@@ -2488,7 +2509,7 @@ void App::drawHomeBar(Frame& frame, ImVec2 origin, float width) {
         const ImVec2 accent = bold.measure(wordSize, kWordmarkAccent);
         const ImVec2 at{origin.x + marginX, centerY - accent.y * 0.5f};
         bold.text(at, wordSize, IM_COL32(0xf4, 0xf5, 0xf7, 0xff), kWordmarkAccent);
-        bold.text({at.x + accent.x, at.y}, wordSize, IM_COL32(0xd9, 0x3b, 0x3e, 0xff), kWordmarkRest);
+        bold.text({at.x + accent.x, at.y}, wordSize, theme::kAccent, kWordmarkRest);
     }
 
     float right = origin.x + width - c.dp(kBarIconInset);
@@ -3822,6 +3843,184 @@ void App::drawAppearanceDialog(Frame& frame, ImVec2 min, ImVec2 max) {
     if (m_touch.tapped(cancelMin, cancelMax)) {
         m_appearanceDialogOpen = false;
         m_appearanceConfirmOpen = false;
+    }
+}
+
+void App::drawAccentDialog(Frame& frame, ImVec2 min, ImVec2 max) {
+    constexpr float kWidth = 286.0f;
+    constexpr float kPadding = 24.0f;
+
+    const Canvas& c = frame.canvas;
+    const Canvas medium = c.with(Weight::Medium);
+    ImDrawList* list = c.list();
+
+    list->AddRectFilled(min, max, IM_COL32(0x00, 0x00, 0x00, 0x88));
+
+    const float gutter = c.dp(theme::kGutter);
+    const float width = std::min(c.dp(kWidth), max.x - min.x - gutter * 4.0f);
+    const float pad = c.dp(kPadding);
+
+    const float titleH = c.lineHeight(theme::kSheetTitleSize);
+    const float cellH = c.dp(82.0f);
+    const float footerH = c.dp(50.0f);
+    const float height = pad + titleH + c.dp(18.0f) + cellH * 2.0f + footerH;
+
+    const ImVec2 panelMin{(min.x + max.x - width) * 0.5f,
+                          (min.y + max.y - height) * 0.5f};
+    const ImVec2 panelMax{panelMin.x + width, panelMin.y + height};
+    c.rect(panelMin, panelMax, theme::kSurfaceRaised, c.dp(8.0f));
+
+    float y = panelMin.y + pad;
+    std::string_view dialogTitle = "Color de acento";
+    std::string_view cancelLabel = "CANCELAR";
+    constexpr std::array<std::string_view, 6> kNamesEs{"Rojo", "Azul", "Morado", "Verde", "Naranja", "Rosa"};
+    constexpr std::array<std::string_view, 6> kNamesEn{"Red", "Blue", "Purple", "Green", "Orange", "Pink"};
+    constexpr std::array<std::string_view, 6> kNamesFr{"Rouge", "Bleu", "Violet", "Vert", "Orange", "Rose"};
+    const auto* names = &kNamesEs;
+    if (m_settings.language == 1) {
+        dialogTitle = "Accent color";
+        cancelLabel = "CANCEL";
+        names = &kNamesEn;
+    } else if (m_settings.language == 2) {
+        dialogTitle = "Couleur d'accentuation";
+        cancelLabel = "ANNULER";
+        names = &kNamesFr;
+    }
+    medium.text({panelMin.x + pad, y}, theme::kSheetTitleSize, theme::kTextPrimary, dialogTitle);
+    y += titleH + c.dp(18.0f);
+
+    const float innerW = width - pad * 2.0f;
+    const float colW = innerW / 3.0f;
+    const float r = c.dp(22.0f);
+    for (int i = 0; i < theme::kAccentCount; ++i) {
+        const int row = i / 3;
+        const int col = i % 3;
+        const float cx = panelMin.x + pad + colW * (static_cast<float>(col) + 0.5f);
+        const float cy = y + cellH * static_cast<float>(row) + r + c.dp(4.0f);
+        const ImVec2 hitMin{cx - colW * 0.45f, y + cellH * static_cast<float>(row)};
+        const ImVec2 hitMax{cx + colW * 0.45f, y + cellH * static_cast<float>(row + 1) - c.dp(6.0f)};
+
+        const bool selected = (m_settings.accent == i);
+        list->AddCircleFilled({cx, cy}, r, theme::kAccentColors[static_cast<std::size_t>(i)], 32);
+        if (selected) {
+            list->AddCircle({cx, cy}, r + c.dp(3.0f), theme::kTextPrimary, 32, c.dp(2.0f));
+            // Small crisp white checkmark inside selected swatch.
+            const float s = c.dp(6.5f);
+            const ImVec2 p0{cx - s, cy + c.dp(0.5f)};
+            const ImVec2 p1{cx - s * 0.22f, cy + s * 0.78f};
+            const ImVec2 p2{cx + s * 1.05f, cy - s * 0.65f};
+            list->AddLine(p0, p1, IM_COL32(0xff, 0xff, 0xff, 0xff), c.dp(2.4f));
+            list->AddLine(p1, p2, IM_COL32(0xff, 0xff, 0xff, 0xff), c.dp(2.4f));
+        }
+        const std::string_view label = (*names)[static_cast<std::size_t>(i)];
+        const float lw = c.measure(theme::kCaptionSize, label).x;
+        c.text({cx - lw * 0.5f, cy + r + c.dp(8.0f)}, theme::kCaptionSize,
+               selected ? theme::kTextPrimary : theme::kTextSecondary, label);
+
+        if (m_touch.tapped(hitMin, hitMax)) {
+            m_settings.accent = i;
+            m_accentDialogOpen = false;
+            later([this] {
+                applySettings();
+                theme::applyAccent(m_settings.accent);
+            });
+        }
+    }
+
+    const float cancelW = medium.measure(theme::kBodySize, cancelLabel).x + c.dp(20.0f);
+    const float cancelH = c.dp(36.0f);
+    const ImVec2 cancelMax{panelMax.x - c.dp(12.0f), panelMax.y - c.dp(10.0f)};
+    const ImVec2 cancelMin{cancelMax.x - cancelW, cancelMax.y - cancelH};
+    drawPressed(frame, cancelMin, cancelMax);
+    medium.text({cancelMin.x + c.dp(10.0f),
+                 cancelMin.y + (cancelH - c.lineHeight(theme::kBodySize)) * 0.5f},
+                theme::kBodySize, theme::kTextPrimary, cancelLabel);
+    if (m_touch.tapped(cancelMin, cancelMax)) {
+        m_accentDialogOpen = false;
+    }
+}
+
+void App::drawFontDialog(Frame& frame, ImVec2 min, ImVec2 max) {
+    constexpr float kWidth = 286.0f;
+    constexpr float kPadding = 24.0f;
+
+    const Canvas& c = frame.canvas;
+    const Canvas medium = c.with(Weight::Medium);
+    ImDrawList* list = c.list();
+
+    list->AddRectFilled(min, max, IM_COL32(0x00, 0x00, 0x00, 0x88));
+
+    const float gutter = c.dp(theme::kGutter);
+    const float width = std::min(c.dp(kWidth), max.x - min.x - gutter * 4.0f);
+    const float pad = c.dp(kPadding);
+
+    const float rowH = c.dp(46.0f);
+    const float titleH = c.lineHeight(theme::kSheetTitleSize);
+    const float noteH = c.lineHeight(theme::kCaptionSize);
+    const float footerH = c.dp(52.0f);
+    const float height = pad + titleH + c.dp(4.0f) + noteH + c.dp(12.0f) + rowH * 4.0f + footerH;
+
+    const ImVec2 panelMin{(min.x + max.x - width) * 0.5f,
+                          (min.y + max.y - height) * 0.5f};
+    const ImVec2 panelMax{panelMin.x + width, panelMin.y + height};
+    c.rect(panelMin, panelMax, theme::kSurfaceRaised, c.dp(8.0f));
+
+    float y = panelMin.y + pad;
+    std::string_view dialogTitle = "Tipo de fuente";
+    std::string_view note = "Se aplica al reiniciar la app";
+    std::string_view cancelLabel = "CANCELAR";
+    if (m_settings.language == 1) {
+        dialogTitle = "Font style";
+        note = "Applies on app restart";
+        cancelLabel = "CANCEL";
+    } else if (m_settings.language == 2) {
+        dialogTitle = "Police";
+        note = "S'applique au redémarrage";
+        cancelLabel = "ANNULER";
+    }
+    medium.text({panelMin.x + pad, y}, theme::kSheetTitleSize, theme::kTextPrimary, dialogTitle);
+    y += titleH + c.dp(4.0f);
+    c.text({panelMin.x + pad, y}, theme::kCaptionSize, theme::kTextSecondary, note);
+    y += noteH + c.dp(12.0f);
+
+    constexpr std::array<std::string_view, 4> kFonts{"Roboto", "Serif", "Condensed", "Monospace"};
+    const float radius = c.dp(9.0f);
+    const float radioX = panelMin.x + pad + radius;
+    const float textX = radioX + radius + c.dp(20.0f);
+    for (int i = 0; i < 4; ++i) {
+        const ImVec2 rowMin{panelMin.x, y};
+        const ImVec2 rowMax{panelMax.x, y + rowH};
+        drawPressed(frame, rowMin, rowMax);
+
+        const ImVec2 radio{radioX, y + rowH * 0.5f};
+        const bool selected = (m_settings.fontFamily == i);
+        list->AddCircle(radio, radius, selected ? theme::kAccent : theme::kTextSecondary, 24,
+                        c.dp(1.8f));
+        if (selected) {
+            list->AddCircleFilled(radio, radius * 0.52f, theme::kAccent, 20);
+        }
+        const float lineH = c.lineHeight(theme::kTitleSize);
+        c.text({textX, y + (rowH - lineH) * 0.5f}, theme::kTitleSize, theme::kTextPrimary,
+               kFonts[static_cast<std::size_t>(i)]);
+
+        if (m_touch.tapped(rowMin, rowMax)) {
+            m_settings.fontFamily = i;
+            m_fontDialogOpen = false;
+            later([this] { applySettings(); });
+        }
+        y += rowH;
+    }
+
+    const float cancelW = medium.measure(theme::kBodySize, cancelLabel).x + c.dp(20.0f);
+    const float cancelH = c.dp(36.0f);
+    const ImVec2 cancelMax{panelMax.x - c.dp(12.0f), panelMax.y - c.dp(10.0f)};
+    const ImVec2 cancelMin{cancelMax.x - cancelW, cancelMax.y - cancelH};
+    drawPressed(frame, cancelMin, cancelMax);
+    medium.text({cancelMin.x + c.dp(10.0f),
+                 cancelMin.y + (cancelH - c.lineHeight(theme::kBodySize)) * 0.5f},
+                theme::kBodySize, theme::kTextPrimary, cancelLabel);
+    if (m_touch.tapped(cancelMin, cancelMax)) {
+        m_fontDialogOpen = false;
     }
 }
 

@@ -400,6 +400,8 @@ private:
     void drawLanguageDialog(Frame& frame, ImVec2 min, ImVec2 max);
     void drawAppearanceDialog(Frame& frame, ImVec2 min, ImVec2 max);
     void drawLocationDialog(Frame& frame, ImVec2 min, ImVec2 max);
+    void drawAccentDialog(Frame& frame, ImVec2 min, ImVec2 max);
+    void drawFontDialog(Frame& frame, ImVec2 min, ImVec2 max);
     [[nodiscard]] std::string_view currentLocationName() const;
     void applySettings();
     // Sizes everything for Settings::interfaceSize and Android's text size.
@@ -788,6 +790,10 @@ private:
     // Location (country/region) picker.
     bool m_locationDialogOpen = false;
     Scroller m_locationScroller;
+
+    // Accent colour and font family pickers.
+    bool m_accentDialogOpen = false;
+    bool m_fontDialogOpen = false;
 
     struct UpdateState {
         std::optional<Release> available;
