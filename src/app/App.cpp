@@ -2314,9 +2314,10 @@ void App::drawTab(Frame& frame, ImVec2 min, ImVec2 max) {
         } else if (m_tab == Tab::Subscriptions) {
             drawSubscriptions(frame, feedMin, feedMax);
         } else {
-            auto shelves =
-                m_tab == Tab::Home ? shortsShelves(frame.canvas, width) : std::vector<ListInsert>{};
-            if (m_tab == Tab::Home) {
+            const bool showHomeExtras = (m_tab == Tab::Home && m_homeChipIndex == 0);
+            auto shelves = showHomeExtras ? shortsShelves(frame.canvas, width)
+                                          : std::vector<ListInsert>{};
+            if (showHomeExtras) {
                 loadPosts();
                 addPostInserts(frame.canvas, width, shelves);
             }
