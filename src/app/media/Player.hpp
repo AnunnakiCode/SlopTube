@@ -56,11 +56,14 @@ public:
     void close();
 
     // Opens `info` on a standby session, paused on its first frame, replacing any earlier one;
-    // promote() then starts it at once. One standby at most.
+    // promote() then starts it at once.
     void preload(innertube::Player info, int screenLines);
-    // Makes the standby session of `videoId` the current one, closing the current one (same
-    // precondition as close()). False when no such session was preloaded.
-    bool promote(std::string_view videoId);
+    // Makes the standby or previous-Short session of `videoId` the current one (same
+    // precondition as close()). When `keepCurrent` is true, parks the outgoing Short in the
+    // opposite slot so swiping back resumes immediately. False when not preloaded/parked.
+    bool promote(std::string_view videoId, bool keepCurrent = false);
+    // Video id currently held in the next-Short standby slot (empty if none).
+    [[nodiscard]] std::string_view standbyId() const;
     void closeStandby();
 
     void setPaused(bool paused);
@@ -177,7 +180,8 @@ private:
     bool m_failed = false;               // The last open() found nothing playable.
 
     std::unique_ptr<Session> m_session;
-    std::unique_ptr<Session> m_standby;
+    std::unique_ptr<Session> m_standby;     // Next Short preloaded ahead.
+    std::unique_ptr<Session> m_prevStandby; // Previous Short parked for instant swipe-back.
 
     // Sessions being torn down. A new decoder waits for them: phones have few hardware decoders.
     std::mutex m_reapMutex;

@@ -782,15 +782,39 @@ void Player::open(innertube::Player info, int screenLines) {
 void Player::preload(innertube::Player info, int screenLines) {
     stopSession(m_standby);
     m_screenLines = screenLines;
-    m_standby = start(std::move(info), true);
+    m_standby = start(info, true);
+    if (!m_standby && m_prevStandby) {
+        // Fewer hardware decoders on some phones: free the previous slot and retry once.
+        stopSession(m_prevStandby);
+        m_standby = start(std::move(info), true);
+    }
 }
 
-bool Player::promote(std::string_view videoId) {
-    if (!m_standby || m_standby->info.details.id != videoId) {
+bool Player::promote(std::string_view videoId, bool keepCurrent) {
+    const bool fromStandby = m_standby && m_standby->info.details.id == videoId;
+    const bool fromPrev = !fromStandby && m_prevStandby && m_prevStandby->info.details.id == videoId;
+    if (!fromStandby && !fromPrev) {
         return false;
     }
-    close();
-    m_session = std::move(m_standby);
+    std::unique_ptr<Session> target =
+        fromStandby ? std::move(m_standby) : std::move(m_prevStandby);
+    if (keepCurrent && m_session) {
+        m_session->paused = true;
+        m_session->audio.setMuted(true);
+        m_session->setStandby(true);
+        if (fromStandby) {
+            // Moving forward (A -> B): keep A warm in m_prevStandby for instant swipe-back.
+            stopSession(m_prevStandby);
+            m_prevStandby = std::move(m_session);
+        } else {
+            // Moving backward (B -> A): keep B warm in m_standby for instant swipe-forward.
+            stopSession(m_standby);
+            m_standby = std::move(m_session);
+        }
+    } else {
+        stopSession(m_session);
+    }
+    m_session = std::move(target);
     m_session->audio.setSpeed(m_session->info.details.live ? 1 : m_speed.load());
     m_session->audio.setMuted(m_muted.load(std::memory_order_relaxed));
     m_session->audio.setStableVolume(m_stableVolume.load(std::memory_order_relaxed));
@@ -798,6 +822,10 @@ bool Player::promote(std::string_view videoId) {
     m_session->paused = false;
     m_failed = false;
     return true;
+}
+
+std::string_view Player::standbyId() const {
+    return m_standby ? std::string_view(m_standby->info.details.id) : std::string_view{};
 }
 
 std::size_t Player::preferredQuality(const innertube::Streams& streams,
@@ -880,6 +908,7 @@ void Player::close() {
 
 void Player::closeStandby() {
     stopSession(m_standby);
+    stopSession(m_prevStandby);
 }
 
 void Player::setPaused(bool paused) {
