@@ -50,8 +50,8 @@ constexpr std::size_t kBurstRays = 8;
 // Shorts around the current one whose responses and posters are fetched ahead; the next one is
 // also preloaded on the player's standby session.
 constexpr std::size_t kPrefetchNext = 4;
-constexpr std::size_t kPrefetchPrevious = 2;
-constexpr std::size_t kPrefetchedShorts = 12; // Responses kept, oldest dropped first.
+constexpr std::size_t kPrefetchPrevious = 3;
+constexpr std::size_t kPrefetchedShorts = 16; // Responses kept, oldest dropped first.
 // Largest zoom a short is cropped by to fill the page, as in the official app: a 9:16 video on a
 // 20:9 screen needs about 1.1.
 constexpr float kShortFillLimit = 1.3f;
@@ -78,7 +78,7 @@ std::string posterUrl(const innertube::Item& item) {
 } // namespace
 
 void App::playShort(const innertube::Item& item) {
-    closeVideo();
+    closeVideo(true);
     m_watch = WatchState{.item = item};
     m_shorts.playing = item.id;
 
@@ -95,14 +95,18 @@ void App::playShort(const innertube::Item& item) {
     } else {
         m_tasks.run([this, id = item.id] { (void)fetchWatch(id); });
     }
-    if (m_player.promote(item.id)) {
+    if (m_player.promote(item.id, true)) {
         m_watch.details = *m_player.details();
-    } else if (player) {
-        beginPlayback(std::move(*player));
+        m_shorts.standby = std::string(m_player.standbyId());
     } else {
-        startPlayback(item.id);
+        m_player.close();
+        if (player) {
+            beginPlayback(std::move(*player));
+        } else {
+            startPlayback(item.id);
+        }
+        m_shorts.standby = std::string(m_player.standbyId());
     }
-    m_shorts.standby.clear();
     m_shorts.loopSeekAt = -1;
 }
 
@@ -153,9 +157,11 @@ void App::prefetchShorts(std::span<const innertube::Item> items, std::size_t ind
     }
     const std::string& next = items[index + 1].id;
     const auto ready = entry(next);
-    if (m_shorts.standby != next && ready != prefetched.end() && ready->player) {
+    if (m_player.standbyId() != next && ready != prefetched.end() && ready->player) {
         m_shorts.standby = next;
         m_player.preload(*ready->player, screenLines());
+    } else {
+        m_shorts.standby = std::string(m_player.standbyId());
     }
 }
 
