@@ -249,14 +249,16 @@ bool drawCard(Frame& frame, const Item& item, ImVec2 origin, float width, bool* 
     const ImVec2 thumbnailMax{origin.x + width, origin.y + metrics.thumbnail};
     const std::string thumbUrl = imageUrl(item);
     drawThumbnail(frame, thumbUrl, origin, thumbnailMax, 0);
-    if (const Texture* thumbTex = frame.thumbnails.get(thumbUrl, 0);
-        thumbTex != nullptr && thumbTex->ambientColor != 0) {
+    const Texture* thumbTex = frame.thumbnails.get(thumbUrl, 0);
+    const ImU32 resolvedAmbient =
+        (thumbTex != nullptr) ? theme::resolveThumbAmbientColor(thumbTex->ambientColor) : 0;
+    if (thumbTex != nullptr && resolvedAmbient != 0) {
         const float fade = std::clamp(
             std::chrono::duration<float>(frame.now - thumbTex->readyAt).count() /
                 motion::kFadeDuration,
             0.0f, 1.0f);
         const float alphaScale = motion::easeOutCubic(fade);
-        const ImU32 rgb = thumbTex->ambientColor & ~IM_COL32_A_MASK;
+        const ImU32 rgb = resolvedAmbient & ~IM_COL32_A_MASK;
         const auto withA = [&](float a) -> ImU32 {
             return rgb | (static_cast<ImU32>(std::clamp(a * alphaScale, 0.0f, 255.0f))
                           << IM_COL32_A_SHIFT);

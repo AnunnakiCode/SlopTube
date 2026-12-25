@@ -6,6 +6,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
+#include <string>
+#include <string_view>
 
 // Visual constants. Colours were sampled from reference screenshots of the official app's dark
 // theme; dimensions are in density-independent pixels (dp) or scale-independent pixels (sp).
@@ -87,7 +90,58 @@ inline ImU32 kLink = kDarkPalette.link;
 inline ImU32 kOutline = kDarkPalette.outline;
 inline ImU32 kDivider = kDarkPalette.divider;
 
+inline int hexDigitValue(char ch) {
+    if (ch >= '0' && ch <= '9') {
+        return ch - '0';
+    }
+    if (ch >= 'a' && ch <= 'f') {
+        return 10 + (ch - 'a');
+    }
+    if (ch >= 'A' && ch <= 'F') {
+        return 10 + (ch - 'A');
+    }
+    return -1;
+}
+
+inline bool parseHexColor(std::string_view text, ImU32& outColor) {
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) {
+        text.remove_prefix(1);
+    }
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) {
+        text.remove_suffix(1);
+    }
+    if (!text.empty() && text.front() == '#') {
+        text.remove_prefix(1);
+    }
+    if (text.size() != 6) {
+        return false;
+    }
+    std::array<int, 6> digits{};
+    for (std::size_t i = 0; i < 6; ++i) {
+        const int v = hexDigitValue(text[i]);
+        if (v < 0) {
+            return false;
+        }
+        digits[i] = v;
+    }
+    const int r = (digits[0] << 4) | digits[1];
+    const int g = (digits[2] << 4) | digits[3];
+    const int b = (digits[4] << 4) | digits[5];
+    outColor = IM_COL32(r, g, b, 0xff);
+    return true;
+}
+
+inline std::string formatHexColor(ImU32 col) {
+    const unsigned int r = (col >> IM_COL32_R_SHIFT) & 0xffu;
+    const unsigned int g = (col >> IM_COL32_G_SHIFT) & 0xffu;
+    const unsigned int b = (col >> IM_COL32_B_SHIFT) & 0xffu;
+    char buf[8]{};
+    std::snprintf(buf, sizeof(buf), "#%02X%02X%02X", r, g, b);
+    return std::string(buf);
+}
+
 inline constexpr int kAccentCount = 6;
+inline constexpr int kAccentCustomIndex = 6;
 inline constexpr std::array<ImU32, kAccentCount> kAccentColors{{
     IM_COL32(0xff, 0x00, 0x33, 0xff), // 0: Rojo YouTube
     IM_COL32(0x3e, 0xa6, 0xff, 0xff), // 1: Azul
@@ -96,12 +150,72 @@ inline constexpr std::array<ImU32, kAccentCount> kAccentColors{{
     IM_COL32(0xf9, 0x73, 0x16, 0xff), // 4: Naranja
     IM_COL32(0xec, 0x48, 0x99, 0xff), // 5: Rosa
 }};
+inline ImU32 accentCustomColor = IM_COL32(0x00, 0xe5, 0xff, 0xff);
 inline ImU32 kAccent = kAccentColors[0];
 inline int accentIndex = 0;
 
-inline void applyAccent(int index) {
-    accentIndex = std::clamp(index, 0, kAccentCount - 1);
-    kAccent = kAccentColors[static_cast<std::size_t>(accentIndex)];
+inline void applyAccent(int index, std::string_view customHex = {}) {
+    if (!customHex.empty()) {
+        ImU32 parsed = 0;
+        if (parseHexColor(customHex, parsed)) {
+            accentCustomColor = parsed;
+        }
+    }
+    if (index == kAccentCustomIndex) {
+        accentIndex = kAccentCustomIndex;
+        kAccent = accentCustomColor;
+    } else {
+        accentIndex = std::clamp(index, 0, kAccentCount - 1);
+        kAccent = kAccentColors[static_cast<std::size_t>(accentIndex)];
+    }
+}
+
+// Thumbnail ambient glow under Home/feed cards:
+// 0 Auto, 1 None, 2 Accent, 3 Red, 4 Purple, 5 Green, 6 Custom HEX.
+inline constexpr int kThumbAmbientAuto = 0;
+inline constexpr int kThumbAmbientNone = 1;
+inline constexpr int kThumbAmbientAccent = 2;
+inline constexpr int kThumbAmbientRed = 3;
+inline constexpr int kThumbAmbientPurple = 4;
+inline constexpr int kThumbAmbientGreen = 5;
+inline constexpr int kThumbAmbientCustom = 6;
+inline constexpr std::array<ImU32, 3> kThumbAmbientColors{{
+    IM_COL32(0xff, 0x00, 0x33, 0xff), // 3: Rojo
+    IM_COL32(0xa8, 0x55, 0xf7, 0xff), // 4: Morado
+    IM_COL32(0x22, 0xc5, 0x5e, 0xff), // 5: Verde
+}};
+inline int thumbAmbientMode = 0;
+inline ImU32 thumbAmbientCustomColor = IM_COL32(0x00, 0xe5, 0xff, 0xff);
+
+inline void applyThumbAmbient(int mode, std::string_view customHex = {}) {
+    if (!customHex.empty()) {
+        ImU32 parsed = 0;
+        if (parseHexColor(customHex, parsed)) {
+            thumbAmbientCustomColor = parsed;
+        }
+    }
+    thumbAmbientMode = std::clamp(mode, 0, kThumbAmbientCustom);
+}
+
+inline ImU32 resolveThumbAmbientColor(ImU32 autoColor) {
+    switch (thumbAmbientMode) {
+    case kThumbAmbientAuto:
+        return autoColor;
+    case kThumbAmbientNone:
+        return 0;
+    case kThumbAmbientAccent:
+        return kAccent;
+    case kThumbAmbientRed:
+        return kThumbAmbientColors[0];
+    case kThumbAmbientPurple:
+        return kThumbAmbientColors[1];
+    case kThumbAmbientGreen:
+        return kThumbAmbientColors[2];
+    case kThumbAmbientCustom:
+        return thumbAmbientCustomColor;
+    default:
+        return autoColor;
+    }
 }
 // Measured on the official app (Galaxy A14): the unread count on the bell.
 inline constexpr ImU32 kBadgeRed = IM_COL32(0xe1, 0x00, 0x2d, 0xff);
