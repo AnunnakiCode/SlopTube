@@ -1406,7 +1406,7 @@ std::optional<std::pair<Item, VideoSource>> App::nextVideo() const {
     return std::nullopt;
 }
 
-void App::closeVideo() {
+void App::closeVideo(bool keepSession) {
     if (!m_watch.item.id.empty() && m_watch.item.kind == innertube::ItemKind::Video &&
         m_trackingDurationSeconds > 0) {
         const std::int64_t pos =
@@ -1433,7 +1433,9 @@ void App::closeVideo() {
     m_player.setSpeed(m_speed);
     m_watch.item.id.clear(); // Drops stream and metadata results still in flight.
     m_videoSurface->release();
-    m_player.close();
+    if (!keepSession) {
+        m_player.close();
+    }
 }
 
 void App::beginSignIn() {

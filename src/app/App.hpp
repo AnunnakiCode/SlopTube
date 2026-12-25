@@ -469,7 +469,7 @@ private:
     // The item after the current video in the list it was opened from, else the first related
     // video.
     [[nodiscard]] std::optional<std::pair<innertube::Item, VideoSource>> nextVideo() const;
-    void closeVideo();
+    void closeVideo(bool keepSession = false);
     // Mini player: the watch page dragged down (or left with Back) keeps playing in a floating
     // window that can be moved to any corner, reopened or closed.
     void minimizeVideo(ImVec2 videoMin, ImVec2 videoMax);
