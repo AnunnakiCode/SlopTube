@@ -357,9 +357,9 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
             if (m_settings.thumbAmbient == theme::kThumbAmbientAuto) {
                 c.list()->AddCircleFilled(dotCenter, dotR, IM_COL32(0x7c, 0x3a, 0xed, 0xff), 24);
                 c.list()->PathArcTo(dotCenter, dotR * 0.55f, -0.5f, 1.8f, 16);
-                c.list()->PathStroke(IM_COL32(0x3e, 0xa6, 0xff, 0xff), 0, c.dp(3.5f));
+                c.list()->PathStroke(IM_COL32(0x3e, 0xa6, 0xff, 0xff), c.dp(3.5f), 0);
                 c.list()->PathArcTo(dotCenter, dotR * 0.55f, 1.8f, 3.6f, 16);
-                c.list()->PathStroke(IM_COL32(0xf9, 0x73, 0x16, 0xff), 0, c.dp(3.5f));
+                c.list()->PathStroke(IM_COL32(0xf9, 0x73, 0x16, 0xff), c.dp(3.5f), 0);
             } else if (m_settings.thumbAmbient == theme::kThumbAmbientNone) {
                 c.list()->AddCircle(dotCenter, dotR, theme::kOutline, 24, c.dp(1.8f));
                 const float d = dotR * 0.68f;
