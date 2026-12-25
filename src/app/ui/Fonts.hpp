@@ -53,7 +53,8 @@ struct EmojiSource {
 // memory-mapped once per process and glyphs are rasterised on demand, so large fonts (CJK) cost
 // address space, not startup time. `language`/`region` pick the matching CJK face. Falls back to
 // ImGui's built-in font. Emoji are drawn by `emoji`, which must outlive the atlas.
+// fontFamily: 0 Roboto (default), 1 Serif, 2 Condensed, 3 Monospace.
 Fonts loadFonts(ImFontAtlas& atlas, float sizePx, std::string_view language,
-                std::string_view region, const EmojiSource& emoji);
+                std::string_view region, const EmojiSource& emoji, int fontFamily = 0);
 
 } // namespace sloptube::app

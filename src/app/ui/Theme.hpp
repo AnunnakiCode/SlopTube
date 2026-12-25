@@ -4,6 +4,9 @@
 
 #include <imgui.h>
 
+#include <algorithm>
+#include <array>
+
 // Visual constants. Colours were sampled from reference screenshots of the official app's dark
 // theme; dimensions are in density-independent pixels (dp) or scale-independent pixels (sp).
 namespace sloptube::app::theme {
@@ -84,7 +87,22 @@ inline ImU32 kLink = kDarkPalette.link;
 inline ImU32 kOutline = kDarkPalette.outline;
 inline ImU32 kDivider = kDarkPalette.divider;
 
-inline constexpr ImU32 kAccent = IM_COL32(0xff, 0x00, 0x33, 0xff);
+inline constexpr int kAccentCount = 6;
+inline constexpr std::array<ImU32, kAccentCount> kAccentColors{{
+    IM_COL32(0xff, 0x00, 0x33, 0xff), // 0: Rojo YouTube
+    IM_COL32(0x3e, 0xa6, 0xff, 0xff), // 1: Azul
+    IM_COL32(0xa8, 0x55, 0xf7, 0xff), // 2: Morado
+    IM_COL32(0x22, 0xc5, 0x5e, 0xff), // 3: Verde
+    IM_COL32(0xf9, 0x73, 0x16, 0xff), // 4: Naranja
+    IM_COL32(0xec, 0x48, 0x99, 0xff), // 5: Rosa
+}};
+inline ImU32 kAccent = kAccentColors[0];
+inline int accentIndex = 0;
+
+inline void applyAccent(int index) {
+    accentIndex = std::clamp(index, 0, kAccentCount - 1);
+    kAccent = kAccentColors[static_cast<std::size_t>(accentIndex)];
+}
 // Measured on the official app (Galaxy A14): the unread count on the bell.
 inline constexpr ImU32 kBadgeRed = IM_COL32(0xe1, 0x00, 0x2d, 0xff);
 inline constexpr ImU32 kBadge = IM_COL32(0x00, 0x00, 0x00, 0xcc);

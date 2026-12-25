@@ -1088,7 +1088,7 @@ bool chipButton(Frame& frame, std::string_view label, ImVec2 origin, bool select
         const float barH = c.dp(16.0f) * anim.selectMix * anim.pressScale;
         const float barX = drawMin.x + c.dp(7.5f) * anim.pressScale;
         const float barY = cy - barH * 0.5f;
-        const ImU32 barCol = motion::withAlpha(IM_COL32(0xe0, 0x3b, 0x3b, 0xff), anim.selectMix);
+        const ImU32 barCol = motion::withAlpha(theme::kAccent, anim.selectMix);
         c.list()->AddRectFilled({barX, barY}, {barX + barW, barY + barH}, barCol, barW * 0.5f,
                                 ImDrawFlags_RoundCornersAll);
     }

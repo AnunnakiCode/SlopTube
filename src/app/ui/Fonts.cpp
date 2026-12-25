@@ -411,7 +411,7 @@ std::vector<std::string> scanScriptFonts() {
 } // namespace
 
 Fonts loadFonts(ImFontAtlas& atlas, float sizePx, std::string_view language,
-                std::string_view region, const EmojiSource& emoji) {
+                std::string_view region, const EmojiSource& emoji, int fontFamily) {
     g_emoji = &emoji;
     atlas.FontLoaderFlags |= kLoaderFlags;
     const int cjkFace = cjkFaceIndex(language, region);
@@ -419,13 +419,38 @@ Fonts loadFonts(ImFontAtlas& atlas, float sizePx, std::string_view language,
     const PrimaryFace primary =
         inspectPrimary(mapFont(std::string(kFontDirectory) + std::string(kVariableFont)));
     // One ImFont per weight, each carrying the same fallback chain.
+    const auto addFamilyFace = [&](Loader& loader, std::size_t weight) -> bool {
+        const bool heavy = weight >= static_cast<std::size_t>(Weight::SemiBold);
+        if (fontFamily == 1) { // Serif
+            const std::array<std::string_view, 2> names =
+                heavy ? std::array<std::string_view, 2>{"NotoSerif-Bold.ttf", "NotoSerif-Regular.ttf"}
+                      : std::array<std::string_view, 2>{"NotoSerif-Regular.ttf", "DroidSerif-Regular.ttf"};
+            if (loader.addFirst(names)) {
+                return true;
+            }
+        } else if (fontFamily == 2) { // Condensed
+            const std::array<std::string_view, 2> names =
+                heavy ? std::array<std::string_view, 2>{"RobotoCondensed-Bold.ttf", "RobotoCondensed-Regular.ttf"}
+                      : std::array<std::string_view, 2>{"RobotoCondensed-Regular.ttf", "RobotoCondensed-Medium.ttf"};
+            if (loader.addFirst(names)) {
+                return true;
+            }
+        } else if (fontFamily == 3) { // Monospace
+            const std::array<std::string_view, 3> names = {
+                "DroidSansMono.ttf", "NotoSansMono-Regular.ttf", "CutiveMono.ttf"};
+            if (loader.addFirst(names)) {
+                return true;
+            }
+        }
+        const FT_Long instance = primary.instances[weight];
+        return instance != 0
+                   ? loader.add(kVariableFont, instance << 16)
+                   : loader.add(kWeightFaces[weight].staticFont) ||
+                         loader.add(kVariableFont, 0, ImGuiFreeTypeLoaderFlags_Bold);
+    };
     const auto load = [&](std::size_t weight) -> ImFont* {
         Loader loader(atlas, sizePx, cjkFace);
-        const FT_Long instance = primary.instances[weight];
-        const bool added = instance != 0
-                               ? loader.add(kVariableFont, instance << 16)
-                               : loader.add(kWeightFaces[weight].staticFont) ||
-                                     loader.add(kVariableFont, 0, ImGuiFreeTypeLoaderFlags_Bold);
+        const bool added = addFamilyFace(loader, weight);
         if (!added) {
             return nullptr;
         }
