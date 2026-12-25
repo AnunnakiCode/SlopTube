@@ -484,11 +484,11 @@ void App::goBack() {
   }
     if (m_accentDialogOpen) {
         m_accentDialogOpen = false;
-        return true;
+        return;
     }
     if (m_fontDialogOpen) {
         m_fontDialogOpen = false;
-        return true;
+        return;
     }
    if (m_appearanceDialogOpen) {
     m_appearanceDialogOpen = false;
