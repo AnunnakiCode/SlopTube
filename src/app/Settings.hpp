@@ -11,8 +11,8 @@ inline constexpr std::array<float, 3> kInterfaceScales{1.0f, 1.15f, 1.3f};
 inline constexpr int kInterfaceSizes = static_cast<int>(kInterfaceScales.size());
 // Settings::language: 0 follows the phone, then English, French and Spanish.
 inline constexpr int kLanguageChoices = 4;
-// Settings::appearance: 0 follows the phone, then light and dark.
-inline constexpr int kAppearanceChoices = 3;
+// Settings::appearance: 0 follows the phone, 1 light, 2 dark, 3 AMOLED.
+inline constexpr int kAppearanceChoices = 4;
 
 // Preferences of the Settings screen, kept in the data directory.
 struct Settings {
@@ -27,7 +27,7 @@ struct Settings {
     int interfaceSize = 0;
     // Language: 0 follows the phone, 1 English, 2 French, 3 Spanish.
     int language = 0;
-    // Appearance: 0 follows the phone, 1 light, 2 dark.
+    // Appearance: 0 follows the phone, 1 light, 2 dark, 3 AMOLED.
     int appearance = 0;
     // Region override (ISO 3166-1 alpha-2, e.g. "PE", "US"); empty uses device locale.
     std::string region;

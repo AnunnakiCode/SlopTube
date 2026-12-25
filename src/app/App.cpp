@@ -3730,7 +3730,7 @@ void App::drawAppearanceDialog(Frame& frame, ImVec2 min, ImVec2 max) {
     const float rowH = c.dp(46.0f);
     const float titleH = c.lineHeight(theme::kSheetTitleSize);
     const float footerH = c.dp(52.0f);
-    const float height = pad + titleH + c.dp(14.0f) + rowH * 3.0f + footerH;
+    const float height = pad + titleH + c.dp(14.0f) + rowH * 4.0f + footerH;
 
     const ImVec2 panelMin{(min.x + max.x - width) * 0.5f,
                           (min.y + max.y - height) * 0.5f};
@@ -3754,7 +3754,7 @@ void App::drawAppearanceDialog(Frame& frame, ImVec2 min, ImVec2 max) {
     const float radius = c.dp(9.0f);
     const float radioX = panelMin.x + pad + radius;
     const float textX = radioX + radius + c.dp(20.0f);
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
         const ImVec2 rowMin{panelMin.x, y};
         const ImVec2 rowMax{panelMax.x, y + rowH};
 
@@ -3771,10 +3771,15 @@ void App::drawAppearanceDialog(Frame& frame, ImVec2 min, ImVec2 max) {
                         ? "Light theme"
                         : (m_settings.language == 2 ? "Thème clair" : "Tema claro");
             break;
-        default:
+        case 2:
             label = (m_settings.language == 1)
                         ? "Dark theme"
                         : (m_settings.language == 2 ? "Thème sombre" : "Tema oscuro");
+            break;
+        default:
+            label = (m_settings.language == 1)
+                        ? "AMOLED theme"
+                        : (m_settings.language == 2 ? "Thème AMOLED" : "Tema AMOLED");
             break;
         }
 
