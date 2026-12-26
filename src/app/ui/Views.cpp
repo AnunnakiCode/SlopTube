@@ -1080,23 +1080,58 @@ bool chipButton(Frame& frame, std::string_view label, ImVec2 origin, bool select
     const float halfH = height * 0.5f * anim.pressScale;
     const ImVec2 drawMin{cx - halfW, cy - halfH};
     const ImVec2 drawMax{cx + halfW, cy + halfH};
-    const float chipR = c.dp(8.0f) * anim.pressScale;
+    const float chipR = c.dp(10.0f) * anim.pressScale;
+    ImDrawList* list = c.list();
 
-    const ImU32 fillCol = lerpChipColor(theme::kSurface, IM_COL32(0xec, 0xed, 0xf0, 0xff), anim.selectMix);
-    c.list()->AddRectFilled(drawMin, drawMax, fillCol, chipR, ImDrawFlags_RoundCornersAll);
+    // Brushed metallic silver fill when selected; deep obsidian dark fill when unselected.
+    const int fillStart = list->VtxBuffer.Size;
+    list->AddRectFilled(drawMin, drawMax, IM_COL32(0xff, 0xff, 0xff, 0xff), chipR,
+                        ImDrawFlags_RoundCornersAll);
+    const int fillEnd = list->VtxBuffer.Size;
+    const float spanX = std::max(1.0f, drawMax.x - drawMin.x);
+    const float spanY = std::max(1.0f, drawMax.y - drawMin.y);
+    for (int vi = fillStart; vi < fillEnd; ++vi) {
+        ImDrawVert& v = list->VtxBuffer[vi];
+        const float u = std::clamp((v.pos.x - drawMin.x) / spanX, 0.0f, 1.0f);
+        const float t = std::clamp((v.pos.y - drawMin.y) / spanY, 0.0f, 1.0f);
+        const float sheen = std::clamp(0.55f * (1.0f - t) + 0.45f * (1.0f - std::abs(u - 0.36f) * 1.6f),
+                                       0.0f, 1.0f);
+        const ImU32 silverCol =
+            lerpChipColor(IM_COL32(0x8a, 0x90, 0x99, 0xff), IM_COL32(0xee, 0xf0, 0xf4, 0xff), sheen);
+        const ImU32 darkCol =
+            lerpChipColor(IM_COL32(0x0d, 0x0e, 0x11, 0xff), IM_COL32(0x1b, 0x1d, 0x22, 0xff), 1.0f - t);
+        v.col = lerpChipColor(darkCol, silverCol, anim.selectMix);
+    }
+
+    // Crisp metallic silver rim (subtle top sheen fading slightly at the bottom).
+    const int rimStart = list->VtxBuffer.Size;
+    const float borderW = c.dp(anim.selectMix > 0.5f ? 1.15f : 1.25f) * anim.pressScale;
+    list->AddRect(drawMin, drawMax, IM_COL32(0xff, 0xff, 0xff, 0xff), chipR, borderW,
+                  ImDrawFlags_RoundCornersAll);
+    const int rimEnd = list->VtxBuffer.Size;
+    for (int vi = rimStart; vi < rimEnd; ++vi) {
+        ImDrawVert& v = list->VtxBuffer[vi];
+        const float t = std::clamp((v.pos.y - drawMin.y) / spanY, 0.0f, 1.0f);
+        const ImU32 inactiveRim =
+            lerpChipColor(IM_COL32(0xc4, 0xc9, 0xd1, 0xf0), IM_COL32(0x6e, 0x73, 0x7c, 0xd8), t);
+        const ImU32 activeRim =
+            lerpChipColor(IM_COL32(0xff, 0xff, 0xff, 0xf2), IM_COL32(0x9a, 0xa0, 0xa8, 0xe0), t);
+        v.col = lerpChipColor(inactiveRim, activeRim, anim.selectMix);
+    }
 
     if (anim.selectMix > 0.01f) {
-        const float barW = c.dp(2.2f) * anim.pressScale;
+        const float barW = c.dp(2.4f) * anim.pressScale;
         const float barH = c.dp(16.0f) * anim.selectMix * anim.pressScale;
         const float barX = drawMin.x + c.dp(7.5f) * anim.pressScale;
         const float barY = cy - barH * 0.5f;
         const ImU32 barCol = motion::withAlpha(theme::kAccent, anim.selectMix);
-        c.list()->AddRectFilled({barX, barY}, {barX + barW, barY + barH}, barCol, barW * 0.5f,
-                                ImDrawFlags_RoundCornersAll);
+        list->AddRectFilled({barX, barY}, {barX + barW, barY + barH}, barCol, barW * 0.5f,
+                            ImDrawFlags_RoundCornersAll);
     }
 
     drawPressed(frame, drawMin, drawMax, chipR);
-    const ImU32 textCol = lerpChipColor(theme::kTextPrimary, IM_COL32(0x0f, 0x11, 0x16, 0xff), anim.selectMix);
+    const ImU32 textCol =
+        lerpChipColor(IM_COL32(0xf2, 0xf4, 0xf7, 0xff), IM_COL32(0x0d, 0x0f, 0x13, 0xff), anim.selectMix);
     const float textX = drawMin.x + (gutter + extra) * anim.pressScale;
     const float textY = cy - c.lineHeight(theme::kBodySize) * 0.5f;
     medium.text({textX, textY}, theme::kBodySize, textCol, label);
