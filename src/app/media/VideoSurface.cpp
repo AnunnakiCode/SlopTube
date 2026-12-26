@@ -17,8 +17,10 @@ constexpr const char* kVertexShader = R"(#version 300 es
 uniform vec4 uRect; // x0, y0, x1, y1 in NDC
 uniform vec4 uUv;   // u0, v0, u1, v1
 out vec2 vUv;
+out vec2 vLocal;
 void main() {
     vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+    vLocal = corner;
     vUv = mix(uUv.xy, uUv.zw, corner);
     gl_Position = vec4(mix(uRect.xy, uRect.zw, corner), 0.0, 1.0);
 })";
@@ -27,9 +29,29 @@ constexpr const char* kFragmentShader = R"(#version 300 es
 #extension GL_OES_EGL_image_external_essl3 : require
 precision mediump float;
 uniform samplerExternalOES uTexture;
+uniform vec2 uSize;
+uniform float uRadius;
 in vec2 vUv;
+in vec2 vLocal;
 out vec4 color;
-void main() { color = texture(uTexture, vUv); })";
+void main() {
+    vec4 tex = texture(uTexture, vUv);
+    if (uRadius <= 0.5) {
+        color = tex;
+        return;
+    }
+    vec2 halfSize = uSize * 0.5;
+    vec2 p = (vLocal - 0.5) * uSize;
+    float r = clamp(uRadius, 0.0, min(halfSize.x, halfSize.y));
+    vec2 q = abs(p) - (halfSize - vec2(r));
+    float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    float aa = max(fwidth(dist), 0.75);
+    float alpha = 1.0 - smoothstep(-aa, aa, dist);
+    if (alpha <= 0.001) {
+        discard;
+    }
+    color = vec4(tex.rgb, alpha);
+})";
 
 constexpr const char* kAmbientFragmentShader = R"(#version 300 es
 #extension GL_OES_EGL_image_external_essl3 : require
@@ -125,6 +147,8 @@ VideoSurface::VideoSurface(EGLDisplay display)
     glDeleteShader(fragment);
     m_rectLocation = glGetUniformLocation(m_program, "uRect");
     m_uvLocation = glGetUniformLocation(m_program, "uUv");
+    m_sizeLocation = glGetUniformLocation(m_program, "uSize");
+    m_radiusLocation = glGetUniformLocation(m_program, "uRadius");
 
     const GLuint ambVertex = compile(GL_VERTEX_SHADER, kVertexShader);
     const GLuint ambFragment = compile(GL_FRAGMENT_SHADER, kAmbientFragmentShader);
@@ -211,7 +235,7 @@ void VideoSurface::release() {
     }
 }
 
-void VideoSurface::draw(ImDrawList* list, ImVec2 min, ImVec2 max, float zoom) {
+void VideoSurface::draw(ImDrawList* list, ImVec2 min, ImVec2 max, float zoom, float rounding) {
     if (m_image == nullptr) {
         return;
     }
@@ -244,6 +268,8 @@ void VideoSurface::draw(ImDrawList* list, ImVec2 min, ImVec2 max, float zoom) {
     const auto ndcY = [&](float y) { return 1.0f - y / display.y * 2.0f; };
     // Bottom-left corner first so the quad's v axis matches the buffer's top-down rows.
     m_rect = {ndcX(left), ndcY(bottom), ndcX(right), ndcY(top)};
+    m_drawSize = {right - left, bottom - top};
+    m_drawRadius = std::max(0.0f, rounding);
 
     list->AddCallback(&VideoSurface::renderCallback, this);
     list->AddCallback(ImGui::GetPlatformIO().DrawCallback_ResetRenderState, nullptr);
@@ -289,11 +315,18 @@ void VideoSurface::renderAmbientTopCallback(const ImDrawList*, const ImDrawCmd* 
 
 void VideoSurface::render() const {
     glDisable(GL_SCISSOR_TEST);
-    glDisable(GL_BLEND);
+    if (m_drawRadius > 0.5f) {
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    } else {
+        glDisable(GL_BLEND);
+    }
     glUseProgram(m_program);
     glUniform4f(m_rectLocation, m_rect.x, m_rect.y, m_rect.z, m_rect.w);
     // Flip v: the quad's first row is the bottom of the frame.
     glUniform4f(m_uvLocation, m_drawUv.x, m_drawUv.w, m_drawUv.z, m_drawUv.y);
+    glUniform2f(m_sizeLocation, m_drawSize.x, m_drawSize.y);
+    glUniform1f(m_radiusLocation, m_drawRadius);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_EXTERNAL_OES, m_texture);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);

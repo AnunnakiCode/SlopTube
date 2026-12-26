@@ -29,7 +29,8 @@ public:
 
     // Queues drawing of the current frame, letterboxed into [min, max] and scaled by `zoom`
     // about the box's centre; whatever then falls outside the box is cropped.
-    void draw(ImDrawList* list, ImVec2 min, ImVec2 max, float zoom = 1);
+    // `rounding` applies an anti-aliased rounded-rect clip in pixels (0 disables rounding).
+    void draw(ImDrawList* list, ImVec2 min, ImVec2 max, float zoom = 1, float rounding = 0);
 
     // Queues drawing a diffused ambient-mode glow sampled from the current frame over [min, max].
     void drawAmbient(ImDrawList* list, ImVec2 min, ImVec2 max, bool topEdge = false);
@@ -50,6 +51,8 @@ private:
     GLuint m_texture = 0;
     GLint m_rectLocation = -1;
     GLint m_uvLocation = -1;
+    GLint m_sizeLocation = -1;
+    GLint m_radiusLocation = -1;
     GLint m_ambientRectLocation = -1;
     GLint m_ambientUvLocation = -1;
     GLint m_ambientFrameUvLocation = -1;
@@ -59,9 +62,11 @@ private:
     float m_aspect = 16.0f / 9.0f;
     std::int32_t m_frameWidth = 0; // Visible size of the latest frame.
     std::int32_t m_frameHeight = 0;
-    ImVec4 m_uv{0, 0, 1, 1};     // Crop of the buffer holding visible pixels.
-    ImVec4 m_drawUv{0, 0, 1, 1}; // Part of m_uv drawn, once zoomed and cropped to the box.
-    ImVec4 m_rect{0, 0, 0, 0};        // Destination in normalised device coordinates.
+    ImVec4 m_uv{0, 0, 1, 1};             // Crop of the buffer holding visible pixels.
+    ImVec4 m_drawUv{0, 0, 1, 1};         // Part of m_uv drawn, once zoomed and cropped to the box.
+    ImVec4 m_rect{0, 0, 0, 0};           // Destination in normalised device coordinates.
+    ImVec2 m_drawSize{0, 0};             // Destination size in pixels (for SDF rounding).
+    float m_drawRadius = 0;              // Corner radius in pixels.
     ImVec4 m_ambientRect{0, 0, 0, 0};    // Bottom ambient glow quad in NDC.
     ImVec4 m_ambientTopRect{0, 0, 0, 0}; // Top status-bar ambient glow quad in NDC.
 };
