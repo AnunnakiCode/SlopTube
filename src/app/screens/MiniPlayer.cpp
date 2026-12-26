@@ -179,7 +179,7 @@ void App::drawMiniPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
         const std::string channelText =
             !m_watch.item.channel.empty()
                 ? m_watch.item.channel
-                : (m_watch.details ? m_watch.details->author : std::string{});
+                : (m_watch.details ? m_watch.details->channel : std::string{});
         const float titleH = c.lineHeight(theme::kBodySize);
         const float subH = c.lineHeight(theme::kCaptionSize);
         const float totalTextH = titleH + c.dp(2.0f) + subH;
