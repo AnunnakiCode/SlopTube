@@ -30,6 +30,7 @@ Settings Settings::load(const std::filesystem::path& file) {
     read("/ambientMode", settings.ambientMode);
     read("/uploadNotifications", settings.uploadNotifications);
     read("/checkUpdates", settings.checkUpdates);
+    read("/hideCreateButton", settings.hideCreateButton);
     settings.interfaceSize = static_cast<int>(
         std::clamp<std::int64_t>(json::integer(*root, "/interfaceSize"), 0, kInterfaceSizes - 1));
     settings.language = static_cast<int>(
@@ -48,6 +49,8 @@ Settings Settings::load(const std::filesystem::path& file) {
     }
     settings.fontFamily = static_cast<int>(
         std::clamp<std::int64_t>(json::integer(*root, "/fontFamily"), 0, kFontChoices - 1));
+    settings.miniPlayerStyle = static_cast<int>(
+        std::clamp<std::int64_t>(json::integer(*root, "/miniPlayerStyle"), 0, kMiniPlayerStyles - 1));
     if (json::has(*root, "/region")) {
         settings.region = std::string(json::string(*root, "/region"));
     }
@@ -72,6 +75,8 @@ void Settings::save(const std::filesystem::path& file) const {
         .field("thumbAmbient", static_cast<std::int64_t>(thumbAmbient))
         .field("thumbAmbientHex", thumbAmbientHex)
         .field("fontFamily", static_cast<std::int64_t>(fontFamily))
+        .field("hideCreateButton", hideCreateButton)
+        .field("miniPlayerStyle", static_cast<std::int64_t>(miniPlayerStyle))
         .field("region", region)
         .endObject();
     writeText(file, out.take());

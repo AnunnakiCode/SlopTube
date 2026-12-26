@@ -468,7 +468,7 @@ std::int32_t App::onInput(const AInputEvent* event) {
 bool App::canGoBack() const {
     return m_languageDialogOpen || m_languageConfirmOpen ||
            m_appearanceDialogOpen || m_appearanceConfirmOpen || m_locationDialogOpen ||
-           m_accentDialogOpen || m_fontDialogOpen || m_ambientDialogOpen ||
+           m_accentDialogOpen || m_fontDialogOpen || m_ambientDialogOpen || m_miniStyleDialogOpen ||
            m_searchFiltersModalOpen || !m_searchDeleteTarget.empty() ||
            m_fullscreen || m_watch.menu != PlayerMenu::None || m_sheet.kind != Sheet::None ||
            !m_stack.empty() || m_tab != Tab::Home || m_mini.watch.has_value();
@@ -494,6 +494,10 @@ void App::goBack() {
     }
     if (m_ambientDialogOpen) {
         m_ambientDialogOpen = false;
+        return;
+    }
+    if (m_miniStyleDialogOpen) {
+        m_miniStyleDialogOpen = false;
         return;
     }
    if (m_appearanceDialogOpen) {
@@ -1914,8 +1918,9 @@ const bool locationModal = m_locationDialogOpen;
 const bool accentModal = m_accentDialogOpen;
 const bool fontModal = m_fontDialogOpen;
 const bool ambientModal = m_ambientDialogOpen;
+const bool miniStyleModal = m_miniStyleDialogOpen;
 const bool modal = m_sheet.modal() || languageModal || appearanceModal || locationModal ||
-                   accentModal || fontModal || ambientModal ||
+                   accentModal || fontModal || ambientModal || miniStyleModal ||
                    m_searchFiltersModalOpen || !m_searchDeleteTarget.empty();
 
 if (modal) {
@@ -1948,6 +1953,10 @@ if (modal) {
 
     if (ambientModal) {
         drawAmbientDialog(frame, min, max);
+    }
+
+    if (miniStyleModal) {
+        drawMiniStyleDialog(frame, min, max);
     }
 
     if (m_searchFiltersModalOpen) {
@@ -4305,6 +4314,85 @@ void App::drawAmbientDialog(Frame& frame, ImVec2 min, ImVec2 max) {
                 theme::kBodySize, theme::kTextPrimary, cancelLabel);
     if (m_touch.tapped(cancelMin, cancelMax)) {
         m_ambientDialogOpen = false;
+    }
+}
+
+void App::drawMiniStyleDialog(Frame& frame, ImVec2 min, ImVec2 max) {
+    constexpr float kWidth = 286.0f;
+    constexpr float kPadding = 24.0f;
+
+    const Canvas& c = frame.canvas;
+    const Canvas medium = c.with(Weight::Medium);
+    ImDrawList* list = c.list();
+
+    list->AddRectFilled(min, max, IM_COL32(0x00, 0x00, 0x00, 0x88));
+
+    const float gutter = c.dp(theme::kGutter);
+    const float width = std::min(c.dp(kWidth), max.x - min.x - gutter * 4.0f);
+    const float pad = c.dp(kPadding);
+
+    const float titleH = c.lineHeight(theme::kSheetTitleSize);
+    const float rowH = c.dp(48.0f);
+    const float footerH = c.dp(50.0f);
+    const float height = pad + titleH + c.dp(14.0f) + rowH * 4.0f + footerH;
+
+    const ImVec2 panelMin{(min.x + max.x - width) * 0.5f, (min.y + max.y - height) * 0.5f};
+    const ImVec2 panelMax{panelMin.x + width, panelMin.y + height};
+    c.rect(panelMin, panelMax, theme::kSurfaceRaised, c.dp(12.0f));
+
+    float y = panelMin.y + pad;
+    std::string_view dialogTitle = "Tipo de mini reproductor";
+    std::string_view cancelLabel = "CANCELAR";
+    constexpr std::array<std::string_view, 4> kNamesEs{"Flotante", "Barra clásica", "Píldora flotante", "Compacto"};
+    constexpr std::array<std::string_view, 4> kNamesEn{"Floating", "Classic bar", "Floating pill", "Compact"};
+    constexpr std::array<std::string_view, 4> kNamesFr{"Flottant", "Barre classique", "Pilule flottante", "Compact"};
+    const auto* names = &kNamesEs;
+    if (m_settings.language == 1) {
+        dialogTitle = "Mini player style";
+        cancelLabel = "CANCEL";
+        names = &kNamesEn;
+    } else if (m_settings.language == 2) {
+        dialogTitle = "Style du mini-lecteur";
+        cancelLabel = "ANNULER";
+        names = &kNamesFr;
+    }
+
+    medium.text({panelMin.x + pad, y}, theme::kSheetTitleSize, theme::kTextPrimary, dialogTitle);
+    y += titleH + c.dp(14.0f);
+
+    for (int i = 0; i < kMiniPlayerStyles; ++i) {
+        const ImVec2 rowMin{panelMin.x, y};
+        const ImVec2 rowMax{panelMax.x, y + rowH};
+        drawPressed(frame, rowMin, rowMax);
+        const bool selected = (m_settings.miniPlayerStyle == i);
+        const ImVec2 radioCenter{panelMin.x + pad + c.dp(10.0f), y + rowH * 0.5f};
+        const float outerR = c.dp(9.5f);
+        list->AddCircle(radioCenter, outerR, selected ? theme::kAccent : theme::kTextSecondary, 24,
+                        c.dp(2.0f));
+        if (selected) {
+            list->AddCircleFilled(radioCenter, outerR * 0.52f, theme::kAccent, 20);
+        }
+        const float textX = panelMin.x + pad + c.dp(34.0f);
+        c.text({textX, y + (rowH - c.lineHeight(theme::kTitleSize)) * 0.5f}, theme::kTitleSize,
+               theme::kTextPrimary, (*names)[static_cast<std::size_t>(i)]);
+        if (m_touch.tapped(rowMin, rowMax)) {
+            m_settings.miniPlayerStyle = i;
+            m_miniStyleDialogOpen = false;
+            later([this] { applySettings(); });
+        }
+        y += rowH;
+    }
+
+    const float cancelW = medium.measure(theme::kBodySize, cancelLabel).x + c.dp(20.0f);
+    const float cancelH = c.dp(36.0f);
+    const ImVec2 cancelMax{panelMax.x - c.dp(12.0f), panelMax.y - c.dp(10.0f)};
+    const ImVec2 cancelMin{cancelMax.x - cancelW, cancelMax.y - cancelH};
+    drawPressed(frame, cancelMin, cancelMax);
+    medium.text({cancelMin.x + c.dp(10.0f),
+                 cancelMin.y + (cancelH - c.lineHeight(theme::kBodySize)) * 0.5f},
+                theme::kBodySize, theme::kTextPrimary, cancelLabel);
+    if (m_touch.tapped(cancelMin, cancelMax)) {
+        m_miniStyleDialogOpen = false;
     }
 }
 
