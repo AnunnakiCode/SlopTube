@@ -110,9 +110,9 @@ void App::drawMiniPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
     if (style == 1 || style == 2) {
         const bool pill = (style == 2);
         const float barH = c.dp(pill ? 60.0f : 56.0f);
-        const float sideMargin = pill ? c.dp(10.0f) : 0.0f;
-        const float bottomGap = pill ? c.dp(8.0f) : 0.0f;
-        const float radius = pill ? c.dp(18.0f) : 0.0f;
+        const float sideMargin = pill ? c.dp(12.0f) : 0.0f;
+        const float bottomGap = pill ? c.dp(12.0f) : 0.0f;
+        const float radius = pill ? (barH * 0.5f) : 0.0f;
         const float navTop = max.y - c.dp(theme::kBottomBarHeight);
 
         const ImVec2 targetMin{min.x + sideMargin, navTop - bottomGap - barH};
@@ -141,15 +141,17 @@ void App::drawMiniPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
             list->AddLine(barMin, {barMax.x, barMin.y}, theme::kDivider, std::max(1.0f, c.dp(1.0f)));
         }
 
-        // Left video thumbnail/surface.
+        // Left video thumbnail/surface: full-capsule rounded clip for Píldora flotante.
         const float thumbInset = pill ? c.dp(6.0f) : 0.0f;
+        const float thumbLeft = pill ? c.dp(8.0f) : 0.0f;
         const float thumbH = std::max(1.0f, (barMax.y - barMin.y) - thumbInset * 2.0f);
         const float thumbW = thumbH / theme::kAspect16x9;
-        const ImVec2 thumbMin{barMin.x + thumbInset, barMin.y + thumbInset};
+        const ImVec2 thumbMin{barMin.x + thumbLeft, barMin.y + thumbInset};
         const ImVec2 thumbMax{thumbMin.x + thumbW, thumbMin.y + thumbH};
-        const float thumbR = pill ? c.dp(12.0f) : 0.0f;
+        const float thumbR = pill ? (thumbH * 0.5f) : 0.0f;
+        const float thumbZoom = pill ? m_videoSurface->fillZoom(thumbMin, thumbMax) : 1.0f;
         c.rect(thumbMin, thumbMax, IM_COL32_BLACK, thumbR);
-        m_videoSurface->draw(list, thumbMin, thumbMax);
+        m_videoSurface->draw(list, thumbMin, thumbMax, thumbZoom, thumbR);
         if (state == media::PlayerState::Loading || m_player.buffering()) {
             c.spinner({(thumbMin.x + thumbMax.x) * 0.5f, (thumbMin.y + thumbMax.y) * 0.5f},
                       c.dp(20.0f), theme::kTextPrimary, frame.time);
@@ -158,7 +160,7 @@ void App::drawMiniPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
 
         // Right controls: Play/Pause + Close.
         const float midY = (barMin.y + barMax.y) * 0.5f;
-        const float closeX = barMax.x - c.dp(pill ? 22.0f : 20.0f);
+        const float closeX = barMax.x - c.dp(pill ? 28.0f : 20.0f);
         const float playX = closeX - c.dp(40.0f);
         if (iconButton(frame, Icon::Close, {closeX, midY}, theme::kTextPrimary)) {
             later([this] { closeMiniPlayer(); });
@@ -190,9 +192,9 @@ void App::drawMiniPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
 
         // Progress bar along bottom edge (inset cleanly inside the rounded pill).
         if (duration > 0) {
-            const float progInset = pill ? c.dp(14.0f) : 0.0f;
+            const float progInset = pill ? (radius * 0.85f) : 0.0f;
             const float progH = c.dp(kProgressHeight);
-            const float progY = barMax.y - progH - (pill ? c.dp(1.5f) : 0.0f);
+            const float progY = barMax.y - progH - (pill ? c.dp(2.5f) : 0.0f);
             const float progL = barMin.x + progInset;
             const float progR = barMax.x - progInset;
             c.rect({progL, progY}, {progR, progY + progH}, theme::kTrack);
@@ -272,7 +274,7 @@ void App::drawMiniPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
     c.rect({windowMin.x - shadow * 0.5f, windowMin.y},
            {windowMax.x + shadow * 0.5f, windowMax.y + shadow}, kShadowColor, cornerRad);
     c.rect(windowMin, windowMax, IM_COL32_BLACK, cornerRad);
-    m_videoSurface->draw(list, windowMin, windowMax);
+    m_videoSurface->draw(list, windowMin, windowMax, 1.0f, cornerRad);
 
     if (duration > 0) {
         const float barTop = windowMax.y - c.dp(kProgressHeight);
