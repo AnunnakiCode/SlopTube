@@ -49,10 +49,21 @@ void App::drawNavigationBar(Frame& frame, ImVec2 origin, float width) {
     c.rect(origin, {max.x, origin.y + c.dp(1)}, theme::kDivider);
 
     const auto accounts = m_session.accounts();
-    const float slot = width / static_cast<float>(kSlots.size());
+    std::size_t visibleCount = 0;
+    for (const NavSlot& s : kSlots) {
+        if (m_settings.hideCreateButton && !s.tab) {
+            continue;
+        }
+        ++visibleCount;
+    }
+    const float slot = width / static_cast<float>(std::max<std::size_t>(1, visibleCount));
+    std::size_t pos = 0;
     for (std::size_t index = 0; index < kSlots.size(); ++index) {
         const NavSlot& item = kSlots[index];
-        const float x = origin.x + slot * static_cast<float>(index);
+        if (m_settings.hideCreateButton && !item.tab) {
+            continue;
+        }
+        const float x = origin.x + slot * static_cast<float>(pos++);
         const ImVec2 slotMin{x, origin.y};
         const ImVec2 slotMax{x + slot, origin.y + height};
         const float centerX = x + slot * 0.5f;

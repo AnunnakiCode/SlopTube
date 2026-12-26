@@ -205,8 +205,8 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     const float mainRows = build::kChecksForUpdates ? 6.0f : 5.0f;
     float content = row * mainRows + sectionHeaderHeight + gutter * 5.0f + captionHeight;
     if (page == kAppearancePage) {
-        // Theme + Location + Accent colour + Font family + Thumbnail ambient colour rows.
-        content = row * 5 + gutter * 2;
+        // Theme + Location + Accent + Font + Ambient + Hide Create + Mini player style rows.
+        content = row * 7 + gutter * 2;
     } else if (page == kLanguagePage) {
         content = chipBlock + gutter * 2;
     } else if (page == kPlayerPage) {
@@ -368,6 +368,42 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
             } else {
                 c.list()->AddCircleFilled(dotCenter, dotR, theme::resolveThumbAmbientColor(0), 24);
             }
+        }
+        y += row;
+
+        // Ocultar botón Crear (+) toggle row.
+        const std::string_view hideCreateTitle =
+            (m_settings.language == 1)
+                ? "Hide Create (+) button"
+                : (m_settings.language == 2 ? "Masquer le bouton Créer (+)" : "Ocultar botón Crear (+)");
+        const std::string_view hideCreateDetail =
+            (m_settings.language == 1)
+                ? "Removes the central button from the bottom bar"
+                : (m_settings.language == 2 ? "Retire le bouton central de la barre"
+                                            : "Quita el botón central de la barra inferior");
+        if (switchRow(frame, hideCreateTitle, hideCreateDetail, {min.x, y}, width,
+                      m_settings.hideCreateButton) &&
+            !screen.feed->scroller.moving()) {
+            m_settings.hideCreateButton = !m_settings.hideCreateButton;
+            later([this] { applySettings(); });
+        }
+        y += row;
+
+        // Tipo de mini reproductor row.
+        const std::string_view miniTitle =
+            (m_settings.language == 1)
+                ? "Mini player style"
+                : (m_settings.language == 2 ? "Style du mini-lecteur" : "Tipo de mini reproductor");
+        constexpr std::array<std::string_view, 4> kMiniEs{"Flotante", "Barra clásica", "Píldora flotante", "Compacto"};
+        constexpr std::array<std::string_view, 4> kMiniEn{"Floating", "Classic bar", "Floating pill", "Compact"};
+        constexpr std::array<std::string_view, 4> kMiniFr{"Flottant", "Barre classique", "Pilule flottante", "Compact"};
+        const std::size_t mIdx =
+            static_cast<std::size_t>(std::clamp(m_settings.miniPlayerStyle, 0, kMiniPlayerStyles - 1));
+        const std::string_view miniDetail =
+            (m_settings.language == 1) ? kMiniEn[mIdx] : (m_settings.language == 2 ? kMiniFr[mIdx] : kMiniEs[mIdx]);
+        if (switchRow(frame, miniTitle, miniDetail, {min.x, y}, width, std::nullopt) &&
+            !screen.feed->scroller.moving()) {
+            m_miniStyleDialogOpen = true;
         }
         y += row;
     } else if (page == kLanguagePage) {

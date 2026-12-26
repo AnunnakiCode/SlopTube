@@ -96,11 +96,122 @@ void App::closeMiniPlayer() {
 
 void App::drawMiniPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
     const Canvas& c = frame.canvas;
+    const Canvas medium = c.with(Weight::Medium);
     ImDrawList* list = c.list();
+    const int style = m_settings.miniPlayerStyle; // 0 floating, 1 classic bar, 2 floating pill, 3 compact.
+    const auto state = m_player.state();
+    const bool playing = state == media::PlayerState::Playing;
+    const float duration = static_cast<float>(m_player.durationUs());
+    const float fraction = (duration > 0)
+                               ? std::clamp(static_cast<float>(m_player.positionUs()) / duration, 0.0f, 1.0f)
+                               : 0.0f;
+
+    // Styles 1 (Barra clásica) and 2 (Píldora flotante): horizontal docked/pill bar above bottom nav.
+    if (style == 1 || style == 2) {
+        const bool pill = (style == 2);
+        const float barH = c.dp(pill ? 60.0f : 56.0f);
+        const float sideMargin = pill ? c.dp(10.0f) : 0.0f;
+        const float bottomGap = pill ? c.dp(8.0f) : 0.0f;
+        const float radius = pill ? c.dp(18.0f) : 0.0f;
+        const float navTop = max.y - c.dp(theme::kBottomBarHeight);
+
+        const ImVec2 targetMin{min.x + sideMargin, navTop - bottomGap - barH};
+        const ImVec2 targetMax{max.x - sideMargin, navTop - bottomGap};
+
+        const float shrink = motion::easeOutCubic(
+            motion::progress(frame.time, m_mini.minimizedAt, 0.22f));
+        if (shrink < 1.0f) {
+            frame.animating = true;
+        }
+        const ImVec2 barMin = lerp(m_mini.fromMin, targetMin, shrink);
+        const ImVec2 barMax = lerp(m_mini.fromMax, targetMax, shrink);
+        m_mini.min = barMin;
+        m_mini.max = barMax;
+        m_mini.dragging = false;
+
+        if (pill) {
+            const float sh = c.dp(4.0f);
+            c.rect({barMin.x, barMin.y + c.dp(2.0f)}, {barMax.x, barMax.y + sh}, kShadowColor, radius);
+        }
+        c.rect(barMin, barMax, theme::kSurfaceRaised, radius);
+        if (pill) {
+            list->AddRect(barMin, barMax, IM_COL32(0xff, 0xff, 0xff, 0x24), radius,
+                          std::max(1.0f, c.dp(1.0f)), ImDrawFlags_RoundCornersAll);
+        } else {
+            list->AddLine(barMin, {barMax.x, barMin.y}, theme::kDivider, std::max(1.0f, c.dp(1.0f)));
+        }
+
+        // Left video thumbnail/surface.
+        const float thumbInset = pill ? c.dp(6.0f) : 0.0f;
+        const float thumbH = std::max(1.0f, (barMax.y - barMin.y) - thumbInset * 2.0f);
+        const float thumbW = thumbH / theme::kAspect16x9;
+        const ImVec2 thumbMin{barMin.x + thumbInset, barMin.y + thumbInset};
+        const ImVec2 thumbMax{thumbMin.x + thumbW, thumbMin.y + thumbH};
+        const float thumbR = pill ? c.dp(12.0f) : 0.0f;
+        c.rect(thumbMin, thumbMax, IM_COL32_BLACK, thumbR);
+        m_videoSurface->draw(list, thumbMin, thumbMax);
+        if (state == media::PlayerState::Loading || m_player.buffering()) {
+            c.spinner({(thumbMin.x + thumbMax.x) * 0.5f, (thumbMin.y + thumbMax.y) * 0.5f},
+                      c.dp(20.0f), theme::kTextPrimary, frame.time);
+            frame.animating = true;
+        }
+
+        // Right controls: Play/Pause + Close.
+        const float midY = (barMin.y + barMax.y) * 0.5f;
+        const float closeX = barMax.x - c.dp(pill ? 22.0f : 20.0f);
+        const float playX = closeX - c.dp(40.0f);
+        if (iconButton(frame, Icon::Close, {closeX, midY}, theme::kTextPrimary)) {
+            later([this] { closeMiniPlayer(); });
+            return;
+        }
+        if (iconButton(frame, playing ? Icon::Pause : Icon::Play, {playX, midY}, theme::kTextPrimary)) {
+            m_player.setPaused(playing);
+            return;
+        }
+
+        // Middle title + channel text.
+        const float textX = thumbMax.x + c.dp(10.0f);
+        const float textW = std::max(1.0f, (playX - c.dp(22.0f)) - textX);
+        const std::string titleText =
+            !m_watch.item.title.empty()
+                ? m_watch.item.title
+                : (m_watch.details ? m_watch.details->title : std::string{});
+        const std::string channelText =
+            !m_watch.item.channel.empty()
+                ? m_watch.item.channel
+                : (m_watch.details ? m_watch.details->author : std::string{});
+        const float titleH = c.lineHeight(theme::kBodySize);
+        const float subH = c.lineHeight(theme::kCaptionSize);
+        const float totalTextH = titleH + c.dp(2.0f) + subH;
+        const float textTop = midY - totalTextH * 0.5f;
+        medium.line({textX, textTop}, textW, theme::kBodySize, theme::kTextPrimary, titleText);
+        c.line({textX, textTop + titleH + c.dp(2.0f)}, textW, theme::kCaptionSize,
+               theme::kTextSecondary, channelText);
+
+        // Progress bar along bottom edge (inset cleanly inside the rounded pill).
+        if (duration > 0) {
+            const float progInset = pill ? c.dp(14.0f) : 0.0f;
+            const float progH = c.dp(kProgressHeight);
+            const float progY = barMax.y - progH - (pill ? c.dp(1.5f) : 0.0f);
+            const float progL = barMin.x + progInset;
+            const float progR = barMax.x - progInset;
+            c.rect({progL, progY}, {progR, progY + progH}, theme::kTrack);
+            c.rect({progL, progY}, {std::lerp(progL, progR, fraction), progY + progH}, theme::kAccent);
+        }
+
+        if (frame.touch.tapped(barMin, barMax)) {
+            later([this] { restoreVideo(); });
+        }
+        return;
+    }
+
+    // Styles 0 (Flotante) and 3 (Compacto): draggable corner-snapping video window.
+    const bool compact = (style == 3);
+    const float widthFrac = compact ? 0.36f : kWidthFraction;
+    const float cornerRad = compact ? c.dp(12.0f) : c.dp(theme::kCornerRadius);
     const float margin = c.dp(kMargin);
-    const ImVec2 size{(max.x - min.x) * kWidthFraction,
-                      (max.x - min.x) * kWidthFraction * theme::kAspect16x9};
-    // Corners clear the top bar and the navigation bar, like the official floating player.
+    const ImVec2 size{(max.x - min.x) * widthFrac,
+                      (max.x - min.x) * widthFrac * theme::kAspect16x9};
     const float left = min.x + margin;
     const float right = max.x - margin - size.x;
     const float top = min.y + c.dp(theme::kTopBarHeight) + margin;
@@ -111,8 +222,6 @@ void App::drawMiniPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
         m_mini.position = corners[m_mini.corner];
     }
 
-    // Dragging moves the window with the finger; releasing snaps it to the nearest corner,
-    // thrown in the direction of a fling.
     if (frame.touch.dragging() && !m_mini.dragging &&
         frame.touch.startedIn(m_mini.min, m_mini.max)) {
         m_mini.dragging = true;
@@ -148,7 +257,6 @@ void App::drawMiniPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
         frame.animating |= movingX || movingY;
     }
 
-    // Shrinking from where the video was on the watch page.
     const float shrink = motion::easeOutCubic(
         motion::progress(frame.time, m_mini.minimizedAt, 0.24f));
     if (shrink < 1) {
@@ -162,21 +270,16 @@ void App::drawMiniPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
 
     const float shadow = c.dp(kShadow);
     c.rect({windowMin.x - shadow * 0.5f, windowMin.y},
-           {windowMax.x + shadow * 0.5f, windowMax.y + shadow}, kShadowColor, kShadow);
-    c.rect(windowMin, windowMax, IM_COL32_BLACK, theme::kCornerRadius);
+           {windowMax.x + shadow * 0.5f, windowMax.y + shadow}, kShadowColor, cornerRad);
+    c.rect(windowMin, windowMax, IM_COL32_BLACK, cornerRad);
     m_videoSurface->draw(list, windowMin, windowMax);
 
-    const auto state = m_player.state();
-    const float duration = static_cast<float>(m_player.durationUs());
     if (duration > 0) {
-        const float fraction =
-            std::clamp(static_cast<float>(m_player.positionUs()) / duration, 0.0f, 1.0f);
         const float barTop = windowMax.y - c.dp(kProgressHeight);
         c.rect({windowMin.x, barTop}, windowMax, theme::kTrack);
         c.rect({windowMin.x, barTop}, {std::lerp(windowMin.x, windowMax.x, fraction), windowMax.y},
                theme::kAccent);
     }
-    // The bar moves with the video frames, which wake the loop themselves.
     if (state == media::PlayerState::Loading || m_player.buffering()) {
         c.spinner({(windowMin.x + windowMax.x) * 0.5f, (windowMin.y + windowMax.y) * 0.5f},
                   theme::kSpinnerSize, theme::kTextPrimary, frame.time);
@@ -184,20 +287,18 @@ void App::drawMiniPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
     }
 
     list->AddRect(windowMin, windowMax, IM_COL32(0xff, 0xff, 0xff, 0x28),
-                  c.dp(theme::kCornerRadius), c.dp(1.0f), ImDrawFlags_RoundCornersAll);
+                  cornerRad, c.dp(1.0f), ImDrawFlags_RoundCornersAll);
 
-    const float inset = c.dp(18.0f);
+    const float inset = c.dp(compact ? 14.0f : 18.0f);
     const ImVec2 closePos{windowMax.x - inset, windowMin.y + inset};
-    const ImVec2 center{(windowMin.x + windowMax.x) * 0.5f, (windowMin.y + windowMax.y) * 0.5f};
-    const bool playing = state == media::PlayerState::Playing;
-
-    list->AddCircleFilled(closePos, c.dp(12.0f), IM_COL32(0, 0, 0, 0x72));
+    list->AddCircleFilled(closePos, c.dp(compact ? 10.0f : 12.0f), IM_COL32(0, 0, 0, 0x72));
     if (iconButton(frame, Icon::Close, closePos, theme::kTextPrimary)) {
         later([this] { closeMiniPlayer(); });
         return;
     }
 
-    if (state != media::PlayerState::Loading && !m_player.buffering()) {
+    if (!compact && state != media::PlayerState::Loading && !m_player.buffering()) {
+        const ImVec2 center{(windowMin.x + windowMax.x) * 0.5f, (windowMin.y + windowMax.y) * 0.5f};
         list->AddCircleFilled(center, c.dp(18.0f), IM_COL32(0, 0, 0, 0x62));
         if (iconButton(frame, playing ? Icon::Pause : Icon::Play, center, theme::kTextPrimary)) {
             m_player.setPaused(playing);
