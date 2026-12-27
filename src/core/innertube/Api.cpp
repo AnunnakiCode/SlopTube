@@ -1345,6 +1345,18 @@ Result<Watch> Api::watch(std::string_view videoId) {
 }
 
 Result<CommentPage> Api::comments(std::string_view token) {
+    // MWEB returns creatorHeartRenderer on video comments (just like post comments);
+    // TVHTML5 omits it. Try MWEB first and fall back to TV if MWEB rejects the token.
+    {
+        auto body = openBody();
+        body.field("continuation", token);
+        if (auto root = checked(Endpoint::Next, ClientKind::Mweb, std::move(body))) {
+            auto page = parser::comments(*root);
+            if (!page.comments.empty() || !page.continuation.empty()) {
+                return page;
+            }
+        }
+    }
     auto body = openBody();
     body.field("continuation", token);
     auto root = checked(Endpoint::Next, kMetadataClient, std::move(body));

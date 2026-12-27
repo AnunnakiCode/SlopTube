@@ -331,6 +331,8 @@ struct Comment {
     std::string repliesToken;
     bool creatorHeart = false;
     std::string creatorHeartAvatar;
+    std::string creatorHeartTooltip;
+    std::string pinnedBy;
 };
 
 struct CommentPage {

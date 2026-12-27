@@ -837,6 +837,19 @@ CommentPage comments(Element root) {
             if (hearted) {
                 comment.creatorHeart = true;
                 comment.creatorHeartAvatar = lastThumbnail(heart, "/creatorThumbnail/thumbnails");
+                comment.creatorHeartTooltip = std::string(json::string(heart, "/heartActiveTooltip"));
+            }
+        });
+        if (!comment.creatorHeart) {
+            json::forEachKey(node, "engagementToolbarStateEntityPayload", [&](Element state) {
+                if (json::string(state, "/heartState") == "TOOLBAR_HEART_STATE_HEARTED") {
+                    comment.creatorHeart = true;
+                }
+            });
+        }
+        json::forEachKey(node, "pinnedCommentBadgeRenderer", [&](Element pin) {
+            if (comment.pinnedBy.empty()) {
+                comment.pinnedBy = text(pin, "/label");
             }
         });
         if (comment.replyCount > 0) {
