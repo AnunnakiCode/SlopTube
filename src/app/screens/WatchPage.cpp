@@ -105,6 +105,19 @@ void drawTinyHeartBadge(ImDrawList* list, ImVec2 center, float size) {
     drawShape(ring, size * 0.11f);
     drawShape(red, 0.0f);
 }
+
+void drawTinyPinIcon(ImDrawList* list, ImVec2 center, float size, ImU32 col) {
+    const float u = size / 12.0f;
+    // Slight diagonal pushpin silhouette (head, bar, needle).
+    list->AddLine({center.x - 1.5f * u, center.y - 3.5f * u},
+                  {center.x + 2.5f * u, center.y - 1.5f * u}, col, 1.5f * u);
+    list->AddLine({center.x + 0.5f * u, center.y - 2.5f * u},
+                  {center.x - 1.5f * u, center.y + 1.5f * u}, col, 1.5f * u);
+    list->AddLine({center.x - 3.2f * u, center.y + 0.6f * u},
+                  {center.x + 0.6f * u, center.y + 2.6f * u}, col, 1.5f * u);
+    list->AddLine({center.x - 1.3f * u, center.y + 1.6f * u},
+                  {center.x - 2.7f * u, center.y + 4.4f * u}, col, 1.2f * u);
+}
 constexpr float kPopFrom = 0.6f; // Scale the rating icon pops from.
 // The header, as measured on the official app.
 constexpr float kTitleTop = 18;          // dp from the player to the title.
@@ -717,6 +730,14 @@ float App::drawComment(Frame& frame, const std::shared_ptr<CommentList>& list, s
                {origin.x + gutter + avatar * 0.5f, y + avatar * 0.5f}, theme::kSmallAvatarSize);
     const float textX = origin.x + gutter * 2 + avatar;
     const float textWidth = origin.x + width - gutter - textX;
+    if (!comment.pinnedBy.empty()) {
+        const float pinLineH = c.lineHeight(theme::kCaptionSize);
+        drawTinyPinIcon(c.list(), {textX + c.dp(5.5f), y + pinLineH * 0.5f}, c.dp(11.0f),
+                        theme::kTextSecondary);
+        c.line({textX + c.dp(15.0f), y}, std::max(0.0f, textWidth - c.dp(15.0f)),
+               theme::kCaptionSize, theme::kTextSecondary, comment.pinnedBy);
+        y += pinLineH + c.dp(2.0f);
+    }
     c.line({textX, y}, textWidth, theme::kCaptionSize, theme::kTextSecondary,
            comment.author + std::string(kBullet) + comment.published);
     y += c.lineHeight(theme::kCaptionSize) + c.dp(2);
@@ -870,6 +891,8 @@ float App::drawComment(Frame& frame, const std::shared_ptr<CommentList>& list, s
             ImGui::SetKeyboardFocusHere(); // Applies to the reply field drawn next frame.
         });
     }
+    static std::string s_heartTooltipId;
+    static double s_heartTooltipUntil = 0.0;
     if (comment.creatorHeart) {
         const float heartAvatarSize = 18.0f;
         const ImVec2 heartCenter{x + c.dp(14.0f), centerY};
@@ -883,6 +906,71 @@ float App::drawComment(Frame& frame, const std::shared_ptr<CommentList>& list, s
                            {heartCenter.x + c.dp(heartAvatarSize * 0.34f),
                             heartCenter.y + c.dp(heartAvatarSize * 0.28f)},
                            c.dp(9.5f));
+        const ImVec2 heartTapMin{x, y};
+        const ImVec2 heartTapMax{x + c.dp(34.0f), y + actions};
+        if (tappedWithin(frame, heartTapMin, heartTapMax, clipMin, clipMax)) {
+            if (s_heartTooltipId == comment.id && frame.time < s_heartTooltipUntil) {
+                s_heartTooltipId.clear();
+            } else {
+                s_heartTooltipId = comment.id;
+                s_heartTooltipUntil = frame.time + 2.8;
+            }
+        }
+        if (s_heartTooltipId == comment.id) {
+            if (frame.time < s_heartTooltipUntil) {
+                frame.animating = true;
+                std::string tipText = comment.creatorHeartTooltip;
+                if (tipText.empty()) {
+                    const std::string creator =
+                        m_watch.info && !m_watch.info->channel.handle.empty()
+                            ? m_watch.info->channel.handle
+                            : (m_watch.info && !m_watch.info->channel.name.empty()
+                                   ? m_watch.info->channel.name
+                                   : "Creator");
+                    tipText = creator + " hearted this";
+                }
+                const float tipFont = theme::kBodySize;
+                const float tipPadX = c.dp(12.0f);
+                const float tipPadY = c.dp(8.0f);
+                const float heartSpace = c.dp(16.0f);
+                const float textW = c.measure(tipFont, tipText).x;
+                const float textH = c.lineHeight(tipFont);
+                const float bubbleW =
+                    std::min(width - gutter * 2.0f, textW + tipPadX * 2.0f + heartSpace);
+                const float bubbleH = textH + tipPadY * 2.0f;
+                const float bubbleBottom = heartCenter.y - c.dp(15.0f);
+                const float bubbleTop = bubbleBottom - bubbleH;
+                const float minLeft = origin.x + gutter;
+                const float maxRight = origin.x + width - gutter;
+                const float bubbleLeft =
+                    std::clamp(heartCenter.x - bubbleW * 0.65f, minLeft, maxRight - bubbleW);
+                const float bubbleRight = bubbleLeft + bubbleW;
+                ImDrawList* dl = c.list();
+                dl->AddRectFilled({bubbleLeft, bubbleTop}, {bubbleRight, bubbleBottom},
+                                  IM_COL32(0xf2, 0xf2, 0xf2, 0xff), c.dp(8.0f),
+                                  ImDrawFlags_RoundCornersAll);
+                const float triX = std::clamp(heartCenter.x, bubbleLeft + c.dp(12.0f),
+                                              bubbleRight - c.dp(12.0f));
+                dl->AddTriangleFilled({triX - c.dp(6.0f), bubbleBottom - 0.5f},
+                                      {triX + c.dp(6.0f), bubbleBottom - 0.5f},
+                                      {triX, bubbleBottom + c.dp(6.5f)},
+                                      IM_COL32(0xf2, 0xf2, 0xf2, 0xff));
+                c.line({bubbleLeft + tipPadX, bubbleTop + tipPadY},
+                       std::max(0.0f, bubbleW - tipPadX * 2.0f - heartSpace), tipFont,
+                       IM_COL32(0x12, 0x12, 0x12, 0xff), tipText);
+                const ImVec2 hPos{bubbleRight - tipPadX - c.dp(5.0f),
+                                  bubbleTop + bubbleH * 0.5f - c.dp(0.5f)};
+                const float hr = c.dp(3.4f);
+                const ImU32 red = IM_COL32(0xff, 0x00, 0x33, 0xff);
+                dl->AddCircleFilled({hPos.x - hr * 0.8f, hPos.y - hr * 0.35f}, hr, red, 10);
+                dl->AddCircleFilled({hPos.x + hr * 0.8f, hPos.y - hr * 0.35f}, hr, red, 10);
+                dl->AddTriangleFilled({hPos.x - hr * 1.58f, hPos.y + hr * 0.05f},
+                                      {hPos.x + hr * 1.58f, hPos.y + hr * 0.05f},
+                                      {hPos.x, hPos.y + hr * 1.95f}, red);
+            } else {
+                s_heartTooltipId.clear();
+            }
+        }
     }
     y += actions;
 
