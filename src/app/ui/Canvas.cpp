@@ -245,24 +245,52 @@ void Canvas::icon(Icon icon, ImVec2 c, float sizeDp, ImU32 color) const {
     case Icon::ThumbUpFilled:
     case Icon::ThumbDown:
     case Icon::ThumbDownFilled: {
-        // Drawn upright; the dislike glyph is the same hand mirrored vertically.
+        // Drawn upright with rounded contours; dislike mirrors vertically.
         const bool down = icon == Icon::ThumbDown || icon == Icon::ThumbDownFilled;
         const bool filled = icon == Icon::ThumbUpFilled || icon == Icon::ThumbDownFilled;
+        const float thinStroke = stroke * 0.85f;
         const auto q = [&](float x, float y) { return p(down ? -x : x, down ? -y : y); };
-        const std::array hand{q(-3, -1),   q(1, -9), q(3, -8), q(2.5f, -2.5f),
-                              q(8, -2.5f), q(9, -1), q(7, 8),  q(-3, 8)};
+        const auto cuffMin = ImVec2{std::min(q(-8.5f, -1.2f).x, q(-4.8f, 7.6f).x),
+                                    std::min(q(-8.5f, -1.2f).y, q(-4.8f, 7.6f).y)};
+        const auto cuffMax = ImVec2{std::max(q(-8.5f, -1.2f).x, q(-4.8f, 7.6f).x),
+                                    std::max(q(-8.5f, -1.2f).y, q(-4.8f, 7.6f).y)};
+        const float cuffR = unit * 1.4f;
         if (filled) {
-            // The hand is concave where the thumb meets the palm: fill it as two convex parts.
-            const std::array thumb{hand[0], hand[1], hand[2], hand[3]};
-            const std::array palm{q(-3, -2.5f), hand[4], hand[5], hand[6], hand[7]};
-            m_list->AddConvexPolyFilled(thumb.data(), static_cast<int>(thumb.size()), color);
-            m_list->AddConvexPolyFilled(palm.data(), static_cast<int>(palm.size()), color);
-            m_list->AddRectFilled(down ? q(-4, 8) : q(-9, -1), down ? q(-9, -1) : q(-4, 8), color);
+            // Two convex parts for the concave notch between thumb and palm.
+            m_list->PathClear();
+            m_list->PathLineTo(q(-2.6f, -1.2f));
+            m_list->PathBezierCubicCurveTo(q(-1.6f, -3.5f), q(-0.2f, -6.5f), q(0.6f, -8.2f), 10);
+            m_list->PathBezierCubicCurveTo(q(1.5f, -9.5f), q(3.5f, -8.7f), q(3.2f, -6.6f), 10);
+            m_list->PathBezierCubicCurveTo(q(2.9f, -4.7f), q(2.4f, -3.4f), q(2.1f, -2.0f), 8);
+            m_list->PathLineTo(q(-2.6f, -1.2f));
+            m_list->PathFillConvex(color);
+
+            m_list->PathClear();
+            m_list->PathLineTo(q(-2.6f, -1.2f));
+            m_list->PathLineTo(q(6.4f, -2.2f));
+            m_list->PathBezierCubicCurveTo(q(8.4f, -2.2f), q(9.3f, -0.7f), q(8.8f, 1.3f), 8);
+            m_list->PathLineTo(q(7.6f, 5.7f));
+            m_list->PathBezierCubicCurveTo(q(7.1f, 7.2f), q(5.9f, 7.9f), q(4.2f, 7.9f), 8);
+            m_list->PathLineTo(q(-0.8f, 7.9f));
+            m_list->PathBezierCubicCurveTo(q(-2.1f, 7.9f), q(-2.6f, 7.1f), q(-2.6f, 5.8f), 6);
+            m_list->PathFillConvex(color);
+
+            m_list->AddRectFilled(cuffMin, cuffMax, color, cuffR);
         } else {
-            m_list->AddPolyline(hand.data(), static_cast<int>(hand.size()), color, stroke,
-                                ImDrawFlags_Closed);
-            m_list->AddRect(down ? q(-4, 8) : q(-9, -1), down ? q(-9, -1) : q(-4, 8), color, 0,
-                            stroke);
+            m_list->PathClear();
+            m_list->PathLineTo(q(-2.6f, -0.4f));
+            m_list->PathBezierCubicCurveTo(q(-2.6f, -1.2f), q(-1.9f, -2.2f), q(-1.3f, -3.3f), 6);
+            m_list->PathBezierCubicCurveTo(q(-0.4f, -5.0f), q(0.2f, -6.9f), q(0.8f, -8.1f), 10);
+            m_list->PathBezierCubicCurveTo(q(1.6f, -9.4f), q(3.5f, -8.7f), q(3.2f, -6.6f), 10);
+            m_list->PathBezierCubicCurveTo(q(2.9f, -4.8f), q(2.4f, -3.6f), q(2.2f, -2.2f), 8);
+            m_list->PathLineTo(q(6.4f, -2.2f));
+            m_list->PathBezierCubicCurveTo(q(8.4f, -2.2f), q(9.3f, -0.7f), q(8.8f, 1.3f), 8);
+            m_list->PathLineTo(q(7.6f, 5.7f));
+            m_list->PathBezierCubicCurveTo(q(7.1f, 7.2f), q(5.9f, 7.9f), q(4.2f, 7.9f), 8);
+            m_list->PathLineTo(q(-0.8f, 7.9f));
+            m_list->PathBezierCubicCurveTo(q(-2.1f, 7.9f), q(-2.6f, 7.1f), q(-2.6f, 5.8f), 6);
+            m_list->PathStroke(color, thinStroke, ImDrawFlags_Closed);
+            m_list->AddRect(cuffMin, cuffMax, color, cuffR, thinStroke);
         }
         break;
     }
@@ -363,39 +391,6 @@ void Canvas::icon(Icon icon, ImVec2 c, float sizeDp, ImU32 color) const {
             m_list->AddLine(p(-1.8f, -1.6f), p(0, -3), color, stroke);
         }
         break;
-    case Icon::Speed: {
-        // Minimal speedometer circle with ticks and needle.
-        m_list->AddCircle(p(0, 0), unit * 8.5f, color, 0, stroke);
-        m_list->AddLine(p(0, -8.5f), p(0, -6.0f), color, stroke);
-        m_list->AddLine(p(-6.0f, -6.0f), p(-4.2f, -4.2f), color, stroke);
-        m_list->AddLine(p(6.0f, -6.0f), p(4.2f, -4.2f), color, stroke);
-        m_list->AddLine(p(-8.5f, 0), p(-6.0f, 0), color, stroke);
-        m_list->AddLine(p(8.5f, 0), p(6.0f, 0), color, stroke);
-        m_list->AddLine(p(0, 0.5f), p(4.5f, -4.0f), color, stroke);
-        m_list->AddCircleFilled(p(0, 0.5f), unit * 1.6f, color);
-        break;
-    }
-    case Icon::StableVolume: {
-        // Circle containing 5 crisp vertical audio-wave bars.
-        m_list->AddCircle(p(0, 0), unit * 8.5f, color, 0, stroke);
-        m_list->AddLine(p(-5.0f, -1.8f), p(-5.0f, 1.8f), color, stroke);
-        m_list->AddLine(p(-2.5f, -4.2f), p(-2.5f, 4.2f), color, stroke);
-        m_list->AddLine(p(0.0f, -5.8f), p(0.0f, 5.8f), color, stroke);
-        m_list->AddLine(p(2.5f, -4.2f), p(2.5f, 4.2f), color, stroke);
-        m_list->AddLine(p(5.0f, -1.8f), p(5.0f, 1.8f), color, stroke);
-        break;
-    }
-    case Icon::AmbientMode: {
-        // TV/screen outline with subtle glow rays above and below.
-        m_list->AddRect(p(-7.5f, -4.2f), p(7.5f, 4.2f), color, unit * 1.8f, stroke);
-        m_list->AddLine(p(0.0f, -9.2f), p(0.0f, -6.6f), color, stroke);
-        m_list->AddLine(p(-5.2f, -8.4f), p(-3.9f, -6.4f), color, stroke);
-        m_list->AddLine(p(5.2f, -8.4f), p(3.9f, -6.4f), color, stroke);
-        m_list->AddLine(p(0.0f, 6.6f), p(0.0f, 9.2f), color, stroke);
-        m_list->AddLine(p(-5.2f, 8.4f), p(-3.9f, 6.4f), color, stroke);
-        m_list->AddLine(p(5.2f, 8.4f), p(3.9f, 6.4f), color, stroke);
-        break;
-    }
     }
     case Icon::DragHandle:
         m_list->AddLine(p(-7, -2.5f), p(7, -2.5f), color, stroke);
@@ -406,6 +401,24 @@ void Canvas::icon(Icon icon, ImVec2 c, float sizeDp, ImU32 color) const {
         m_list->AddRectFilled(p(-1.75f, -7), p(1.75f, 7), color);
         m_list->AddRectFilled(p(3.5f, 1), p(7, 7), color);
         break;
+    case Icon::Headphones:
+    case Icon::HeadphonesFilled: {
+        const bool filled = icon == Icon::HeadphonesFilled;
+        const float thinStroke = stroke * 0.9f;
+        m_list->PathClear();
+        m_list->PathArcTo(p(0, 1.0f), unit * 7.4f, std::numbers::pi_v<float>,
+                          std::numbers::pi_v<float> * 2.0f, 20);
+        m_list->PathStroke(color, filled ? stroke * 1.35f : thinStroke);
+        const float cupR = unit * 1.9f;
+        if (filled) {
+            m_list->AddRectFilled(p(-8.6f, 0.3f), p(-4.4f, 7.6f), color, cupR);
+            m_list->AddRectFilled(p(4.4f, 0.3f), p(8.6f, 7.6f), color, cupR);
+        } else {
+            m_list->AddRect(p(-8.4f, 0.3f), p(-4.6f, 7.4f), color, cupR, thinStroke);
+            m_list->AddRect(p(4.6f, 0.3f), p(8.4f, 7.4f), color, cupR, thinStroke);
+        }
+        break;
+    }
     case Icon::MoreVertical:
         for (const float y : {-6.0f, 0.0f, 6.0f}) {
             m_list->AddCircleFilled(p(0, y), unit * 2.1f, color);
