@@ -2764,10 +2764,11 @@ void App::drawWatch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     // Sheets cover everything below the player and take input first (top draw channel).
     ImDrawList* list = c.list();
     const bool sheet = m_sheet.kind == Sheet::Comments || m_sheet.kind == Sheet::Description ||
-                       m_sheet.kind == Sheet::Queue;
+                       m_sheet.kind == Sheet::Queue || m_sheet.kind == Sheet::LiveChat;
     const bool sheetReady = m_sheet.kind == Sheet::Queue
                                 ? (m_watch.source.isQueue && m_watch.source.feed != nullptr)
-                                : m_watch.info.has_value();
+                                : (m_sheet.kind == Sheet::LiveChat ? m_watch.chat != nullptr
+                                                                   : m_watch.info.has_value());
     const bool blocked = m_touch.blocked();
     if (sheet && sheetReady) {
         list->ChannelsSplit(2);
