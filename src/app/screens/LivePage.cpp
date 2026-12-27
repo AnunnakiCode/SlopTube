@@ -266,13 +266,25 @@ void App::drawLiveChat(Frame& frame, ImVec2 min, ImVec2 max) {
     for (const float height : heights) {
         content += height;
     }
-    if (chat->following) {
-        chat->scroller.setOffset(content);
+    const float limit = std::max(0.0f, content - (max.y - listMin.y));
+    const bool touchingList =
+        frame.touch.pressed(listMin, max) ||
+        (frame.touch.dragging() && frame.touch.startedIn(listMin, max));
+    if (touchingList && frame.touch.dragging() &&
+        frame.touch.position().y - frame.touch.start().y > c.dp(4.0f)) {
+        chat->following = false;
+    }
+    if (chat->following && !touchingList) {
+        chat->scroller.setOffset(limit);
     }
     chat->scroller.update(frame.touch, listMin, max, content, frame.seconds, c.dp(1));
     frame.animating |= chat->scroller.moving();
-    const float limit = std::max(0.0f, content - (max.y - listMin.y));
-    chat->following = chat->scroller.offset() >= limit - c.dp(kChatFollowSlack);
+    if (!touchingList && limit > 0.0f &&
+        chat->scroller.offset() >= limit - c.dp(kChatFollowSlack)) {
+        chat->following = true;
+    } else if (chat->scroller.offset() < limit - c.dp(kChatFollowSlack + 6.0f)) {
+        chat->following = false;
+    }
 
     ImDrawList* dl = c.list();
     dl->PushClipRect(listMin, max, true);
