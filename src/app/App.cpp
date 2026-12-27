@@ -385,7 +385,7 @@ void App::applyScale() {
 
 void App::onWindowCreated(ANativeWindow* window) {
     m_onScreen = true;
-    m_player.setVideoHidden(false);
+    m_player.setVideoHidden(m_watch.audioOnly);
     m_display.attach(window);
     ImGui_ImplAndroid_Init(window);
     onInsetsChanged();
@@ -683,6 +683,7 @@ void App::openVideo(Item item, VideoSource source, bool recordHistory) {
         m_sheet = SheetState{};
     }
     m_watch = WatchState{.item = std::move(item), .source = std::move(source)};
+    m_player.setVideoHidden(!m_onScreen);
     m_watch.queueRepeat = prevRepeat;
     m_watch.queueScroller = prevQueueScroller;
     // Immediately move/prepend the opened video to the front of the local History shelf.
@@ -2794,8 +2795,8 @@ void App::drawWatch(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     const bool covered =
         sheet && m_sheet.closingAt < 0 && frame.time - m_sheet.openedAt > motion::kSheetDuration;
     if (!covered) {
-        if (m_settings.ambientMode && theme::isDark && m_videoSurface != nullptr &&
-            m_videoSurface->hasFrame()) {
+        if (!m_watch.audioOnly && m_settings.ambientMode && theme::isDark &&
+            m_videoSurface != nullptr && m_videoSurface->hasFrame()) {
             if (m_insets.top > 0.0f) {
                 m_videoSurface->drawAmbient(list, {min.x, min.y - m_insets.top},
                                             {max.x, min.y}, true);
@@ -2842,7 +2843,38 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
     }
 
     list->PushClipRect(min, max, true);
-    if (m_fullscreen) {
+    if (m_watch.audioOnly) {
+        list->AddRectFilled(min, max, IM_COL32(0, 0, 0, 255));
+        if (!m_watch.item.thumbnail.empty()) {
+            const float boxW = max.x - min.x;
+            const float boxH = max.y - min.y;
+            const Texture* tex =
+                frame.thumbnails.get(m_watch.item.thumbnail, static_cast<int>(boxW));
+            if (tex != nullptr && tex->id != 0 && tex->width > 0 && tex->height > 0) {
+                const float boxAspect = boxH > 0.0f ? boxW / boxH : 16.0f / 9.0f;
+                const float texAspect =
+                    static_cast<float>(tex->width) / static_cast<float>(tex->height);
+                ImVec2 uv0{0.0f, 0.0f};
+                ImVec2 uv1{1.0f, 1.0f};
+                if (texAspect > boxAspect) {
+                    const float keep = boxAspect / texAspect;
+                    uv0.x = (1.0f - keep) * 0.5f;
+                    uv1.x = 1.0f - uv0.x;
+                } else {
+                    const float keep = texAspect / boxAspect;
+                    uv0.y = (1.0f - keep) * 0.5f;
+                    uv1.y = 1.0f - uv0.y;
+                }
+                list->AddImage(tex->ref(), min, max, uv0, uv1);
+            }
+        }
+        list->AddRectFilled(min, max, IM_COL32(0, 0, 0, 96));
+        if (!m_watch.controlsVisible) {
+            const ImVec2 center{(min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f};
+            list->AddCircleFilled(center, c.dp(24.0f), IM_COL32(0, 0, 0, 140), 32);
+            c.icon(Icon::HeadphonesFilled, center, 24.0f, IM_COL32(255, 255, 255, 235));
+        }
+    } else if (m_fullscreen) {
         drawZoomableVideo(frame, min, max);
     } else {
         m_videoSurface->draw(list, min, max);

@@ -243,6 +243,7 @@ private:
         std::optional<innertube::VideoDetails> details;
         std::string error;
         bool controlsVisible = true;
+        bool audioOnly = false; // Hide video surface and keep audio playing.
         double controlsShownAt = 0;
         std::optional<SeekState> seek;    // While a drag seeks.
         bool fine = false;                // Precise seeking open; stays until closed.
@@ -403,7 +404,6 @@ private:
     void drawAccentDialog(Frame& frame, ImVec2 min, ImVec2 max);
     void drawFontDialog(Frame& frame, ImVec2 min, ImVec2 max);
     void drawAmbientDialog(Frame& frame, ImVec2 min, ImVec2 max);
-    void drawMiniStyleDialog(Frame& frame, ImVec2 min, ImVec2 max);
     [[nodiscard]] std::string_view currentLocationName() const;
     void applySettings();
     // Sizes everything for Settings::interfaceSize and Android's text size.
@@ -797,7 +797,6 @@ private:
     bool m_accentDialogOpen = false;
     bool m_fontDialogOpen = false;
     bool m_ambientDialogOpen = false;
-    bool m_miniStyleDialogOpen = false;
     std::array<char, 16> m_accentHexBuf{};
     std::array<char, 16> m_ambientHexBuf{};
 
