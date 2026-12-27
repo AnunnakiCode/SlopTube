@@ -11,8 +11,10 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <format>
+#include <optional>
 #include <vector>
 
 namespace sloptube::app {
@@ -33,6 +35,76 @@ constexpr int kExpandedCommentLines = 400;
 constexpr int kDescriptionLines = 1000;
 // Ids of comments shown optimistically before the server has assigned them one.
 constexpr std::string_view kLocalCommentPrefix = "local:";
+
+[[nodiscard]] std::optional<std::int64_t> parseTimestampSeconds(std::string_view token) {
+    // Strip trailing/leading punctuation commonly attached to timestamps (e.g. "4:30,", "(4:30)").
+    while (!token.empty() && !std::isdigit(static_cast<unsigned char>(token.front()))) {
+        token.remove_prefix(1);
+    }
+    while (!token.empty() && !std::isdigit(static_cast<unsigned char>(token.back()))) {
+        token.remove_suffix(1);
+    }
+    if (token.size() < 4 || token.size() > 8) {
+        return std::nullopt;
+    }
+    std::int64_t parts[3]{0, 0, 0};
+    int count = 0;
+    std::size_t pos = 0;
+    while (pos <= token.size() && count < 3) {
+        const std::size_t colon = token.find(':', pos);
+        const std::string_view part =
+            colon == std::string_view::npos ? token.substr(pos) : token.substr(pos, colon - pos);
+        if (part.empty() || part.size() > 2) {
+            return std::nullopt;
+        }
+        std::int64_t value = 0;
+        for (const char ch : part) {
+            if (!std::isdigit(static_cast<unsigned char>(ch))) {
+                return std::nullopt;
+            }
+            value = value * 10 + (ch - '0');
+        }
+        if (count > 0 && part.size() != 2) {
+            return std::nullopt;
+        }
+        parts[count++] = value;
+        if (colon == std::string_view::npos) {
+            break;
+        }
+        pos = colon + 1;
+    }
+    if (count == 2) {
+        if (parts[1] >= 60) {
+            return std::nullopt;
+        }
+        return parts[0] * 60 + parts[1];
+    }
+    if (count == 3) {
+        if (parts[1] >= 60 || parts[2] >= 60) {
+            return std::nullopt;
+        }
+        return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    }
+    return std::nullopt;
+}
+
+void drawTinyHeartBadge(ImDrawList* list, ImVec2 center, float size) {
+    const float r = size * 0.28f;
+    const ImU32 ring = IM_COL32(0x0f, 0x0f, 0x0f, 0xff);
+    const ImU32 red = IM_COL32(0xff, 0x00, 0x33, 0xff);
+    const auto drawShape = [&](ImU32 col, float pad) {
+        const float rr = r + pad;
+        const ImVec2 left{center.x - rr * 0.82f, center.y - rr * 0.35f};
+        const ImVec2 right{center.x + rr * 0.82f, center.y - rr * 0.35f};
+        const ImVec2 tip{center.x, center.y + rr * 1.95f};
+        list->AddCircleFilled(left, rr, col, 10);
+        list->AddCircleFilled(right, rr, col, 10);
+        list->AddTriangleFilled({left.x - rr * 0.78f, left.y + rr * 0.42f},
+                                {right.x + rr * 0.78f, right.y + rr * 0.42f}, tip, col);
+    };
+    drawShape(ring, size * 0.11f);
+    drawShape(red, 0.0f);
+}
 constexpr float kPopFrom = 0.6f; // Scale the rating icon pops from.
 // The header, as measured on the official app.
 constexpr float kTitleTop = 18;          // dp from the player to the title.
@@ -652,16 +724,104 @@ float App::drawComment(Frame& frame, const std::shared_ptr<CommentList>& list, s
     const bool expanded = list->expanded[index];
     const int maxLines = expanded ? kExpandedCommentLines : kCollapsedCommentLines;
     const float bodyTop = y;
-    const float body = c.paragraph({textX, y}, textWidth, theme::kBodySize, theme::kTextPrimary,
-                                   comment.text, maxLines);
+    const float lineH = c.lineHeight(theme::kBodySize);
+    const std::int64_t videoDurSec = m_player.durationUs() / 1'000'000LL;
+
+    // Draw comment text with word wrapping and clickable blue timestamp pills (e.g. "4:30").
+    bool hitTimestamp = false;
+    bool hitLineLimit = false;
+    int lineIdx = 0;
+    float curX = textX;
+    float curY = y;
+    const float maxRight = textX + textWidth;
+    const float spaceW = c.measure(theme::kBodySize, " ").x;
+    std::size_t pos = 0;
+    while (pos < comment.text.size() && lineIdx < maxLines) {
+        if (comment.text[pos] == '\n') {
+            curX = textX;
+            curY += lineH;
+            ++lineIdx;
+            ++pos;
+            continue;
+        }
+        if (comment.text[pos] == ' ' || comment.text[pos] == '\t') {
+            if (curX > textX) {
+                curX += spaceW;
+            }
+            ++pos;
+            continue;
+        }
+        std::size_t end = pos;
+        while (end < comment.text.size() && comment.text[end] != ' ' &&
+               comment.text[end] != '\t' && comment.text[end] != '\n') {
+            ++end;
+        }
+        const std::string_view word(comment.text.data() + pos, end - pos);
+        const auto tsOpt = parseTimestampSeconds(word);
+        const bool isTimestamp =
+            tsOpt.has_value() && (videoDurSec <= 0 || *tsOpt <= videoDurSec);
+        const float padX = isTimestamp ? c.dp(4.0f) : 0.0f;
+        const float wordW = c.measure(theme::kBodySize, word).x;
+        const float drawW = wordW + padX * 2.0f;
+
+        if (curX > textX && curX + drawW > maxRight) {
+            if (lineIdx + 1 >= maxLines) {
+                hitLineLimit = true;
+                break;
+            }
+            curX = textX;
+            curY += lineH;
+            ++lineIdx;
+        }
+
+        if (isTimestamp) {
+            // Trim punctuation outside the pill so "4:30," highlights cleanly as "[4:30],".
+            std::size_t lead = 0;
+            while (lead < word.size() && !std::isdigit(static_cast<unsigned char>(word[lead]))) {
+                ++lead;
+            }
+            std::size_t trail = word.size();
+            while (trail > lead && !std::isdigit(static_cast<unsigned char>(word[trail - 1]))) {
+                --trail;
+            }
+            const std::string_view pre = word.substr(0, lead);
+            const std::string_view core = word.substr(lead, trail - lead);
+            const std::string_view post = word.substr(trail);
+            if (!pre.empty()) {
+                c.text({curX, curY}, theme::kBodySize, theme::kTextPrimary, pre);
+                curX += c.measure(theme::kBodySize, pre).x;
+            }
+            const float coreW = c.measure(theme::kBodySize, core).x;
+            const ImVec2 pillMin{curX, curY + c.dp(1.0f)};
+            const ImVec2 pillMax{curX + coreW + padX * 2.0f, curY + lineH - c.dp(1.0f)};
+            c.list()->AddRectFilled(pillMin, pillMax, IM_COL32(0x3e, 0xa6, 0xff, 0x38), c.dp(4.0f),
+                                    ImDrawFlags_RoundCornersAll);
+            c.text({curX + padX, curY}, theme::kBodySize, IM_COL32(0x63, 0xb8, 0xff, 0xff), core);
+            if (tappedWithin(frame, {pillMin.x - c.dp(4.0f), pillMin.y - c.dp(3.0f)},
+                             {pillMax.x + c.dp(4.0f), pillMax.y + c.dp(3.0f)}, clipMin, clipMax)) {
+                hitTimestamp = true;
+                const std::int64_t targetUs = *tsOpt * 1'000'000LL;
+                later([this, targetUs] { m_player.seek(targetUs); });
+            }
+            curX += coreW + padX * 2.0f;
+            if (!post.empty()) {
+                c.text({curX, curY}, theme::kBodySize, theme::kTextPrimary, post);
+                curX += c.measure(theme::kBodySize, post).x;
+            }
+        } else {
+            c.text({curX, curY}, theme::kBodySize, theme::kTextPrimary, word);
+            curX += wordW;
+        }
+        pos = end;
+    }
+    const float body = (pos > 0 ? (curY - y + lineH) : 0.0f);
     y += body;
-    const bool truncated =
-        !expanded && body >= c.lineHeight(theme::kBodySize) * kCollapsedCommentLines - 1;
+    const bool truncated = !expanded && (hitLineLimit || pos < comment.text.size());
     if (truncated) {
         c.text({textX, y}, theme::kBodySize, theme::kTextSecondary, tr(Text::ReadMore));
-        y += c.lineHeight(theme::kBodySize);
+        y += lineH;
     }
-    if ((truncated || expanded) &&
+    if (!hitTimestamp && (truncated || expanded) &&
         tappedWithin(frame, {textX, bodyTop}, {origin.x + width, y}, clipMin, clipMax)) {
         list->expanded[index] = !expanded;
     }
@@ -710,16 +870,50 @@ float App::drawComment(Frame& frame, const std::shared_ptr<CommentList>& list, s
             ImGui::SetKeyboardFocusHere(); // Applies to the reply field drawn next frame.
         });
     }
+    if (comment.creatorHeart) {
+        const float heartAvatarSize = 18.0f;
+        const ImVec2 heartCenter{x + c.dp(14.0f), centerY};
+        if (!comment.creatorHeartAvatar.empty()) {
+            drawAvatar(frame, comment.creatorHeartAvatar, "", heartCenter, heartAvatarSize);
+        } else {
+            c.list()->AddCircleFilled(heartCenter, c.dp(heartAvatarSize * 0.5f),
+                                      IM_COL32(0x28, 0x2a, 0x2f, 0xff), 16);
+        }
+        drawTinyHeartBadge(c.list(),
+                           {heartCenter.x + c.dp(heartAvatarSize * 0.34f),
+                            heartCenter.y + c.dp(heartAvatarSize * 0.28f)},
+                           c.dp(9.5f));
+    }
     y += actions;
 
     if (allowReplies && comment.replyCount > 0) {
+        const float rowBottom = y + c.dp(kActionHeight);
+        const float rowCenterY = y + c.dp(6) + c.lineHeight(theme::kBodySize) * 0.5f;
+
+        // Curved gray thread connector line dropping from under the avatar to "N respuestas".
+        const float lineX = origin.x + gutter + avatar * 0.5f;
+        const float lineTop = origin.y + gutter * 0.75f + avatar + c.dp(4.0f);
+        const float curveR = std::min(c.dp(12.0f), std::max(c.dp(4.0f), (rowCenterY - lineTop) * 0.45f));
+        const float lineEndX = textX - c.dp(8.0f);
+        if (rowCenterY > lineTop + c.dp(2.0f)) {
+            ImDrawList* dl = c.list();
+            dl->PathClear();
+            dl->PathLineTo({lineX, lineTop});
+            dl->PathLineTo({lineX, rowCenterY - curveR});
+            dl->PathArcTo({lineX + curveR, rowCenterY - curveR}, curveR, 3.14159265f,
+                          1.57079632f, 10);
+            if (lineEndX > lineX + curveR) {
+                dl->PathLineTo({lineEndX, rowCenterY});
+            }
+            dl->PathStroke(IM_COL32(0x4a, 0x4d, 0x54, 0xff), c.dp(1.4f), 0);
+        }
+
         const std::string label = replyLabel(comment.replyCount);
         const float labelWidth = medium.measure(theme::kBodySize, label).x;
         medium.text({textX, y + c.dp(6)}, theme::kBodySize, theme::kTextPrimary, label);
-        c.icon(Icon::ChevronRight,
-               {textX + labelWidth + c.dp(10), y + c.dp(6) + c.lineHeight(theme::kBodySize) * 0.5f},
+        c.icon(Icon::ChevronDown,
+               {textX + labelWidth + c.dp(10), rowCenterY},
                14, theme::kLink);
-        const float rowBottom = y + c.dp(kActionHeight);
         if (tappedWithin(frame, {textX - c.dp(8), y}, {textX + labelWidth + c.dp(24), rowBottom},
                          clipMin, clipMax)) {
             later([this, comment] { openReplies(comment); });
