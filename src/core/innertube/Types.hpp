@@ -329,6 +329,8 @@ struct Comment {
     Rating rating = Rating::None;
     std::int64_t replyCount = 0;
     std::string repliesToken;
+    bool creatorHeart = false;
+    std::string creatorHeartAvatar;
 };
 
 struct CommentPage {

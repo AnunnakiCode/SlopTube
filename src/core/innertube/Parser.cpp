@@ -277,13 +277,6 @@ std::optional<Item> lockup(Element node) {
         json::forEachKey(node, "decoratedAvatarViewModel", [&](Element avatar) {
             item.avatar = firstThumbnail(avatar, "/avatar/avatarViewModel/image/sources");
         });
-        if (item.avatar.empty()) {
-            json::forEachKey(node, "avatarViewModel", [&](Element avatar) {
-                if (item.avatar.empty()) {
-                    item.avatar = firstThumbnail(avatar, "/image/sources");
-                }
-            });
-        }
         extractWatchProgress(node, item);
     }
     return item;
@@ -763,7 +756,7 @@ Watch watch(Element root) {
             const std::string_view url =
                 json::string(owner, "/navigationEndpoint/browseEndpoint/canonicalBaseUrl");
             if (url.starts_with("/@")) {
-                channel.handle = urlDecode(url.substr(1));
+                channel.handle = std::string(url.substr(1));
             }
             subscribeButton(owner, channel);
         }
@@ -838,6 +831,14 @@ CommentPage comments(Element root) {
             .rating = rating(json::string(node, "/voteStatus")),
             .replyCount = json::integer(node, "/replyCount"),
         };
+        json::forEachKey(node, "creatorHeartRenderer", [&](Element heart) {
+            const bool hearted = json::boolean(heart, "/isHearted") ||
+                                 !json::string(heart, "/heartActiveTooltip").empty();
+            if (hearted) {
+                comment.creatorHeart = true;
+                comment.creatorHeartAvatar = lastThumbnail(heart, "/creatorThumbnail/thumbnails");
+            }
+        });
         if (comment.replyCount > 0) {
             json::forEachKey(node, "reloadContinuationData", [&](Element data) {
                 comment.repliesToken = json::string(data, "/continuation");
@@ -1069,20 +1070,6 @@ Item webVideo(Element node) {
         .avatar = absoluteUrl(lastThumbnail(
             node, "/channelThumbnailSupportedRenderers/channelThumbnailWithLinkRenderer/thumbnail/thumbnails")),
     };
-    if (item.avatar.empty()) {
-        json::forEachKey(node, "decoratedAvatarViewModel", [&](Element avatar) {
-            if (item.avatar.empty()) {
-                item.avatar = absoluteUrl(firstThumbnail(avatar, "/avatar/avatarViewModel/image/sources"));
-            }
-        });
-    }
-    if (item.avatar.empty()) {
-        json::forEachKey(node, "avatarViewModel", [&](Element avatar) {
-            if (item.avatar.empty()) {
-                item.avatar = absoluteUrl(firstThumbnail(avatar, "/image/sources"));
-            }
-        });
-    }
     if (item.channel.empty()) {
         item.channel = text(node, "/ownerText");
     }
@@ -1118,20 +1105,6 @@ Item contextVideo(Element node) {
         .avatar = absoluteUrl(lastThumbnail(
             node, "/channelThumbnail/channelThumbnailWithLinkRenderer/thumbnail/thumbnails")),
     };
-    if (item.avatar.empty()) {
-        json::forEachKey(node, "decoratedAvatarViewModel", [&](Element avatar) {
-            if (item.avatar.empty()) {
-                item.avatar = absoluteUrl(firstThumbnail(avatar, "/avatar/avatarViewModel/image/sources"));
-            }
-        });
-    }
-    if (item.avatar.empty()) {
-        json::forEachKey(node, "avatarViewModel", [&](Element avatar) {
-            if (item.avatar.empty()) {
-                item.avatar = absoluteUrl(firstThumbnail(avatar, "/image/sources"));
-            }
-        });
-    }
     item.badge = text(node, "/lengthText");
     json::forEachKey(node, "thumbnailOverlayTimeStatusRenderer", [&](Element overlay) {
         if (json::string(overlay, "/style") == "LIVE") {
@@ -1360,8 +1333,6 @@ Page channelTab(Element root, std::optional<ChannelTab> tab) {
                                  node, "/continuationEndpoint/continuationCommand/token");
                              !tok.empty()) {
                              page.continuation = tok;
-                         } else if (const auto nested = continuationToken(node); !nested.empty()) {
-                             page.continuation = nested;
                          }
                      },
                      {"header", "chipBarViewModel"});
