@@ -325,8 +325,10 @@ float App::drawWatchHeader(Frame& frame, ImVec2 origin, float width) {
         if (action(Icon::Save)) {
             later([this, id = m_watch.item.id] { openSave(id); });
         }
-        if (action(Icon::Share)) {
-            shareVideo(m_watch.item);
+        if (action(m_watch.audioOnly ? Icon::HeadphonesFilled : Icon::Headphones, false, {},
+                   m_watch.audioOnly)) {
+            m_watch.audioOnly = !m_watch.audioOnly;
+            m_player.setVideoHidden(!m_onScreen || m_watch.audioOnly);
         }
         if (info && info->likesAllowed) {
             const bool disliked = info->rating == Rating::Dislike;
