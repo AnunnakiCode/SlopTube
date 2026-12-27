@@ -4,6 +4,8 @@
 #include "app/ui/Strings.hpp"
 #include "app/ui/Theme.hpp"
 
+#include <algorithm>
+
 namespace sloptube::app {
 namespace {
 
@@ -104,6 +106,98 @@ void App::pollLiveChat() {
     });
 }
 
+namespace {
+float measureInlineLines(const Canvas& c, const Canvas& medium, float textWidth,
+                         std::string_view author, std::string_view text, float authorGap,
+                         int maxLines) {
+    const float lineH = c.lineHeight(theme::kBodySize);
+    const float authorW = std::min(textWidth * 0.6f, medium.measure(theme::kBodySize, author).x);
+    float curX = authorW + authorGap;
+    int lines = 1;
+    const float spaceW = c.measure(theme::kBodySize, " ").x;
+    std::size_t pos = 0;
+    while (pos < text.size() && lines <= maxLines) {
+        if (text[pos] == '\n') {
+            if (lines >= maxLines) break;
+            curX = 0.0f;
+            ++lines;
+            ++pos;
+            continue;
+        }
+        if (text[pos] == ' ' || text[pos] == '\t') {
+            if (curX > 0.0f) curX += spaceW;
+            ++pos;
+            continue;
+        }
+        std::size_t end = pos;
+        while (end < text.size() && text[end] != ' ' && text[end] != '\t' && text[end] != '\n') {
+            ++end;
+        }
+        const std::string_view word(text.data() + pos, end - pos);
+        const float w = c.measure(theme::kBodySize, word).x;
+        if (curX > 0.0f && curX + w > textWidth) {
+            if (lines >= maxLines) break;
+            curX = 0.0f;
+            ++lines;
+        }
+        curX += w;
+        pos = end;
+    }
+    return lineH * static_cast<float>(lines);
+}
+
+void drawInlineMessage(const Canvas& c, const Canvas& medium, ImVec2 origin, float textWidth,
+                       std::string_view author, std::string_view text, float authorGap,
+                       int maxLines) {
+    const float lineH = c.lineHeight(theme::kBodySize);
+    const float maxRight = origin.x + textWidth;
+    const float authorMaxW = textWidth * 0.6f;
+    medium.line(origin, authorMaxW, theme::kBodySize, IM_COL32(0x9e, 0xa3, 0xad, 0xff), author);
+    const float authorW = std::min(authorMaxW, medium.measure(theme::kBodySize, author).x);
+    float curX = origin.x + authorW + authorGap;
+    float curY = origin.y;
+    int lines = 1;
+    const float spaceW = c.measure(theme::kBodySize, " ").x;
+    std::size_t pos = 0;
+    while (pos < text.size() && lines <= maxLines) {
+        if (text[pos] == '\n') {
+            if (lines >= maxLines) break;
+            curX = origin.x;
+            curY += lineH;
+            ++lines;
+            ++pos;
+            continue;
+        }
+        if (text[pos] == ' ' || text[pos] == '\t') {
+            if (curX > origin.x) curX += spaceW;
+            ++pos;
+            continue;
+        }
+        std::size_t end = pos;
+        while (end < text.size() && text[end] != ' ' && text[end] != '\t' && text[end] != '\n') {
+            ++end;
+        }
+        const std::string_view word(text.data() + pos, end - pos);
+        const float w = c.measure(theme::kBodySize, word).x;
+        if (curX > origin.x && curX + w > maxRight) {
+            if (lines >= maxLines) break;
+            curX = origin.x;
+            curY += lineH;
+            ++lines;
+        }
+        const float avail = std::max(0.0f, maxRight - curX);
+        if (w > avail && curX == origin.x) {
+            c.line({curX, curY}, avail, theme::kBodySize, theme::kTextPrimary, word);
+            curX = maxRight;
+        } else {
+            c.text({curX, curY}, theme::kBodySize, theme::kTextPrimary, word);
+            curX += w;
+        }
+        pos = end;
+    }
+}
+} // namespace
+
 void App::drawLiveChat(Frame& frame, ImVec2 min, ImVec2 max) {
     const Canvas& c = frame.canvas;
     const Canvas medium = c.with(Weight::Medium);
@@ -116,7 +210,11 @@ void App::drawLiveChat(Frame& frame, ImVec2 min, ImVec2 max) {
     if (iconButton(frame, Icon::Close, {max.x - row * 0.5f, centerY}, theme::kTextPrimary)) {
         later([this] { closeSheet(); });
     }
-    const ImVec2 listMin{min.x, min.y + row + c.dp(8)};
+    const float dividerY = min.y + row + c.dp(6);
+    c.list()->AddLine({min.x, dividerY}, {max.x, dividerY}, IM_COL32(0xff, 0xff, 0xff, 0x1a),
+                      c.dp(1.0f));
+
+    const ImVec2 listMin{min.x, dividerY + c.dp(2)};
     const auto chat = m_watch.chat;
     if (!chat || chat->messages.empty()) {
         Feed status{.loading = !chat || !chat->failed,
@@ -128,25 +226,42 @@ void App::drawLiveChat(Frame& frame, ImVec2 min, ImVec2 max) {
         return;
     }
 
-    // Each message: avatar, then the author and the text wrapped beside it.
-    const float avatar = c.dp(kChatAvatar);
-    const float textX = min.x + gutter * 1.5f + avatar;
-    const float textWidth = max.x - gutter - textX;
-    const float spacing = c.dp(kChatSpacing);
-    // Messages are measured once, when they arrive (or when the width changes).
+    // Compact YouTube-style inline rows: [small avatar] @author  message, plus colored Super Chat cards.
+    constexpr float kInlineAvatar = 24.0f; // dp
+    constexpr float kRowGap = 8.0f;        // dp
+    const float avatar = c.dp(kInlineAvatar);
+    const float rightPad = gutter;
+    const float textX = min.x + gutter + avatar + c.dp(10.0f);
+    const float textWidth = std::max(c.dp(40.0f), max.x - rightPad - textX);
+    const float authorGap = c.dp(7.0f);
+    const float spacing = c.dp(kRowGap);
+    const float superPad = c.dp(10.0f);
+    const float superCardW = std::max(c.dp(80.0f), max.x - min.x - gutter * 2.0f);
+    const float superHeaderH = c.dp(44.0f);
+
     std::vector<float>& heights = chat->heights;
     if (chat->measuredWidth != textWidth) {
         heights.clear();
         chat->measuredWidth = textWidth;
     }
     for (std::size_t i = heights.size(); i < chat->messages.size(); ++i) {
-        const int lines = std::max(
-            1, c.lineCount(textWidth, theme::kBodySize, chat->messages[i].text, kChatMessageLines));
-        heights.push_back(
-            std::max(avatar, c.lineHeight(theme::kCaptionSize) +
-                                 c.lineHeight(theme::kBodySize) * static_cast<float>(lines)) +
-            spacing);
+        const auto& msg = chat->messages[i];
+        if (!msg.amount.empty()) {
+            const float bodyW = std::max(c.dp(40.0f), superCardW - superPad * 2.0f);
+            const int lines =
+                msg.text.empty()
+                    ? 0
+                    : std::max(1, c.lineCount(bodyW, theme::kBodySize, msg.text, kChatMessageLines));
+            const float bodyH = lines > 0 ? c.lineHeight(theme::kBodySize) * lines + superPad * 1.4f
+                                          : 0.0f;
+            heights.push_back(superHeaderH + bodyH + spacing * 1.25f);
+        } else {
+            const float msgH = measureInlineLines(c, medium, textWidth, msg.author, msg.text,
+                                                  authorGap, kChatMessageLines);
+            heights.push_back(std::max(avatar, msgH) + spacing);
+        }
     }
+
     float content = spacing;
     for (const float height : heights) {
         content += height;
@@ -159,25 +274,81 @@ void App::drawLiveChat(Frame& frame, ImVec2 min, ImVec2 max) {
     const float limit = std::max(0.0f, content - (max.y - listMin.y));
     chat->following = chat->scroller.offset() >= limit - c.dp(kChatFollowSlack);
 
-    c.list()->PushClipRect(listMin, max, true);
+    ImDrawList* dl = c.list();
+    dl->PushClipRect(listMin, max, true);
     float y = listMin.y + spacing - chat->scroller.offset();
     for (std::size_t i = 0; i < chat->messages.size(); ++i) {
         const auto& message = chat->messages[i];
         if (y + heights[i] > listMin.y && y < max.y) {
-            drawAvatar(frame, message.avatar, message.author,
-                       {min.x + gutter + avatar * 0.5f, y + avatar * 0.5f}, kChatAvatar);
-            std::string author = message.author;
             if (!message.amount.empty()) {
-                author += "  " + message.amount;
+                // Colored Super Chat card (two-tone cyan/teal with dark readable text).
+                const float cardH = heights[i] - spacing * 1.25f;
+                const ImVec2 cardMin{min.x + gutter, y};
+                const ImVec2 cardMax{cardMin.x + superCardW, y + cardH};
+                const ImVec2 headerMax{cardMax.x, cardMin.y + superHeaderH};
+                const float rad = c.dp(10.0f);
+                const bool hasBody = cardH > superHeaderH + 1.0f;
+                dl->AddRectFilled(cardMin, headerMax, IM_COL32(0x00, 0xb8, 0xd4, 0xff), rad,
+                                  hasBody ? ImDrawFlags_RoundCornersTop
+                                          : ImDrawFlags_RoundCornersAll);
+                if (hasBody) {
+                    dl->AddRectFilled({cardMin.x, headerMax.y}, cardMax,
+                                      IM_COL32(0x00, 0xe5, 0xff, 0xff), rad,
+                                      ImDrawFlags_RoundCornersBottom);
+                }
+                const float sAvatar = c.dp(28.0f);
+                drawAvatar(frame, message.avatar, message.author,
+                           {cardMin.x + superPad + sAvatar * 0.5f,
+                            cardMin.y + superHeaderH * 0.5f},
+                           28.0f);
+                const float sTextX = cardMin.x + superPad + sAvatar + c.dp(10.0f);
+                const float sTextW = std::max(0.0f, cardMax.x - superPad - sTextX);
+                const ImU32 darkInk = IM_COL32(0x0f, 0x11, 0x16, 0xff);
+                c.line({sTextX, cardMin.y + c.dp(7.0f)}, sTextW, theme::kCaptionSize,
+                       IM_COL32(0x0f, 0x11, 0x16, 0xcc), message.author);
+                medium.line({sTextX, cardMin.y + c.dp(7.0f) + c.lineHeight(theme::kCaptionSize)},
+                            sTextW, theme::kBodySize, darkInk, message.amount);
+                if (hasBody) {
+                    c.paragraph({cardMin.x + superPad, headerMax.y + superPad * 0.7f},
+                                superCardW - superPad * 2.0f, theme::kBodySize, darkInk,
+                                message.text, kChatMessageLines);
+                }
+            } else {
+                const float rowCenterY = y + std::max(avatar, heights[i] - spacing) * 0.5f;
+                drawAvatar(frame, message.avatar, message.author,
+                           {min.x + gutter + avatar * 0.5f, y + avatar * 0.5f}, kInlineAvatar);
+                const float textTop =
+                    (heights[i] - spacing <= avatar)
+                        ? (rowCenterY - c.lineHeight(theme::kBodySize) * 0.5f)
+                        : y + c.dp(2.0f);
+                drawInlineMessage(c, medium, {textX, textTop}, textWidth, message.author,
+                                  message.text, authorGap, kChatMessageLines);
             }
-            medium.line({textX, y}, textWidth, theme::kCaptionSize,
-                        message.amount.empty() ? theme::kTextSecondary : theme::kAccent, author);
-            c.paragraph({textX, y + c.lineHeight(theme::kCaptionSize)}, textWidth, theme::kBodySize,
-                        theme::kTextPrimary, message.text, kChatMessageLines);
         }
         y += heights[i];
     }
-    c.list()->PopClipRect();
+    dl->PopClipRect();
+
+    // Floating scroll-to-bottom button (↓) when user scrolls up.
+    if (!chat->following && limit > c.dp(24.0f)) {
+        const float btnR = c.dp(19.0f);
+        const ImVec2 btnCenter{(min.x + max.x) * 0.5f, max.y - c.dp(28.0f)};
+        dl->AddCircleFilled(btnCenter, btnR, IM_COL32(0x22, 0x24, 0x29, 0xf0), 24);
+        dl->AddCircle(btnCenter, btnR, IM_COL32(0xff, 0xff, 0xff, 0x2e), 24, c.dp(1.0f));
+        const float a = c.dp(5.5f);
+        const ImU32 arrowCol = theme::kTextPrimary;
+        dl->AddLine({btnCenter.x, btnCenter.y - a}, {btnCenter.x, btnCenter.y + a}, arrowCol,
+                    c.dp(2.0f));
+        dl->AddLine({btnCenter.x - a, btnCenter.y + a * 0.1f},
+                    {btnCenter.x, btnCenter.y + a}, arrowCol, c.dp(2.0f));
+        dl->AddLine({btnCenter.x + a, btnCenter.y + a * 0.1f},
+                    {btnCenter.x, btnCenter.y + a}, arrowCol, c.dp(2.0f));
+        if (frame.touch.tapped({btnCenter.x - btnR, btnCenter.y - btnR},
+                               {btnCenter.x + btnR, btnCenter.y + btnR})) {
+            chat->following = true;
+            chat->scroller.setOffset(limit);
+        }
+    }
 }
 
 } // namespace sloptube::app
