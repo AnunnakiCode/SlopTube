@@ -210,7 +210,7 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
     } else if (page == kLanguagePage) {
         content = chipBlock + gutter * 2;
     } else if (page == kPlayerPage) {
-        content = row * 3 + gutter * 2;
+        content = row * 4 + gutter * 2;
     } else if (page == kNotificationsPage) {
         content = row * 2 + gutter * 2;
     } else if (page == kPrivacyPage) {
@@ -419,6 +419,20 @@ void App::drawSettings(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
         for (std::size_t i = 0; i < 3; ++i) {
             toggleRow(kToggles[i]);
         }
+        std::string_view seekTitle = "Presionar dos veces para avanzar o retroceder";
+        std::string seekDetail = std::to_string(m_settings.seekStepSeconds) + " segundos";
+        if (m_settings.language == 1) {
+            seekTitle = "Double-tap to seek";
+            seekDetail = std::to_string(m_settings.seekStepSeconds) + " seconds";
+        } else if (m_settings.language == 2) {
+            seekTitle = "Appuyer deux fois pour avancer ou reculer";
+            seekDetail = std::to_string(m_settings.seekStepSeconds) + " secondes";
+        }
+        if (switchRow(frame, seekTitle, seekDetail, {min.x, y}, width, std::nullopt) &&
+            !screen.feed->scroller.moving()) {
+            m_seekStepDialogOpen = true;
+        }
+        y += row;
     } else if (page == kNotificationsPage) {
         toggleRow(kToggles[3]);
     } else if (page == kUpdatesPage) {
