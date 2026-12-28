@@ -3214,7 +3214,11 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
             const std::int64_t stepMs = static_cast<std::int64_t>(m_settings.seekStepSeconds) * 1000;
             const std::int64_t targetMs = std::clamp<std::int64_t>(
                 playedMs + static_cast<std::int64_t>(side) * stepMs, 0, durationMs);
-            m_player.seek(live ? live->startUs + targetMs * 1000 : targetMs * 1000);
+            if (live) {
+                seekLive(targetMs);
+            } else {
+                m_player.seek(targetMs * 1000);
+            }
             m_watch.lastTapAt = frame.time; // Chain rapid taps silently.
             m_watch.controlsShownAt = frame.time;
             m_watch.controlsVisible = false;
