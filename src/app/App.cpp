@@ -469,6 +469,7 @@ bool App::canGoBack() const {
     return m_languageDialogOpen || m_languageConfirmOpen ||
            m_appearanceDialogOpen || m_appearanceConfirmOpen || m_locationDialogOpen ||
            m_accentDialogOpen || m_fontDialogOpen || m_ambientDialogOpen || m_miniStyleDialogOpen ||
+           m_seekStepDialogOpen ||
            m_searchFiltersModalOpen || !m_searchDeleteTarget.empty() ||
            m_fullscreen || m_watch.menu != PlayerMenu::None || m_sheet.kind != Sheet::None ||
            !m_stack.empty() || m_tab != Tab::Home || m_mini.watch.has_value();
@@ -498,6 +499,10 @@ void App::goBack() {
     }
     if (m_miniStyleDialogOpen) {
         m_miniStyleDialogOpen = false;
+        return;
+    }
+    if (m_seekStepDialogOpen) {
+        m_seekStepDialogOpen = false;
         return;
     }
    if (m_appearanceDialogOpen) {
@@ -1920,8 +1925,9 @@ const bool accentModal = m_accentDialogOpen;
 const bool fontModal = m_fontDialogOpen;
 const bool ambientModal = m_ambientDialogOpen;
 const bool miniStyleModal = m_miniStyleDialogOpen;
+const bool seekStepModal = m_seekStepDialogOpen;
 const bool modal = m_sheet.modal() || languageModal || appearanceModal || locationModal ||
-                   accentModal || fontModal || ambientModal || miniStyleModal ||
+                   accentModal || fontModal || ambientModal || miniStyleModal || seekStepModal ||
                    m_searchFiltersModalOpen || !m_searchDeleteTarget.empty();
 
 if (modal) {
@@ -1958,6 +1964,10 @@ if (modal) {
 
     if (miniStyleModal) {
         drawMiniStyleDialog(frame, min, max);
+    }
+
+    if (seekStepModal) {
+        drawSeekStepDialog(frame, min, max);
     }
 
     if (m_searchFiltersModalOpen) {
@@ -3195,8 +3205,25 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
 
     // Precise seeking keeps the video for itself: only its buttons react.
     if (m_touch.tapped(min, max) && !m_watch.fine) {
-        m_watch.controlsVisible = !m_watch.controlsVisible;
-        m_watch.controlsShownAt = frame.time;
+        const float tapX = m_touch.position().x;
+        const float boxW = max.x - min.x;
+        const int side = tapX < min.x + boxW * 0.38f ? -1 : (tapX > max.x - boxW * 0.38f ? 1 : 0);
+        constexpr double kDoubleTapWindow = 0.30; // seconds
+        if (side != 0 && durationMs > 0 && side == m_watch.lastTapSide &&
+            frame.time - m_watch.lastTapAt <= kDoubleTapWindow) {
+            const std::int64_t stepMs = static_cast<std::int64_t>(m_settings.seekStepSeconds) * 1000;
+            const std::int64_t targetMs = std::clamp<std::int64_t>(
+                playedMs + static_cast<std::int64_t>(side) * stepMs, 0, durationMs);
+            m_player.seek(live ? live->startUs + targetMs * 1000 : targetMs * 1000);
+            m_watch.lastTapAt = frame.time; // Chain rapid taps silently.
+            m_watch.controlsShownAt = frame.time;
+            m_watch.controlsVisible = false;
+        } else {
+            m_watch.lastTapSide = side;
+            m_watch.lastTapAt = frame.time;
+            m_watch.controlsVisible = !m_watch.controlsVisible;
+            m_watch.controlsShownAt = frame.time;
+        }
     }
     // While playing, video frames wake the loop: the clock and the auto-hide follow them.
 }
@@ -4431,6 +4458,85 @@ void App::drawMiniStyleDialog(Frame& frame, ImVec2 min, ImVec2 max) {
                 theme::kBodySize, theme::kTextPrimary, cancelLabel);
     if (m_touch.tapped(cancelMin, cancelMax)) {
         m_miniStyleDialogOpen = false;
+    }
+}
+
+void App::drawSeekStepDialog(Frame& frame, ImVec2 min, ImVec2 max) {
+    constexpr float kWidth = 286.0f;
+    constexpr float kPadding = 24.0f;
+
+    const Canvas& c = frame.canvas;
+    const Canvas medium = c.with(Weight::Medium);
+    ImDrawList* list = c.list();
+
+    list->AddRectFilled(min, max, IM_COL32(0x00, 0x00, 0x00, 0x88));
+
+    const float gutter = c.dp(theme::kGutter);
+    const float width = std::min(c.dp(kWidth), max.x - min.x - gutter * 4.0f);
+    const float pad = c.dp(kPadding);
+
+    std::string_view dialogTitle = "Presionar dos veces para avanzar o retroceder";
+    std::string_view cancelLabel = "CANCELAR";
+    if (m_settings.language == 1) {
+        dialogTitle = "Double-tap to seek";
+        cancelLabel = "CANCEL";
+    } else if (m_settings.language == 2) {
+        dialogTitle = "Appuyer deux fois pour avancer ou reculer";
+        cancelLabel = "ANNULER";
+    }
+
+    const float titleW = width - pad * 2.0f;
+    const float titleH = static_cast<float>(
+        medium.lineCount(titleW, theme::kSheetTitleSize, dialogTitle, 2)) *
+        medium.lineHeight(theme::kSheetTitleSize);
+    const float rowH = c.dp(46.0f);
+    const float footerH = c.dp(50.0f);
+    const float height = pad + titleH + c.dp(14.0f) +
+                         rowH * static_cast<float>(kSeekSteps.size()) + footerH;
+
+    const ImVec2 panelMin{(min.x + max.x - width) * 0.5f, (min.y + max.y - height) * 0.5f};
+    const ImVec2 panelMax{panelMin.x + width, panelMin.y + height};
+    c.rect(panelMin, panelMax, theme::kSurfaceRaised, c.dp(12.0f));
+
+    float y = panelMin.y + pad;
+    medium.paragraph({panelMin.x + pad, y}, titleW, theme::kSheetTitleSize, theme::kTextPrimary,
+                     dialogTitle, 2);
+    y += titleH + c.dp(14.0f);
+
+    for (const int seconds : kSeekSteps) {
+        const ImVec2 rowMin{panelMin.x, y};
+        const ImVec2 rowMax{panelMax.x, y + rowH};
+        drawPressed(frame, rowMin, rowMax);
+        const bool selected = (m_settings.seekStepSeconds == seconds);
+        const ImVec2 radioCenter{panelMin.x + pad + c.dp(10.0f), y + rowH * 0.5f};
+        const float outerR = c.dp(9.5f);
+        list->AddCircle(radioCenter, outerR, selected ? theme::kAccent : theme::kTextSecondary, 24,
+                        c.dp(2.0f));
+        if (selected) {
+            list->AddCircleFilled(radioCenter, outerR * 0.52f, theme::kAccent, 20);
+        }
+        const float textX = panelMin.x + pad + c.dp(34.0f);
+        const std::string label = std::to_string(seconds);
+        c.text({textX, y + (rowH - c.lineHeight(theme::kTitleSize)) * 0.5f}, theme::kTitleSize,
+               theme::kTextPrimary, label);
+        if (m_touch.tapped(rowMin, rowMax)) {
+            m_settings.seekStepSeconds = seconds;
+            m_seekStepDialogOpen = false;
+            later([this] { applySettings(); });
+        }
+        y += rowH;
+    }
+
+    const float cancelW = medium.measure(theme::kBodySize, cancelLabel).x + c.dp(20.0f);
+    const float cancelH = c.dp(36.0f);
+    const ImVec2 cancelMax{panelMax.x - c.dp(12.0f), panelMax.y - c.dp(10.0f)};
+    const ImVec2 cancelMin{cancelMax.x - cancelW, cancelMax.y - cancelH};
+    drawPressed(frame, cancelMin, cancelMax);
+    medium.text({cancelMin.x + c.dp(10.0f),
+                 cancelMin.y + (cancelH - c.lineHeight(theme::kBodySize)) * 0.5f},
+                theme::kBodySize, theme::kTextPrimary, cancelLabel);
+    if (m_touch.tapped(cancelMin, cancelMax)) {
+        m_seekStepDialogOpen = false;
     }
 }
 

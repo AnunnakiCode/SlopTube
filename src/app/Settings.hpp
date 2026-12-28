@@ -18,6 +18,8 @@ inline constexpr int kThumbAmbientChoices = 7;
 inline constexpr int kFontChoices = 4;
 // Settings::miniPlayerStyle: 0 floating, 1 classic bar, 2 floating pill, 3 compact.
 inline constexpr int kMiniPlayerStyles = 4;
+// Settings::seekStepSeconds choices for double-tap skip.
+inline constexpr std::array<int, 6> kSeekSteps{5, 10, 15, 20, 30, 60};
 
 // Preferences of the Settings screen, kept in the data directory.
 struct Settings {
@@ -46,6 +48,8 @@ struct Settings {
     bool hideCreateButton = false;
     // Mini player style: 0 floating, 1 classic bar, 2 floating pill, 3 compact.
     int miniPlayerStyle = 0;
+    // Double-tap seek step in seconds (5, 10, 15, 20, 30, 60).
+    int seekStepSeconds = 10;
     // Region override (ISO 3166-1 alpha-2, e.g. "PE", "US"); empty uses device locale.
     std::string region;
 
