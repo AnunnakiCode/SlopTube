@@ -2095,7 +2095,11 @@ void App::drawScreen(Frame& frame, Screen& screen, ImVec2 min, ImVec2 max) {
         layer.end(offset, shown * fade);
     }
     if (navigation) {
+        ImDrawList* navList = frame.canvas.list();
+        navList->PushClipRect({min.x, 0}, {max.x, max.y}, true);
         drawNavigationBar(frame, {min.x, screenMax.y}, max.x - min.x);
+        navList->PopClipRect();
+        frame.canvas.rect({min.x, max.y}, {max.x, max.y + m_insets.bottom}, theme::kBackground);
     }
 }
 
@@ -2334,7 +2338,7 @@ void App::drawTab(Frame& frame, ImVec2 min, ImVec2 max) {
     const bool wasBlocked = touch.blocked();
     const ImVec2 start = touch.start();
     const bool onBars = start.y < min.y + bar - topShift || start.y >= contentMax.y + navShift;
-    if (collapsing && touch.down() && onBars) {
+    if (collapsing && (touch.down() || touch.hasTap()) && onBars) {
         touch.setBlocked(true);
     }
 
