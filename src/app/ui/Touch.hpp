@@ -28,6 +28,8 @@ public:
 
     [[nodiscard]] bool down() const { return m_down; }
 
+    [[nodiscard]] bool hasTap() const { return m_tap.has_value(); }
+
     [[nodiscard]] bool dragging() const { return m_dragging && !m_blocked; }
 
     [[nodiscard]] ImVec2 position() const { return m_position; }
