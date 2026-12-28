@@ -305,7 +305,7 @@ constexpr std::array<Translation, std::to_underlying(Text::Count)> kTranslations
     {Text::LanguageChange, {"Change", "Changer", "Cambiar"}},
     {Text::SectionAppearance, {"Appearance", "Apparence", "Apariencia"}},
     {Text::SectionLanguages, {"Languages", "Langues", "Idiomas"}},
-    {Text::SectionPlayer, {"Player", "Lecteur", "Reproductor"}},
+    {Text::SectionPlayer, {"Player", "Lecteur", "Reproducción"}},
     {Text::SectionNotifications, {"Notifications", "Notifications", "Notificaciones"}},
     {Text::SectionUpdates, {"Updates", "Mises à jour", "Actualizaciones"}},
     {Text::SectionPrivacy, {"Privacy", "Confidentialité", "Privacidad"}},
