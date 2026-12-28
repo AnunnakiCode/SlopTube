@@ -157,10 +157,6 @@ void App::drawMiniPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
         m_mini.max = barMax;
         m_mini.dragging = false;
 
-        if (pill) {
-            const float sh = c.dp(4.0f);
-            c.rect({barMin.x, barMin.y + c.dp(2.0f)}, {barMax.x, barMax.y + sh}, kShadowColor, radius);
-        }
         c.rect(barMin, barMax, theme::kSurfaceRaised, radius);
         if (pill) {
             list->AddRect(barMin, barMax, IM_COL32(0xff, 0xff, 0xff, 0x24), radius,
@@ -302,9 +298,6 @@ void App::drawMiniPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
     m_mini.min = windowMin;
     m_mini.max = windowMax;
 
-    const float shadow = c.dp(kShadow);
-    c.rect({windowMin.x - shadow * 0.5f, windowMin.y},
-           {windowMax.x + shadow * 0.5f, windowMax.y + shadow}, kShadowColor, cornerRad);
     c.rect(windowMin, windowMax, IM_COL32_BLACK, cornerRad);
     if (m_watch.audioOnly) {
         drawAudioOnlyThumb(windowMin, windowMax, cornerRad);
