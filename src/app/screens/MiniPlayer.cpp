@@ -107,6 +107,34 @@ void App::drawMiniPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
                                : 0.0f;
 
     // Styles 1 (Barra clásica) and 2 (Píldora flotante): horizontal docked/pill bar above bottom nav.
+    const auto drawAudioOnlyThumb = [&](ImVec2 boxMin, ImVec2 boxMax, float radius) {
+        if (!m_watch.item.thumbnail.empty()) {
+            const float boxW = boxMax.x - boxMin.x;
+            const float boxH = boxMax.y - boxMin.y;
+            const Texture* tex =
+                frame.thumbnails.get(m_watch.item.thumbnail, static_cast<int>(boxW));
+            if (tex != nullptr && tex->id != 0 && tex->width > 0 && tex->height > 0) {
+                const float boxAspect = boxH > 0.0f ? boxW / boxH : 16.0f / 9.0f;
+                const float texAspect =
+                    static_cast<float>(tex->width) / static_cast<float>(tex->height);
+                ImVec2 uv0{0.0f, 0.0f};
+                ImVec2 uv1{1.0f, 1.0f};
+                if (texAspect > boxAspect) {
+                    const float keep = boxAspect / texAspect;
+                    uv0.x = (1.0f - keep) * 0.5f;
+                    uv1.x = 1.0f - uv0.x;
+                } else {
+                    const float keep = texAspect / boxAspect;
+                    uv0.y = (1.0f - keep) * 0.5f;
+                    uv1.y = 1.0f - uv0.y;
+                }
+                list->AddImageRounded(tex->ref(), boxMin, boxMax, uv0, uv1, IM_COL32_WHITE,
+                                      radius, ImDrawFlags_RoundCornersAll);
+            }
+        }
+        c.rect(boxMin, boxMax, IM_COL32(0, 0, 0, 72), radius);
+    };
+
     if (style == 1 || style == 2) {
         const bool pill = (style == 2);
         const float barH = c.dp(pill ? 60.0f : 56.0f);
@@ -151,7 +179,11 @@ void App::drawMiniPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
         const float thumbR = pill ? (thumbH * 0.5f) : 0.0f;
         const float thumbZoom = pill ? m_videoSurface->fillZoom(thumbMin, thumbMax) : 1.0f;
         c.rect(thumbMin, thumbMax, IM_COL32_BLACK, thumbR);
-        m_videoSurface->draw(list, thumbMin, thumbMax, thumbZoom, thumbR);
+        if (m_watch.audioOnly) {
+            drawAudioOnlyThumb(thumbMin, thumbMax, thumbR);
+        } else {
+            m_videoSurface->draw(list, thumbMin, thumbMax, thumbZoom, thumbR);
+        }
         if (state == media::PlayerState::Loading || m_player.buffering()) {
             c.spinner({(thumbMin.x + thumbMax.x) * 0.5f, (thumbMin.y + thumbMax.y) * 0.5f},
                       c.dp(20.0f), theme::kTextPrimary, frame.time);
@@ -274,7 +306,11 @@ void App::drawMiniPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
     c.rect({windowMin.x - shadow * 0.5f, windowMin.y},
            {windowMax.x + shadow * 0.5f, windowMax.y + shadow}, kShadowColor, cornerRad);
     c.rect(windowMin, windowMax, IM_COL32_BLACK, cornerRad);
-    m_videoSurface->draw(list, windowMin, windowMax, 1.0f, cornerRad);
+    if (m_watch.audioOnly) {
+        drawAudioOnlyThumb(windowMin, windowMax, cornerRad);
+    } else {
+        m_videoSurface->draw(list, windowMin, windowMax, 1.0f, cornerRad);
+    }
 
     if (duration > 0) {
         const float barTop = windowMax.y - c.dp(kProgressHeight);
