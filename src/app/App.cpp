@@ -2337,7 +2337,8 @@ void App::drawTab(Frame& frame, ImVec2 min, ImVec2 max) {
     Touch& touch = frame.touch;
     const bool wasBlocked = touch.blocked();
     const ImVec2 start = touch.start();
-    const bool onBars = start.y < min.y + bar - topShift || start.y >= contentMax.y + navShift;
+    // The navigation bar stays fixed at contentMax.y (line 2494), so never add navShift here.
+    const bool onBars = start.y < min.y + bar - topShift || start.y >= contentMax.y;
     if (collapsing && (touch.down() || touch.hasTap()) && onBars) {
         touch.setBlocked(true);
     }
