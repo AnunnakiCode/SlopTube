@@ -534,6 +534,8 @@ void App::goBack() {
     }
     if (m_languageDialogOpen) {
         m_languageDialogOpen = false;
+        m_langScrollSeenAt = -1.0;
+        m_langLastOffset = 0.0f;
         return;
     }
     if (m_watch.menu != PlayerMenu::None) {
@@ -3627,7 +3629,7 @@ std::optional<std::size_t> App::drawMenu(Frame& frame, ImVec2 min, ImVec2 max,
 void App::drawLanguageDialog(Frame& frame, ImVec2 min, ImVec2 max) {
     constexpr float kWidth = 304.0f;
     constexpr float kPadding = 22.0f;
-    constexpr int kChoices = 4;
+    constexpr int kChoices = 9;
 
     const Canvas& c = frame.canvas;
     const Canvas medium = c.with(Weight::Medium);
@@ -3657,20 +3659,37 @@ void App::drawLanguageDialog(Frame& frame, ImVec2 min, ImVec2 max) {
 
     c.rect(panelMin, panelMax, theme::kSurfaceRaised, c.dp(4.0f));
 
-    std::string_view dialogTitle = "Idioma de la app";
+    const Language activeLang = languageForChoice(m_settings.language, m_platform.locale().language);
+
+    const std::string_view dialogTitle = tr(Text::LanguageDialogTitle);
+    const std::string_view allHeader = tr(Text::LanguageAll);
+    const std::string_view cancelLabel = tr(Text::Cancel);
     std::string_view currentHeader = "Idioma actual";
-    std::string_view allHeader = "Todos los idiomas";
-    std::string_view cancelLabel = "Cancelar";
-    if (m_settings.language == 1) {
-        dialogTitle = "App language";
+    switch (activeLang) {
+    case Language::English:
         currentHeader = "Current language";
-        allHeader = "All languages";
-        cancelLabel = "Cancel";
-    } else if (m_settings.language == 2) {
-        dialogTitle = "Langue de l'appli";
+        break;
+    case Language::French:
         currentHeader = "Langue actuelle";
-        allHeader = "Toutes les langues";
-        cancelLabel = "Annuler";
+        break;
+    case Language::Spanish:
+        currentHeader = "Idioma actual";
+        break;
+    case Language::Portuguese:
+        currentHeader = "Idioma atual";
+        break;
+    case Language::German:
+        currentHeader = "Aktuelle Sprache";
+        break;
+    case Language::Italian:
+        currentHeader = "Lingua attuale";
+        break;
+    case Language::Indonesian:
+        currentHeader = "Bahasa saat ini";
+        break;
+    case Language::Polish:
+        currentHeader = "Obecny język";
+        break;
     }
 
     // Header title + subtle bottom divider.
@@ -3686,41 +3705,197 @@ void App::drawLanguageDialog(Frame& frame, ImVec2 min, ImVec2 max) {
     m_languageScroller.update(m_touch, listMin, listMax, contentHeight, frame.seconds, dp);
     frame.animating |= m_languageScroller.moving();
 
+    const float curOffset = m_languageScroller.offset();
+    const bool moved = std::abs(curOffset - m_langLastOffset) > 0.5f;
+    m_langLastOffset = curOffset;
+    if (m_languageScroller.moving() || moved) {
+        m_langScrollSeenAt = frame.seconds;
+    }
+
     const auto labelForChoice = [&](int choice) -> std::pair<std::string_view, std::string_view> {
         switch (choice) {
         case 0:
-            if (m_settings.language == 1) {
+            switch (activeLang) {
+            case Language::English:
                 return {"Phone default", "System default"};
-            }
-            if (m_settings.language == 2) {
+            case Language::French:
                 return {"Téléphone", "Par défaut du système"};
+            case Language::Spanish:
+                return {"Teléfono", "Predeterminado del sistema"};
+            case Language::Portuguese:
+                return {"Telefone", "Padrão do sistema"};
+            case Language::German:
+                return {"Telefon", "Systemstandard"};
+            case Language::Italian:
+                return {"Telefono", "Predefinito del sistema"};
+            case Language::Indonesian:
+                return {"Ponsel", "Default sistem"};
+            case Language::Polish:
+                return {"Telefon", "Domyślny systemu"};
             }
-            return {"Teléfono", "Predeterminado del sistema"};
+            break;
         case 1:
-            if (m_settings.language == 1) {
+            switch (activeLang) {
+            case Language::English:
                 return {"English", "English"};
-            }
-            if (m_settings.language == 2) {
+            case Language::French:
                 return {"anglais", "English"};
+            case Language::Spanish:
+                return {"inglés", "English"};
+            case Language::Portuguese:
+                return {"inglês", "English"};
+            case Language::German:
+                return {"Englisch", "English"};
+            case Language::Italian:
+                return {"inglese", "English"};
+            case Language::Indonesian:
+                return {"Inggris", "English"};
+            case Language::Polish:
+                return {"angielski", "English"};
             }
-            return {"inglés", "English"};
+            break;
         case 2:
-            if (m_settings.language == 1) {
+            switch (activeLang) {
+            case Language::English:
                 return {"French", "Français"};
-            }
-            if (m_settings.language == 2) {
+            case Language::French:
                 return {"français", "Français"};
+            case Language::Spanish:
+                return {"francés", "Français"};
+            case Language::Portuguese:
+                return {"francês", "Français"};
+            case Language::German:
+                return {"Französisch", "Français"};
+            case Language::Italian:
+                return {"francese", "Français"};
+            case Language::Indonesian:
+                return {"Prancis", "Français"};
+            case Language::Polish:
+                return {"francuski", "Français"};
             }
-            return {"francés", "Français"};
-        default:
-            if (m_settings.language == 1) {
+            break;
+        case 3:
+            switch (activeLang) {
+            case Language::English:
                 return {"Spanish", "Español"};
-            }
-            if (m_settings.language == 2) {
+            case Language::French:
                 return {"espagnol", "Español"};
+            case Language::Spanish:
+                return {"español", "Español"};
+            case Language::Portuguese:
+                return {"espanhol", "Español"};
+            case Language::German:
+                return {"Spanisch", "Español"};
+            case Language::Italian:
+                return {"spagnolo", "Español"};
+            case Language::Indonesian:
+                return {"Spanyol", "Español"};
+            case Language::Polish:
+                return {"hiszpański", "Español"};
             }
-            return {"español", "Español"};
+            break;
+        case 4:
+            switch (activeLang) {
+            case Language::English:
+                return {"Portuguese", "Português"};
+            case Language::French:
+                return {"portugais", "Português"};
+            case Language::Spanish:
+                return {"portugués", "Português"};
+            case Language::Portuguese:
+                return {"português", "Português"};
+            case Language::German:
+                return {"Portugiesisch", "Português"};
+            case Language::Italian:
+                return {"portoghese", "Português"};
+            case Language::Indonesian:
+                return {"Portugis", "Português"};
+            case Language::Polish:
+                return {"portugalski", "Português"};
+            }
+            break;
+        case 5:
+            switch (activeLang) {
+            case Language::English:
+                return {"German", "Deutsch"};
+            case Language::French:
+                return {"allemand", "Deutsch"};
+            case Language::Spanish:
+                return {"alemán", "Deutsch"};
+            case Language::Portuguese:
+                return {"alemão", "Deutsch"};
+            case Language::German:
+                return {"Deutsch", "Deutsch"};
+            case Language::Italian:
+                return {"tedesco", "Deutsch"};
+            case Language::Indonesian:
+                return {"Jerman", "Deutsch"};
+            case Language::Polish:
+                return {"niemiecki", "Deutsch"};
+            }
+            break;
+        case 6:
+            switch (activeLang) {
+            case Language::English:
+                return {"Italian", "Italiano"};
+            case Language::French:
+                return {"italien", "Italiano"};
+            case Language::Spanish:
+                return {"italiano", "Italiano"};
+            case Language::Portuguese:
+                return {"italiano", "Italiano"};
+            case Language::German:
+                return {"Italienisch", "Italiano"};
+            case Language::Italian:
+                return {"italiano", "Italiano"};
+            case Language::Indonesian:
+                return {"Italia", "Italiano"};
+            case Language::Polish:
+                return {"włoski", "Italiano"};
+            }
+            break;
+        case 7:
+            switch (activeLang) {
+            case Language::English:
+                return {"Indonesian", "Bahasa Indonesia"};
+            case Language::French:
+                return {"indonésien", "Bahasa Indonesia"};
+            case Language::Spanish:
+                return {"indonesio", "Bahasa Indonesia"};
+            case Language::Portuguese:
+                return {"indonésio", "Bahasa Indonesia"};
+            case Language::German:
+                return {"Indonesisch", "Bahasa Indonesia"};
+            case Language::Italian:
+                return {"indonesiano", "Bahasa Indonesia"};
+            case Language::Indonesian:
+                return {"Indonesia", "Bahasa Indonesia"};
+            case Language::Polish:
+                return {"indonezyjski", "Bahasa Indonesia"};
+            }
+            break;
+        default:
+            switch (activeLang) {
+            case Language::English:
+                return {"Polish", "Polski"};
+            case Language::French:
+                return {"polonais", "Polski"};
+            case Language::Spanish:
+                return {"polaco", "Polski"};
+            case Language::Portuguese:
+                return {"polonês", "Polski"};
+            case Language::German:
+                return {"Polnisch", "Polski"};
+            case Language::Italian:
+                return {"polacco", "Polski"};
+            case Language::Indonesian:
+                return {"Polandia", "Polski"};
+            case Language::Polish:
+                return {"polski", "Polski"};
+            }
+            break;
         }
+        return {"English", "English"};
     };
 
     const float radius = c.dp(9.0f);
@@ -3732,7 +3907,7 @@ void App::drawLanguageDialog(Frame& frame, ImVec2 min, ImVec2 max) {
 
     list->PushClipRect(listMin, listMax, true);
 
-    float y = listMin.y - m_languageScroller.offset();
+    float y = listMin.y - curOffset;
 
     const auto drawSectionTitle = [&](std::string_view heading) {
         if (y + sectionH >= listMin.y && y <= listMax.y) {
@@ -3773,6 +3948,8 @@ void App::drawLanguageDialog(Frame& frame, ImVec2 min, ImVec2 max) {
             m_languagePending = choice;
             m_languageDialogOpen = false;
             m_languageConfirmOpen = false;
+            m_langScrollSeenAt = -1.0;
+            m_langLastOffset = 0.0f;
             later([this, choice] {
                 setLanguage(languageForChoice(choice, m_platform.locale().language));
                 applySettings();
@@ -3790,17 +3967,36 @@ void App::drawLanguageDialog(Frame& frame, ImVec2 min, ImVec2 max) {
         drawLanguageItem(i, false);
     }
 
-    // Subtle right-edge scrollbar when content overflows the modal height.
+    // Thin right-edge scrollbar shown only while scrolling, fading out smoothly when stopped.
     const float viewH = listMax.y - listMin.y;
-    if (contentHeight > viewH + 1.0f) {
-        const float thumbH = std::max(c.dp(24.0f), viewH * (viewH / contentHeight));
-        const float maxOff = std::max(1.0f, contentHeight - viewH);
-        const float frac = std::clamp(m_languageScroller.offset() / maxOff, 0.0f, 1.0f);
-        const float thumbY = listMin.y + (viewH - thumbH) * frac;
-        const float barW = c.dp(3.0f);
-        list->AddRectFilled({panelMax.x - barW - c.dp(4.0f), thumbY},
-                            {panelMax.x - c.dp(4.0f), thumbY + thumbH}, theme::kTextSecondary,
-                            barW * 0.5f);
+    if (contentHeight > viewH + 1.0f && m_langScrollSeenAt >= 0.0) {
+        constexpr float kHoldSeconds = 0.35f;
+        constexpr float kFadeSeconds = 0.45f;
+        float barAlpha = 0.0f;
+        const float age = static_cast<float>(frame.seconds - m_langScrollSeenAt);
+        if (m_languageScroller.moving() || moved) {
+            barAlpha = 1.0f;
+        } else if (age < kHoldSeconds) {
+            barAlpha = 1.0f;
+            frame.animating = true;
+        } else if (age < kHoldSeconds + kFadeSeconds) {
+            barAlpha = 1.0f - (age - kHoldSeconds) / kFadeSeconds;
+            frame.animating = true;
+        }
+        if (barAlpha > 0.01f) {
+            const float thumbH = std::max(c.dp(24.0f), viewH * (viewH / contentHeight));
+            const float maxOff = std::max(1.0f, contentHeight - viewH);
+            const float frac = std::clamp(curOffset / maxOff, 0.0f, 1.0f);
+            const float thumbY = listMin.y + (viewH - thumbH) * frac;
+            const float barW = c.dp(3.0f);
+            const ImU32 baseCol = theme::kTextSecondary;
+            const unsigned int baseA = (baseCol >> IM_COL32_A_SHIFT) & 0xFFu;
+            const unsigned int scaledA = static_cast<unsigned int>(static_cast<float>(baseA) * barAlpha);
+            const ImU32 barCol = (baseCol & ~(0xFFu << IM_COL32_A_SHIFT)) | (scaledA << IM_COL32_A_SHIFT);
+            list->AddRectFilled({panelMax.x - barW - c.dp(4.0f), thumbY},
+                                {panelMax.x - c.dp(4.0f), thumbY + thumbH}, barCol,
+                                barW * 0.5f);
+        }
     }
 
     list->PopClipRect();
@@ -3820,6 +4016,8 @@ void App::drawLanguageDialog(Frame& frame, ImVec2 min, ImVec2 max) {
     if (m_touch.tapped(cancelMin, cancelMax)) {
         m_languageDialogOpen = false;
         m_languageConfirmOpen = false;
+        m_langScrollSeenAt = -1.0;
+        m_langLastOffset = 0.0f;
     }
 }
 

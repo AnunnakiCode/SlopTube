@@ -786,6 +786,8 @@ private:
     bool m_languageConfirmOpen = false;
     int m_languagePending = 0;
     Scroller m_languageScroller;
+    double m_langScrollSeenAt = -1.0;
+    float m_langLastOffset = 0.0f;
 
     // Appearance picker: selection is applied only after confirmation.
     bool m_appearanceDialogOpen = false;

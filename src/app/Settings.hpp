@@ -9,8 +9,9 @@ namespace sloptube::app {
 // How much bigger the whole interface is drawn for each Settings::interfaceSize.
 inline constexpr std::array<float, 3> kInterfaceScales{1.0f, 1.15f, 1.3f};
 inline constexpr int kInterfaceSizes = static_cast<int>(kInterfaceScales.size());
-// Settings::language: 0 follows the phone, then English, French and Spanish.
-inline constexpr int kLanguageChoices = 4;
+// Settings::language: 0 follows the phone, then English, French, Spanish, Portuguese, German,
+// Italian, Indonesian and Polish.
+inline constexpr int kLanguageChoices = 9;
 // Settings::appearance: 0 follows the phone, 1 light, 2 dark, 3 AMOLED.
 inline constexpr int kAppearanceChoices = 4;
 inline constexpr int kAccentChoices = 7;
@@ -32,7 +33,7 @@ struct Settings {
     bool checkUpdates = true;        // Release builds look for a newer release at launch.
     // Text and buttons: 0 normal, 1 large, 2 extra large (kInterfaceScales).
     int interfaceSize = 0;
-    // Language: 0 follows the phone, 1 English, 2 French, 3 Spanish.
+    // Language: 0 phone, 1 en, 2 fr, 3 es, 4 pt, 5 de, 6 it, 7 id, 8 pl.
     int language = 0;
     // Appearance: 0 follows the phone, 1 light, 2 dark, 3 AMOLED.
     int appearance = 0;
