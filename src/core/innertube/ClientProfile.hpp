@@ -14,6 +14,7 @@ enum class ClientKind : std::uint8_t {
     Mweb,
     VisionOs,
     AndroidVr,
+    IosProducer,
 };
 
 // Identity an InnerTube request presents to the server.

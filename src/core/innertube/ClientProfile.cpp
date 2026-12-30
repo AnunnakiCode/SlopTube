@@ -96,12 +96,26 @@ constexpr std::array kProfiles{
         .androidSdkVersion = 32,
         .acceptsOAuth = false,
     },
+    ClientProfile{
+        .kind = ClientKind::IosProducer,
+        .name = "IOS_PRODUCER",
+        .id = 92,
+        .version = "0.147.945",
+        .userAgentFormat =
+            "com.google.ios.youtubeproducer/{version} ({model}; U; CPU iOS 18_3_2 like Mac OS X;)",
+        .deviceMake = "Apple",
+        .deviceModel = "iPhone16,2",
+        .osName = "iPhone",
+        .osVersion = "18.3.2.22D82",
+        .androidSdkVersion = 0,
+        .acceptsOAuth = false,
+    },
 };
 
 // Without a PO token, TV refuses playback and the ANDROID, ANDROID_VR and IOS adaptive streams
 // (direct URLs and SABR alike) stop after the first minute of media. VISIONOS serves complete
 // adaptive streams but needs visitorData, so ANDROID's progressive 360p stream backs it up.
-constexpr std::array kPlayerOrder{ClientKind::VisionOs, ClientKind::Android, ClientKind::AndroidVr, ClientKind::Ios};
+constexpr std::array kPlayerOrder{ClientKind::VisionOs, ClientKind::IosProducer, ClientKind::Android, ClientKind::AndroidVr, ClientKind::Ios};
 
 std::string expandUserAgent(const ClientProfile& profile) {
     const std::array<std::pair<std::string_view, std::string_view>, 3> tokens{{
