@@ -534,7 +534,7 @@ void App::goBack() {
     }
     if (m_languageDialogOpen) {
         m_languageDialogOpen = false;
-        m_langScrollSeenAt = -1.0;
+        m_langScrollIdle = 99.0f;
         m_langLastOffset = 0.0f;
         return;
     }
@@ -3709,7 +3709,9 @@ void App::drawLanguageDialog(Frame& frame, ImVec2 min, ImVec2 max) {
     const bool moved = std::abs(curOffset - m_langLastOffset) > 0.5f;
     m_langLastOffset = curOffset;
     if (m_languageScroller.moving() || moved) {
-        m_langScrollSeenAt = frame.seconds;
+        m_langScrollIdle = 0.0f;
+    } else if (m_langScrollIdle < 10.0f) {
+        m_langScrollIdle += std::max(0.0f, frame.seconds);
     }
 
     const auto labelForChoice = [&](int choice) -> std::pair<std::string_view, std::string_view> {
@@ -3857,21 +3859,21 @@ void App::drawLanguageDialog(Frame& frame, ImVec2 min, ImVec2 max) {
         case 7:
             switch (activeLang) {
             case Language::English:
-                return {"Indonesian", "Bahasa Indonesia"};
+                return {"Indonesian", "Indonesia"};
             case Language::French:
-                return {"indonésien", "Bahasa Indonesia"};
+                return {"indonésien", "Indonesia"};
             case Language::Spanish:
-                return {"indonesio", "Bahasa Indonesia"};
+                return {"indonesio", "Indonesia"};
             case Language::Portuguese:
-                return {"indonésio", "Bahasa Indonesia"};
+                return {"indonésio", "Indonesia"};
             case Language::German:
-                return {"Indonesisch", "Bahasa Indonesia"};
+                return {"Indonesisch", "Indonesia"};
             case Language::Italian:
-                return {"indonesiano", "Bahasa Indonesia"};
+                return {"indonesiano", "Indonesia"};
             case Language::Indonesian:
-                return {"Indonesia", "Bahasa Indonesia"};
+                return {"Indonesia", "Indonesia"};
             case Language::Polish:
-                return {"indonezyjski", "Bahasa Indonesia"};
+                return {"indonezyjski", "Indonesia"};
             }
             break;
         default:
@@ -3948,7 +3950,7 @@ void App::drawLanguageDialog(Frame& frame, ImVec2 min, ImVec2 max) {
             m_languagePending = choice;
             m_languageDialogOpen = false;
             m_languageConfirmOpen = false;
-            m_langScrollSeenAt = -1.0;
+            m_langScrollIdle = 99.0f;
             m_langLastOffset = 0.0f;
             later([this, choice] {
                 setLanguage(languageForChoice(choice, m_platform.locale().language));
@@ -3969,29 +3971,26 @@ void App::drawLanguageDialog(Frame& frame, ImVec2 min, ImVec2 max) {
 
     // Thin right-edge scrollbar shown only while scrolling, fading out smoothly when stopped.
     const float viewH = listMax.y - listMin.y;
-    if (contentHeight > viewH + 1.0f && m_langScrollSeenAt >= 0.0) {
-        constexpr float kHoldSeconds = 0.35f;
-        constexpr float kFadeSeconds = 0.45f;
+    if (contentHeight > viewH + 1.0f) {
+        constexpr float kHoldSeconds = 2.50f;
+        constexpr float kFadeSeconds = 0.50f;
         float barAlpha = 0.0f;
-        const float age = static_cast<float>(frame.seconds - m_langScrollSeenAt);
-        if (m_languageScroller.moving() || moved) {
-            barAlpha = 1.0f;
-        } else if (age < kHoldSeconds) {
+        if (m_langScrollIdle < kHoldSeconds) {
             barAlpha = 1.0f;
             frame.animating = true;
-        } else if (age < kHoldSeconds + kFadeSeconds) {
-            barAlpha = 1.0f - (age - kHoldSeconds) / kFadeSeconds;
+        } else if (m_langScrollIdle < kHoldSeconds + kFadeSeconds) {
+            barAlpha = 1.0f - (m_langScrollIdle - kHoldSeconds) / kFadeSeconds;
             frame.animating = true;
         }
         if (barAlpha > 0.01f) {
-            const float thumbH = std::max(c.dp(24.0f), viewH * (viewH / contentHeight));
+            const float thumbH = std::clamp(viewH * (viewH / contentHeight), c.dp(36.0f), c.dp(72.0f));
             const float maxOff = std::max(1.0f, contentHeight - viewH);
             const float frac = std::clamp(curOffset / maxOff, 0.0f, 1.0f);
             const float thumbY = listMin.y + (viewH - thumbH) * frac;
             const float barW = c.dp(3.0f);
             const ImU32 baseCol = theme::kTextSecondary;
             const unsigned int baseA = (baseCol >> IM_COL32_A_SHIFT) & 0xFFu;
-            const unsigned int scaledA = static_cast<unsigned int>(static_cast<float>(baseA) * barAlpha);
+            const unsigned int scaledA = static_cast<unsigned int>(static_cast<float>(baseA) * barAlpha * 0.65f);
             const ImU32 barCol = (baseCol & ~(0xFFu << IM_COL32_A_SHIFT)) | (scaledA << IM_COL32_A_SHIFT);
             list->AddRectFilled({panelMax.x - barW - c.dp(4.0f), thumbY},
                                 {panelMax.x - c.dp(4.0f), thumbY + thumbH}, barCol,
@@ -4016,7 +4015,7 @@ void App::drawLanguageDialog(Frame& frame, ImVec2 min, ImVec2 max) {
     if (m_touch.tapped(cancelMin, cancelMax)) {
         m_languageDialogOpen = false;
         m_languageConfirmOpen = false;
-        m_langScrollSeenAt = -1.0;
+        m_langScrollIdle = 99.0f;
         m_langLastOffset = 0.0f;
     }
 }
