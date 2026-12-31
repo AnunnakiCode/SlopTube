@@ -533,7 +533,7 @@ void SabrSource::fetchLoop() {
             }
             backoffMs = std::min<std::int64_t>(parsed.backoffMs, 5000);
             if (added == 0 && backoffMs == 0 && !m_ended && parsed.redirectUrl.empty()) {
-                backoffMs = 300;
+                backoffMs = 150;
             }
         }
         if (!m_format.isAudio) {
