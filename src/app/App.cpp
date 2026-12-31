@@ -2291,7 +2291,7 @@ void App::drawFeed(Frame& frame, std::shared_ptr<Feed> feed, ItemStyle style, Im
             m_previewCandidateId != m_previewFetchingId &&
             m_previewCandidateId != m_previewFailedId) {
             if (!feed->scroller.moving() &&
-                (frame.now - m_previewCandidateAt) >= std::chrono::milliseconds(450)) {
+                (frame.now - m_previewCandidateAt) >= std::chrono::milliseconds(150)) {
                 m_previewFetchingId = m_previewCandidateId;
                 m_tasks.run([this, id = m_previewCandidateId] {
                     auto res = m_api.player(id);
