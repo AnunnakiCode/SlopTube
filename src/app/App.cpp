@@ -254,6 +254,10 @@ App::App(android_app* native)
     m_player.setStableVolume(m_settings.stableVolume);
     m_previewPlayer.setStableVolume(m_settings.stableVolume);
     m_previewPlayer.setPoTokenRefresher(sabrPotRefresher);
+    // Pre-warm PoTokenMinter WebView in the background so the first video skips cold start.
+    std::thread([] {
+        (void)mintPoToken("", "");
+    }).detach();
     m_api.setJsCipherDecoder([](std::string_view playerUrl, std::string_view playerJs,
                                 std::string_view paramType, std::string_view value) {
         return decodePlayerParam(playerUrl, playerJs, paramType, value);
