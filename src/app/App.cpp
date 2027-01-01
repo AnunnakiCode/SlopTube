@@ -3092,59 +3092,67 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
         drawAutoplay(frame, min, max);
     } else if (m_watch.controlsVisible && !hideControls) {
         c.rect(min, max, theme::kScrim);
-        // Lightweight smoked-obsidian glass squircle with silver/ice specular rim.
+        // Clean smoked-obsidian glass squircle (no horizontal seam, tight soft shadow).
         const auto drawGlassSquircle = [&](ImVec2 pos, float sizeDp, float roundDp, bool hero) {
             const float half = c.dp(sizeDp) * 0.5f;
             const float round = c.dp(roundDp);
             const ImVec2 bMin{pos.x - half, pos.y - half};
             const ImVec2 bMax{pos.x + half, pos.y + half};
-            // Soft diffused outer lift.
-            for (int s = 3; s >= 1; --s) {
-                const float pad = c.dp(static_cast<float>(s) * (hero ? 2.2f : 1.5f));
-                const int a = hero ? (10 + (4 - s) * 8) : (6 + (4 - s) * 5);
-                list->AddRectFilled({bMin.x - pad, bMin.y - pad + c.dp(1.0f)},
-                                    {bMax.x + pad, bMax.y + pad + c.dp(1.5f)},
-                                    IM_COL32(0, 0, 0, a), round + pad);
-            }
-            // Translucent smoked obsidian fill.
+            // Tight soft shadow behind the squircle.
+            const float pad1 = c.dp(hero ? 2.5f : 1.8f);
+            const float pad2 = c.dp(hero ? 5.0f : 3.5f);
+            list->AddRectFilled({bMin.x - pad2, bMin.y - pad2 + c.dp(1.5f)},
+                                {bMax.x + pad2, bMax.y + pad2 + c.dp(2.0f)},
+                                IM_COL32(0, 0, 0, hero ? 26 : 18), round + pad2);
+            list->AddRectFilled({bMin.x - pad1, bMin.y - pad1 + c.dp(1.0f)},
+                                {bMax.x + pad1, bMax.y + pad1 + c.dp(1.5f)},
+                                IM_COL32(0, 0, 0, hero ? 44 : 30), round + pad1);
+            // Smooth dark smoked translucent glass fill.
             list->AddRectFilled(bMin, bMax,
-                                hero ? IM_COL32(28, 31, 38, 165) : IM_COL32(18, 20, 26, 145),
+                                hero ? IM_COL32(34, 38, 46, 190) : IM_COL32(16, 18, 24, 182),
                                 round);
-            // Subtle upper-half glass sheen.
-            const float inset = std::max(1.0f, c.dp(1.0f));
-            list->AddRectFilled({bMin.x + inset, bMin.y + inset},
-                                {bMax.x - inset, pos.y - c.dp(hero ? 1.0f : 0.0f)},
-                                IM_COL32(235, 245, 255, hero ? 28 : 14),
-                                std::max(1.0f, round - inset));
+            // Subtle inner glass tint (full rounded rect, no harsh horizontal seam).
+            const float inset = std::max(1.0f, c.dp(1.4f));
+            list->AddRect(
+                {bMin.x + inset, bMin.y + inset},
+                {bMax.x - inset, bMax.y - inset},
+                IM_COL32(255, 255, 255, hero ? 30 : 18),
+                std::max(1.0f, round - inset), std::max(1.0f, c.dp(1.0f)), 0);
             // Thin silver/ice specular rim border.
             list->AddRect(bMin, bMax,
-                          hero ? IM_COL32(226, 239, 255, 165) : IM_COL32(215, 232, 255, 105),
-                          round, std::max(1.0f, c.dp(hero ? 1.25f : 1.0f)), 0);
+                          hero ? IM_COL32(230, 240, 255, 195) : IM_COL32(215, 230, 255, 125),
+                          round, std::max(1.0f, c.dp(hero ? 1.3f : 1.0f)), 0);
         };
         const auto drawHollowDoubleChevron = [&](ImVec2 pos, float dir, ImU32 col) {
-            const float stroke = std::max(1.0f, c.dp(1.6f));
-            const float h = c.dp(6.5f);
-            const float w = c.dp(6.8f);
-            for (const float shift : {-c.dp(3.4f), c.dp(3.4f)}) {
-                const float tipX = pos.x + dir * (w * 0.5f) + shift;
-                const float baseX = pos.x - dir * (w * 0.5f) + shift;
+            const float stroke = std::max(1.0f, c.dp(1.65f));
+            const float h = c.dp(5.8f);
+            const float triW = c.dp(6.4f);
+            const float gap = c.dp(0.8f);
+            // Two crisp side-by-side hollow triangles (no overlap).
+            const float firstBaseX = pos.x - dir * (triW + gap * 0.5f);
+            const float firstTipX = firstBaseX + dir * triW;
+            const float secondBaseX = firstTipX + dir * gap;
+            const float secondTipX = secondBaseX + dir * triW;
+            const auto drawTri = [&](float baseX, float tipX) {
                 const ImVec2 p0{baseX, pos.y - h};
                 const ImVec2 p1{tipX, pos.y};
                 const ImVec2 p2{baseX, pos.y + h};
                 list->AddLine(p0, p1, col, stroke);
                 list->AddLine(p1, p2, col, stroke);
                 list->AddLine(p2, p0, col, stroke);
-            }
+            };
+            drawTri(firstBaseX, firstTipX);
+            drawTri(secondBaseX, secondTipX);
         };
         if (!loading) {
-            const float heroSize = 60.0f;
+            const float heroSize = 58.0f;
             const float heroHalf = c.dp(heroSize) * 0.5f;
-            drawGlassSquircle(center, heroSize, 18.0f, true);
+            drawGlassSquircle(center, heroSize, 17.0f, true);
             if (playing) {
-                // Rounded plump pill-shaped pause bars.
+                // Rounded plump pill-shaped white pause bars.
                 const float barW = c.dp(6.5f);
                 const float barH = c.dp(22.0f);
-                const float gap = c.dp(4.0f);
+                const float gap = c.dp(3.6f);
                 list->AddRectFilled({center.x - gap - barW, center.y - barH * 0.5f},
                                     {center.x - gap, center.y + barH * 0.5f},
                                     theme::kTextPrimary, barW * 0.5f);
@@ -3172,8 +3180,8 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
         const auto skipButton = [&](float direction, bool enabled) {
             const ImVec2 position{center.x + direction * c.dp(kSkipOffset), center.y};
             const float half = c.dp(21.0f);
-            drawGlassSquircle(position, 42.0f, 13.0f, false);
-            const ImU32 col = enabled ? theme::kTextPrimary : kDisabledControl;
+            drawGlassSquircle(position, 42.0f, 12.0f, false);
+            const ImU32 col = enabled ? theme::kTextPrimary : IM_COL32(255, 255, 255, 165);
             drawHollowDoubleChevron(position, direction, col);
             if (!enabled) {
                 return false;
@@ -3204,7 +3212,6 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
         const ImVec2 thumbCenter{seeking ? toX(m_watch.seek->targetMs) : toX(playedMs),
                                  barY + c.dp(theme::kProgressHeight) * 0.5f};
         const float thumbR = c.dp(seeking ? theme::kScrubHandle : theme::kProgressHandle);
-        // Subtle glowing halo behind the progress handle.
         const ImU32 accentGlow = (theme::kAccent & 0x00ffffffu) | (0x48u << 24);
         list->AddCircleFilled(thumbCenter, thumbR + c.dp(4.0f), accentGlow);
         list->AddCircleFilled(thumbCenter, thumbR, theme::kAccent);
@@ -3220,7 +3227,7 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
         const float left = min.x + (m_fullscreen ? m_insets.left : 0);
         const float right = max.x - (m_fullscreen ? m_insets.right : 0);
         float timeX = left + c.dp(theme::kGutter);
-        const float pillH = c.dp(24.0f);
+        const float pillH = c.dp(23.0f);
         const float pillPadX = c.dp(10.0f);
         const float pillCenterY = barY - c.dp(18.0f);
         const float lineH = c.lineHeight(theme::kCaptionSize);
@@ -3248,10 +3255,10 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
         const ImVec2 pillMax{timeX + pillPadX * 2.0f + dotSpace + textW, pillCenterY + pillH * 0.5f};
         const float pillRound = pillH * 0.5f;
         list->AddRectFilled({pillMin.x - c.dp(1.5f), pillMin.y - c.dp(0.5f)},
-                            {pillMax.x + c.dp(1.5f), pillMax.y + c.dp(2.0f)},
-                            IM_COL32(0, 0, 0, 32), pillRound + c.dp(1.5f));
-        list->AddRectFilled(pillMin, pillMax, IM_COL32(18, 20, 26, 155), pillRound);
-        list->AddRect(pillMin, pillMax, IM_COL32(220, 236, 255, 115),
+                            {pillMax.x + c.dp(1.5f), pillMax.y + c.dp(1.5f)},
+                            IM_COL32(0, 0, 0, 28), pillRound + c.dp(1.5f));
+        list->AddRectFilled(pillMin, pillMax, IM_COL32(16, 18, 24, 182), pillRound);
+        list->AddRect(pillMin, pillMax, IM_COL32(220, 236, 255, 125),
                       pillRound, std::max(1.0f, c.dp(1.0f)), 0);
         if (live) {
             list->AddCircleFilled({pillMin.x + pillPadX + c.dp(kLiveDot) * 0.5f, pillCenterY},
@@ -3267,21 +3274,17 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
         c.line({pillMin.x + pillPadX + dotSpace, textY}, textW + c.dp(2.0f),
                theme::kCaptionSize, theme::kTextPrimary, time);
 
-        // Helper for top-right dark smoked-glass squircles.
+        // Compact top-right dark smoked-glass squircles (no horizontal seam).
         const auto drawTopSquircle = [&](ImVec2 pos) {
-            const float sizeDp = 36.0f;
-            const float half = c.dp(sizeDp) * 0.5f;
-            const float round = c.dp(11.0f);
+            const float half = c.dp(17.0f);
+            const float round = c.dp(10.0f);
             const ImVec2 bMin{pos.x - half, pos.y - half};
             const ImVec2 bMax{pos.x + half, pos.y + half};
-            list->AddRectFilled({bMin.x - c.dp(2.0f), bMin.y - c.dp(1.0f)},
-                                {bMax.x + c.dp(2.0f), bMax.y + c.dp(2.5f)},
-                                IM_COL32(0, 0, 0, 30), round + c.dp(2.0f));
-            list->AddRectFilled(bMin, bMax, IM_COL32(18, 20, 26, 145), round);
-            list->AddRectFilled({bMin.x + 1.0f, bMin.y + 1.0f},
-                                {bMax.x - 1.0f, pos.y},
-                                IM_COL32(235, 245, 255, 14), std::max(1.0f, round - 1.0f));
-            list->AddRect(bMin, bMax, IM_COL32(215, 232, 255, 105),
+            list->AddRectFilled({bMin.x - c.dp(1.5f), bMin.y - c.dp(0.5f)},
+                                {bMax.x + c.dp(1.5f), bMax.y + c.dp(1.5f)},
+                                IM_COL32(0, 0, 0, 26), round + c.dp(1.5f));
+            list->AddRectFilled(bMin, bMax, IM_COL32(16, 18, 24, 182), round);
+            list->AddRect(bMin, bMax, IM_COL32(215, 230, 255, 125),
                           round, std::max(1.0f, c.dp(1.0f)), 0);
         };
         const ImVec2 settingsButton{right - c.dp(kButtonInset), min.y + c.dp(kButtonInset)};
@@ -3289,11 +3292,11 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
         drawTopSquircle(settingsButton);
         // Minimal horizontal sliders/tune icon replacing the gear inside the player overlay.
         {
-            const float stroke = std::max(1.0f, c.dp(1.6f));
-            const float halfW = c.dp(8.5f);
-            const float dy = c.dp(5.5f);
-            const float knobR = c.dp(2.4f);
-            const float kx[3] = {c.dp(-3.5f), c.dp(3.5f), c.dp(-2.0f)};
+            const float stroke = std::max(1.0f, c.dp(1.55f));
+            const float halfW = c.dp(8.0f);
+            const float dy = c.dp(5.2f);
+            const float knobR = c.dp(2.3f);
+            const float kx[3] = {c.dp(-3.2f), c.dp(3.2f), c.dp(-1.8f)};
             const float ky[3] = {-dy, 0.0f, dy};
             for (int row = 0; row < 3; ++row) {
                 const float y = settingsButton.y + ky[row];
@@ -3316,10 +3319,10 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
                                     min.y + c.dp(kButtonInset)};
         drawTopSquircle(captionsButton);
         if (subtitles.captions().tracks.empty()) {
-            c.icon(Icon::Captions, captionsButton, 20.0f, kDisabledControl);
+            c.icon(Icon::Captions, captionsButton, 19.0f, IM_COL32(255, 255, 255, 165));
         } else {
             c.icon(subtitles.selection() ? Icon::CaptionsOn : Icon::Captions,
-                   captionsButton, 20.0f, theme::kTextPrimary);
+                   captionsButton, 19.0f, theme::kTextPrimary);
             if (m_touch.tapped({captionsButton.x - topHit, captionsButton.y - topHit},
                                {captionsButton.x + topHit, captionsButton.y + topHit})) {
                 m_watch.menu = PlayerMenu::Subtitles;
@@ -3329,23 +3332,23 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
         // Bare diagonal-expand / shrink arrows for fullscreen at bottom-right.
         const ImVec2 fsButton{right - c.dp(kButtonInset), barY - c.dp(18)};
         {
-            const float stroke = std::max(1.0f, c.dp(1.9f));
-            const float arm = c.dp(4.8f);
-            const float ext = c.dp(7.5f);
+            const float stroke = std::max(1.0f, c.dp(1.85f));
+            const float arm = c.dp(4.6f);
+            const float ext = c.dp(7.2f);
             const ImVec2 tr{fsButton.x + ext, fsButton.y - ext};
             const ImVec2 bl{fsButton.x - ext, fsButton.y + ext};
             if (!m_fullscreen) {
-                list->AddLine({fsButton.x + c.dp(1.8f), fsButton.y - c.dp(1.8f)}, tr,
+                list->AddLine({fsButton.x + c.dp(2.0f), fsButton.y - c.dp(2.0f)}, tr,
                               theme::kTextPrimary, stroke);
                 list->AddLine(tr, {tr.x - arm, tr.y}, theme::kTextPrimary, stroke);
                 list->AddLine(tr, {tr.x, tr.y + arm}, theme::kTextPrimary, stroke);
-                list->AddLine({fsButton.x - c.dp(1.8f), fsButton.y + c.dp(1.8f)}, bl,
+                list->AddLine({fsButton.x - c.dp(2.0f), fsButton.y + c.dp(2.0f)}, bl,
                               theme::kTextPrimary, stroke);
                 list->AddLine(bl, {bl.x + arm, bl.y}, theme::kTextPrimary, stroke);
                 list->AddLine(bl, {bl.x, bl.y - arm}, theme::kTextPrimary, stroke);
             } else {
-                const ImVec2 inTr{fsButton.x + c.dp(1.8f), fsButton.y - c.dp(1.8f)};
-                const ImVec2 inBl{fsButton.x - c.dp(1.8f), fsButton.y + c.dp(1.8f)};
+                const ImVec2 inTr{fsButton.x + c.dp(2.0f), fsButton.y - c.dp(2.0f)};
+                const ImVec2 inBl{fsButton.x - c.dp(2.0f), fsButton.y + c.dp(2.0f)};
                 list->AddLine(tr, inTr, theme::kTextPrimary, stroke);
                 list->AddLine(inTr, {inTr.x + arm, inTr.y}, theme::kTextPrimary, stroke);
                 list->AddLine(inTr, {inTr.x, inTr.y - arm}, theme::kTextPrimary, stroke);
