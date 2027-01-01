@@ -37,8 +37,8 @@ constexpr auto kIdleWait = 4ms;
 constexpr auto kPausedWait = 15ms;
 constexpr std::int32_t kReaderMaxImages = 4; // Codec working set plus one held by the UI.
 constexpr double kAudioBufferSeconds = 1.5;
-// The hardware decoders of the target phones top out at 1080p60.
-constexpr int kMaxDecodableLines = 1080;
+// Allow up to 4K (2160p); higher resolutions rely on device MediaCodec support.
+constexpr int kMaxDecodableLines = 2160;
 // A prepared quality switch further than this from the playback position seeks again.
 constexpr std::int64_t kSwitchResyncUs = 2'000'000;
 
