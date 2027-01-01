@@ -3092,29 +3092,100 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
         drawAutoplay(frame, min, max);
     } else if (m_watch.controlsVisible && !hideControls) {
         c.rect(min, max, theme::kScrim);
-        if (!loading &&
-            iconButton(frame, playing ? Icon::Pause : Icon::Play, center, theme::kTextPrimary)) {
-            m_player.setPaused(playing);
-            if (state == media::PlayerState::Ended) {
-                m_player.seek(0);
-                m_player.setPaused(false);
+        // Lightweight smoked-obsidian glass squircle with silver/ice specular rim.
+        const auto drawGlassSquircle = [&](ImVec2 pos, float sizeDp, float roundDp, bool hero) {
+            const float half = c.dp(sizeDp) * 0.5f;
+            const float round = c.dp(roundDp);
+            const ImVec2 bMin{pos.x - half, pos.y - half};
+            const ImVec2 bMax{pos.x + half, pos.y + half};
+            // Soft diffused outer lift.
+            for (int s = 3; s >= 1; --s) {
+                const float pad = c.dp(static_cast<float>(s) * (hero ? 2.2f : 1.5f));
+                const int a = hero ? (10 + (4 - s) * 8) : (6 + (4 - s) * 5);
+                list->AddRectFilled({bMin.x - pad, bMin.y - pad + c.dp(1.0f)},
+                                    {bMax.x + pad, bMax.y + pad + c.dp(1.5f)},
+                                    IM_COL32(0, 0, 0, a), round + pad);
             }
-            m_watch.controlsShownAt = frame.time;
+            // Translucent smoked obsidian fill.
+            list->AddRectFilled(bMin, bMax,
+                                hero ? IM_COL32(28, 31, 38, 165) : IM_COL32(18, 20, 26, 145),
+                                round);
+            // Subtle upper-half glass sheen.
+            const float inset = std::max(1.0f, c.dp(1.0f));
+            list->AddRectFilled({bMin.x + inset, bMin.y + inset},
+                                {bMax.x - inset, pos.y - c.dp(hero ? 1.0f : 0.0f)},
+                                IM_COL32(235, 245, 255, hero ? 28 : 14),
+                                std::max(1.0f, round - inset));
+            // Thin silver/ice specular rim border.
+            list->AddRect(bMin, bMax,
+                          hero ? IM_COL32(226, 239, 255, 165) : IM_COL32(215, 232, 255, 105),
+                          round, std::max(1.0f, c.dp(hero ? 1.25f : 1.0f)), 0);
+        };
+        const auto drawHollowDoubleChevron = [&](ImVec2 pos, float dir, ImU32 col) {
+            const float stroke = std::max(1.0f, c.dp(1.6f));
+            const float h = c.dp(6.5f);
+            const float w = c.dp(6.8f);
+            for (const float shift : {-c.dp(3.4f), c.dp(3.4f)}) {
+                const float tipX = pos.x + dir * (w * 0.5f) + shift;
+                const float baseX = pos.x - dir * (w * 0.5f) + shift;
+                const ImVec2 p0{baseX, pos.y - h};
+                const ImVec2 p1{tipX, pos.y};
+                const ImVec2 p2{baseX, pos.y + h};
+                list->AddLine(p0, p1, col, stroke);
+                list->AddLine(p1, p2, col, stroke);
+                list->AddLine(p2, p0, col, stroke);
+            }
+        };
+        if (!loading) {
+            const float heroSize = 60.0f;
+            const float heroHalf = c.dp(heroSize) * 0.5f;
+            drawGlassSquircle(center, heroSize, 18.0f, true);
+            if (playing) {
+                // Rounded plump pill-shaped pause bars.
+                const float barW = c.dp(6.5f);
+                const float barH = c.dp(22.0f);
+                const float gap = c.dp(4.0f);
+                list->AddRectFilled({center.x - gap - barW, center.y - barH * 0.5f},
+                                    {center.x - gap, center.y + barH * 0.5f},
+                                    theme::kTextPrimary, barW * 0.5f);
+                list->AddRectFilled({center.x + gap, center.y - barH * 0.5f},
+                                    {center.x + gap + barW, center.y + barH * 0.5f},
+                                    theme::kTextPrimary, barW * 0.5f);
+            } else {
+                const float ox = c.dp(2.0f);
+                list->AddTriangleFilled({center.x - c.dp(8.0f) + ox, center.y - c.dp(10.5f)},
+                                        {center.x - c.dp(8.0f) + ox, center.y + c.dp(10.5f)},
+                                        {center.x + c.dp(10.0f) + ox, center.y},
+                                        theme::kTextPrimary);
+            }
+            if (m_touch.tapped({center.x - heroHalf, center.y - heroHalf},
+                               {center.x + heroHalf, center.y + heroHalf})) {
+                m_player.setPaused(playing);
+                if (state == media::PlayerState::Ended) {
+                    m_player.seek(0);
+                    m_player.setPaused(false);
+                }
+                m_watch.controlsShownAt = frame.time;
+            }
         }
-        // Previous and next flank play/pause, greyed out when there is nowhere to go.
-        const auto skipButton = [&](Icon icon, float direction, bool enabled) {
+        // Previous and next flank play/pause in matching dark smoked-glass squircles.
+        const auto skipButton = [&](float direction, bool enabled) {
             const ImVec2 position{center.x + direction * c.dp(kSkipOffset), center.y};
+            const float half = c.dp(21.0f);
+            drawGlassSquircle(position, 42.0f, 13.0f, false);
+            const ImU32 col = enabled ? theme::kTextPrimary : kDisabledControl;
+            drawHollowDoubleChevron(position, direction, col);
             if (!enabled) {
-                c.icon(icon, position, theme::kIconSize, kDisabledControl);
                 return false;
             }
-            return iconButton(frame, icon, position, theme::kTextPrimary);
+            return m_touch.tapped({position.x - half, position.y - half},
+                                  {position.x + half, position.y + half});
         };
-        if (skipButton(Icon::SkipPrevious, -1, !m_watchHistory.empty())) {
+        if (skipButton(-1.0f, !m_watchHistory.empty())) {
             later([this] { playPrevious(); });
         }
         const auto next = nextVideo();
-        if (skipButton(Icon::SkipNext, 1, next.has_value())) {
+        if (skipButton(1.0f, next.has_value())) {
             later([this, next] { openVideo(next->first, next->second); });
         }
     }
@@ -3130,10 +3201,13 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
                                                   m_player.bufferedUs() / 1000, playedMs, durationMs);
         drawProgressBar(c, min.x, max.x, barY, max.y, toX(playedMs), toX(bufferedMs),
                         chapters, durationMs, seeking ? kSeekingChapterGap : kChapterGap);
-        list->AddCircleFilled({seeking ? toX(m_watch.seek->targetMs) : toX(playedMs),
-                               barY + c.dp(theme::kProgressHeight) * 0.5f},
-                              c.dp(seeking ? theme::kScrubHandle : theme::kProgressHandle),
-                              theme::kAccent);
+        const ImVec2 thumbCenter{seeking ? toX(m_watch.seek->targetMs) : toX(playedMs),
+                                 barY + c.dp(theme::kProgressHeight) * 0.5f};
+        const float thumbR = c.dp(seeking ? theme::kScrubHandle : theme::kProgressHandle);
+        // Subtle glowing halo behind the progress handle.
+        const ImU32 accentGlow = (theme::kAccent & 0x00ffffffu) | (0x48u << 24);
+        list->AddCircleFilled(thumbCenter, thumbR + c.dp(4.0f), accentGlow);
+        list->AddCircleFilled(thumbCenter, thumbR, theme::kAccent);
     } else if (!m_fullscreen && !m_watch.fine && durationMs > 0) {
         // Passive chapter-split progress bar matching YouTube's 2 dp height and softer white tone.
         const float passiveY = max.y - c.dp(2.0f);
@@ -3146,24 +3220,18 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
         const float left = min.x + (m_fullscreen ? m_insets.left : 0);
         const float right = max.x - (m_fullscreen ? m_insets.right : 0);
         float timeX = left + c.dp(theme::kGutter);
+        const float pillH = c.dp(24.0f);
+        const float pillPadX = c.dp(10.0f);
+        const float pillCenterY = barY - c.dp(18.0f);
+        const float lineH = c.lineHeight(theme::kCaptionSize);
+        const float textY = pillCenterY - lineH * 0.5f;
         std::string time;
+        float dotSpace = 0.0f;
         if (live) {
-            // "LIVE" with a dot, red at the edge; behind it, grey with how far behind, and a tap
-            // goes back to live, as in the official app.
-            const float timeY = barY - c.dp(24) + c.lineHeight(theme::kCaptionSize) * 0.5f;
-            list->AddCircleFilled({timeX + c.dp(kLiveDot) * 0.5f, timeY}, c.dp(kLiveDot) * 0.5f,
-                                  live->atEdge ? theme::kAccent : theme::kTextSecondary);
-            const ImVec2 tapMin{left, timeY - c.dp(theme::kChipHeight) * 0.5f};
-            timeX += c.dp(kLiveDot + kLiveDotGap);
+            dotSpace = c.dp(kLiveDot + kLiveDotGap);
             time = tr(Text::Live);
             if (!live->atEdge) {
                 time += "  -" + formatDuration((live->durationMs - live->playedMs) / 1000);
-                const ImVec2 tapMax{timeX + c.measure(theme::kCaptionSize, time).x,
-                                    timeY + c.dp(theme::kChipHeight) * 0.5f};
-                if (m_touch.tapped(tapMin, tapMax)) {
-                    seekLive(live->durationMs);
-                    m_watch.controlsShownAt = frame.time;
-                }
             }
         } else {
             time = formatDuration(playedMs / 1000) + " / " + formatDuration(durationMs / 1000);
@@ -3172,13 +3240,73 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
                 time += chapters[chapterAt(playedMs)].title;
             }
         }
-        // The chapter title runs up to the fullscreen button.
-        c.line({timeX, barY - c.dp(24)}, right - c.dp(kButtonInset * 2) - timeX,
+        // Smoked-glass capsule with thin silver/ice rim behind timestamp / LIVE badge.
+        const float maxPillW = std::max(c.dp(40.0f), right - c.dp(kButtonInset * 2 + 6.0f) - timeX);
+        const float textW = std::min(c.measure(theme::kCaptionSize, time).x,
+                                     std::max(0.0f, maxPillW - pillPadX * 2.0f - dotSpace));
+        const ImVec2 pillMin{timeX, pillCenterY - pillH * 0.5f};
+        const ImVec2 pillMax{timeX + pillPadX * 2.0f + dotSpace + textW, pillCenterY + pillH * 0.5f};
+        const float pillRound = pillH * 0.5f;
+        list->AddRectFilled({pillMin.x - c.dp(1.5f), pillMin.y - c.dp(0.5f)},
+                            {pillMax.x + c.dp(1.5f), pillMax.y + c.dp(2.0f)},
+                            IM_COL32(0, 0, 0, 32), pillRound + c.dp(1.5f));
+        list->AddRectFilled(pillMin, pillMax, IM_COL32(18, 20, 26, 155), pillRound);
+        list->AddRect(pillMin, pillMax, IM_COL32(220, 236, 255, 115),
+                      pillRound, std::max(1.0f, c.dp(1.0f)), 0);
+        if (live) {
+            list->AddCircleFilled({pillMin.x + pillPadX + c.dp(kLiveDot) * 0.5f, pillCenterY},
+                                  c.dp(kLiveDot) * 0.5f,
+                                  live->atEdge ? theme::kAccent : theme::kTextSecondary);
+            if (!live->atEdge &&
+                m_touch.tapped({pillMin.x, pillMin.y - c.dp(8.0f)},
+                               {pillMax.x, pillMax.y + c.dp(8.0f)})) {
+                seekLive(live->durationMs);
+                m_watch.controlsShownAt = frame.time;
+            }
+        }
+        c.line({pillMin.x + pillPadX + dotSpace, textY}, textW + c.dp(2.0f),
                theme::kCaptionSize, theme::kTextPrimary, time);
 
-        if (iconButton(frame, Icon::Settings,
-                       {right - c.dp(kButtonInset), min.y + c.dp(kButtonInset)},
-                       theme::kTextPrimary)) {
+        // Helper for top-right dark smoked-glass squircles.
+        const auto drawTopSquircle = [&](ImVec2 pos) {
+            const float sizeDp = 36.0f;
+            const float half = c.dp(sizeDp) * 0.5f;
+            const float round = c.dp(11.0f);
+            const ImVec2 bMin{pos.x - half, pos.y - half};
+            const ImVec2 bMax{pos.x + half, pos.y + half};
+            list->AddRectFilled({bMin.x - c.dp(2.0f), bMin.y - c.dp(1.0f)},
+                                {bMax.x + c.dp(2.0f), bMax.y + c.dp(2.5f)},
+                                IM_COL32(0, 0, 0, 30), round + c.dp(2.0f));
+            list->AddRectFilled(bMin, bMax, IM_COL32(18, 20, 26, 145), round);
+            list->AddRectFilled({bMin.x + 1.0f, bMin.y + 1.0f},
+                                {bMax.x - 1.0f, pos.y},
+                                IM_COL32(235, 245, 255, 14), std::max(1.0f, round - 1.0f));
+            list->AddRect(bMin, bMax, IM_COL32(215, 232, 255, 105),
+                          round, std::max(1.0f, c.dp(1.0f)), 0);
+        };
+        const ImVec2 settingsButton{right - c.dp(kButtonInset), min.y + c.dp(kButtonInset)};
+        const float topHit = c.dp(22.0f);
+        drawTopSquircle(settingsButton);
+        // Minimal horizontal sliders/tune icon replacing the gear inside the player overlay.
+        {
+            const float stroke = std::max(1.0f, c.dp(1.6f));
+            const float halfW = c.dp(8.5f);
+            const float dy = c.dp(5.5f);
+            const float knobR = c.dp(2.4f);
+            const float kx[3] = {c.dp(-3.5f), c.dp(3.5f), c.dp(-2.0f)};
+            const float ky[3] = {-dy, 0.0f, dy};
+            for (int row = 0; row < 3; ++row) {
+                const float y = settingsButton.y + ky[row];
+                const float x = settingsButton.x + kx[row];
+                list->AddLine({settingsButton.x - halfW, y}, {x - knobR, y},
+                              theme::kTextPrimary, stroke);
+                list->AddLine({x + knobR, y}, {settingsButton.x + halfW, y},
+                              theme::kTextPrimary, stroke);
+                list->AddCircle({x, y}, knobR, theme::kTextPrimary, 16, stroke);
+            }
+        }
+        if (m_touch.tapped({settingsButton.x - topHit, settingsButton.y - topHit},
+                           {settingsButton.x + topHit, settingsButton.y + topHit})) {
             m_watch.menu = PlayerMenu::Settings;
             m_watch.menuScroller.reset();
         }
@@ -3186,15 +3314,48 @@ void App::drawPlayer(Frame& frame, ImVec2 min, ImVec2 max) {
         const auto& subtitles = *m_subtitles;
         const ImVec2 captionsButton{right - c.dp(kButtonInset + kTopButtonSpacing),
                                     min.y + c.dp(kButtonInset)};
+        drawTopSquircle(captionsButton);
         if (subtitles.captions().tracks.empty()) {
-            c.icon(Icon::Captions, captionsButton, theme::kIconSize, kDisabledControl);
-        } else if (iconButton(frame, subtitles.selection() ? Icon::CaptionsOn : Icon::Captions,
-                              captionsButton, theme::kTextPrimary)) {
-            m_watch.menu = PlayerMenu::Subtitles;
-            m_watch.menuScroller.reset();
+            c.icon(Icon::Captions, captionsButton, 20.0f, kDisabledControl);
+        } else {
+            c.icon(subtitles.selection() ? Icon::CaptionsOn : Icon::Captions,
+                   captionsButton, 20.0f, theme::kTextPrimary);
+            if (m_touch.tapped({captionsButton.x - topHit, captionsButton.y - topHit},
+                               {captionsButton.x + topHit, captionsButton.y + topHit})) {
+                m_watch.menu = PlayerMenu::Subtitles;
+                m_watch.menuScroller.reset();
+            }
         }
-        if (iconButton(frame, m_fullscreen ? Icon::FullscreenExit : Icon::Fullscreen,
-                       {right - c.dp(kButtonInset), barY - c.dp(18)}, theme::kTextPrimary)) {
+        // Bare diagonal-expand / shrink arrows for fullscreen at bottom-right.
+        const ImVec2 fsButton{right - c.dp(kButtonInset), barY - c.dp(18)};
+        {
+            const float stroke = std::max(1.0f, c.dp(1.9f));
+            const float arm = c.dp(4.8f);
+            const float ext = c.dp(7.5f);
+            const ImVec2 tr{fsButton.x + ext, fsButton.y - ext};
+            const ImVec2 bl{fsButton.x - ext, fsButton.y + ext};
+            if (!m_fullscreen) {
+                list->AddLine({fsButton.x + c.dp(1.8f), fsButton.y - c.dp(1.8f)}, tr,
+                              theme::kTextPrimary, stroke);
+                list->AddLine(tr, {tr.x - arm, tr.y}, theme::kTextPrimary, stroke);
+                list->AddLine(tr, {tr.x, tr.y + arm}, theme::kTextPrimary, stroke);
+                list->AddLine({fsButton.x - c.dp(1.8f), fsButton.y + c.dp(1.8f)}, bl,
+                              theme::kTextPrimary, stroke);
+                list->AddLine(bl, {bl.x + arm, bl.y}, theme::kTextPrimary, stroke);
+                list->AddLine(bl, {bl.x, bl.y - arm}, theme::kTextPrimary, stroke);
+            } else {
+                const ImVec2 inTr{fsButton.x + c.dp(1.8f), fsButton.y - c.dp(1.8f)};
+                const ImVec2 inBl{fsButton.x - c.dp(1.8f), fsButton.y + c.dp(1.8f)};
+                list->AddLine(tr, inTr, theme::kTextPrimary, stroke);
+                list->AddLine(inTr, {inTr.x + arm, inTr.y}, theme::kTextPrimary, stroke);
+                list->AddLine(inTr, {inTr.x, inTr.y - arm}, theme::kTextPrimary, stroke);
+                list->AddLine(bl, inBl, theme::kTextPrimary, stroke);
+                list->AddLine(inBl, {inBl.x - arm, inBl.y}, theme::kTextPrimary, stroke);
+                list->AddLine(inBl, {inBl.x, inBl.y + arm}, theme::kTextPrimary, stroke);
+            }
+        }
+        if (m_touch.tapped({fsButton.x - topHit, fsButton.y - topHit},
+                           {fsButton.x + topHit, fsButton.y + topHit})) {
             setFullscreen(!m_fullscreen);
             m_watch.controlsShownAt = frame.time;
         }
