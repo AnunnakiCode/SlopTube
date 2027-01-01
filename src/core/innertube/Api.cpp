@@ -9,7 +9,9 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -2499,7 +2501,165 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
         return false;
     };
 
+    // Optional parallel race: launch VisionOs and IosProducer together and take the first HD winner.
+    bool racedPrimary = false;
+    {
+        struct RaceState {
+            std::mutex mtx;
+            std::condition_variable cv;
+            std::optional<Result<Player>> winner;
+            std::optional<Player> fallback;
+            std::string failures;
+            int remaining = 2;
+        };
+        auto state = std::make_shared<RaceState>();
+        const std::string vidCopy(videoId);
+        const std::string cpnCopy(cpn);
+        const auto launchRace = [this, state, vidCopy, cpnCopy](ClientKind client) {
+            std::thread([this, state, vidCopy, cpnCopy, client]() {
+                auto recordFailure = [&](std::string msg) {
+                    std::scoped_lock lock(state->mtx);
+                    state->failures += clientProfile(client).name;
+                    state->failures += ": ";
+                    state->failures += msg;
+                    state->failures += "; ";
+                };
+                if (client == ClientKind::VisionOs) {
+                    bool needVisionVisitor = false;
+                    const auto now = std::chrono::steady_clock::now();
+                    {
+                        const std::scoped_lock lock(m_visitorMutex);
+                        needVisionVisitor = m_visionOsVisitorData.empty() ||
+                                            (now - m_visionOsVisitorAt) >= std::chrono::minutes(8);
+                    }
+                    if (needVisionVisitor) {
+                        std::string fresh = fetchSwJsVisitorData();
+                        if (fresh.empty()) {
+                            fresh = fetchVisionOsVisitorData();
+                        }
+                        if (!fresh.empty()) {
+                            const std::scoped_lock lock(m_visitorMutex);
+                            m_visionOsVisitorData = std::move(fresh);
+                            m_visionOsVisitorAt = now;
+                        }
+                    }
+                }
+                auto tryOne = [&]() -> Result<Player> {
+                    auto body = openBody();
+                    body.field("videoId", vidCopy)
+                        .field("cpn", cpnCopy)
+                        .field("contentCheckOk", true)
+                        .field("racyCheckOk", true);
+                    auto root = post(Endpoint::Player, client, std::move(body));
+                    if (!root) {
+                        return std::unexpected(root.error());
+                    }
+                    auto parsed = parser::player(*root);
+                    if (parsed) {
+                        parsed->cpn = cpnCopy;
+                        return parsed;
+                    }
+                    return std::unexpected(parsed.error());
+                };
+                auto parsed = tryOne();
+                if (!parsed && client == ClientKind::VisionOs) {
+                    std::string fresh = fetchSwJsVisitorData();
+                    if (fresh.empty()) {
+                        fresh = fetchVisionOsVisitorData();
+                    }
+                    if (!fresh.empty()) {
+                        {
+                            const std::scoped_lock lock(m_visitorMutex);
+                            m_visionOsVisitorData = std::move(fresh);
+                            m_visionOsVisitorAt = std::chrono::steady_clock::now();
+                        }
+                        parsed = tryOne();
+                    }
+                }
+                if (parsed) {
+                    const std::vector<std::string> hdrs{"User-Agent: " + userAgent(client)};
+                    long streamStatus = 0;
+                    bool probed = false;
+                    if (!parsed->formats.empty()) {
+                        auto directIt = std::ranges::find_if(parsed->formats, [](const Format& f) {
+                            return !f.url.empty() && f.itag == 140;
+                        });
+                        if (directIt == parsed->formats.end()) {
+                            directIt = std::ranges::find_if(parsed->formats, [](const Format& f) {
+                                return !f.url.empty();
+                            });
+                        }
+                        if (directIt != parsed->formats.end()) {
+                            const auto& firstFmt = *directIt;
+                            const std::string_view probeRange =
+                                firstFmt.contentLength > 2097152
+                                    ? "2097152-2097153"
+                                    : (firstFmt.contentLength > 1048576 ? "1048576-1048577" : "0-1");
+                            std::string probeUrl = firstFmt.url;
+                            probeUrl += (probeUrl.find('?') == std::string::npos) ? "?range=" : "&range=";
+                            probeUrl += probeRange;
+                            if (auto probe = m_http.send({.url = probeUrl, .headers = hdrs})) {
+                                streamStatus = probe->status;
+                                probed = probe->ok();
+                            }
+                        }
+                    }
+                    if (probed) {
+                        const bool isHd = parsed->formats.size() > 2 ||
+                                          std::ranges::any_of(parsed->formats, [](const Format& f) {
+                                              return f.height > 360;
+                                          });
+                        if (isHd) {
+                            std::scoped_lock lock(state->mtx);
+                            if (!state->winner) {
+                                state->winner = std::move(parsed);
+                            }
+                            --state->remaining;
+                            state->cv.notify_one();
+                            return;
+                        }
+                        {
+                            std::scoped_lock lock(state->mtx);
+                            if (!state->fallback) {
+                                state->fallback = std::move(*parsed);
+                            }
+                        }
+                        recordFailure("360p-only");
+                    } else {
+                        recordFailure("stream HTTP " + std::to_string(streamStatus));
+                    }
+                } else if (parsed.error().message.starts_with("LOGIN_REQUIRED")) {
+                    recordFailure("LOGIN_REQUIRED");
+                } else {
+                    recordFailure(parsed.error().message);
+                }
+                {
+                    std::scoped_lock lock(state->mtx);
+                    --state->remaining;
+                    state->cv.notify_one();
+                }
+            }).detach();
+        };
+        launchRace(ClientKind::VisionOs);
+        launchRace(ClientKind::IosProducer);
+        {
+            std::unique_lock lock(state->mtx);
+            state->cv.wait(lock, [&] { return state->winner.has_value() || state->remaining == 0; });
+            if (state->winner) {
+                return std::move(*state->winner);
+            }
+            failures += state->failures;
+            if (state->fallback) {
+                saveFallback(std::move(*state->fallback), false, "NO_POT");
+            }
+        }
+        racedPrimary = true;
+    }
+
     for (const auto client : playerFallbackOrder()) {
+        if (racedPrimary && (client == ClientKind::VisionOs || client == ClientKind::IosProducer)) {
+            continue;
+        }
         if (client == ClientKind::VisionOs) {
             bool needVisionVisitor = false;
             const auto now = std::chrono::steady_clock::now();
