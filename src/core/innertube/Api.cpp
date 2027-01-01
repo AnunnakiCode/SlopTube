@@ -8,7 +8,11 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
+#include <functional>
+#include <mutex>
 #include <thread>
+#include <unordered_map>
 #include <cctype>
 #include <charconv>
 #include <cstdint>
@@ -2386,7 +2390,40 @@ Api::CipherManifest Api::ensureCipherManifest(std::string_view videoId,
     return manifest;
 }
 
+namespace {
+
+struct CachedPlayerEntry {
+    Player player;
+    std::chrono::steady_clock::time_point expiresAt;
+};
+
+std::mutex g_playerCacheMutex;
+std::unordered_map<std::string, CachedPlayerEntry> g_playerCache;
+constexpr std::size_t kPlayerCacheMax = 16;
+constexpr auto kPlayerCacheTtl = std::chrono::minutes(5);
+
+std::string makePlayerCacheKey(std::string_view videoId, std::string_view youtubeCookies) {
+    std::string key(videoId);
+    key += ':';
+    key += std::to_string(std::hash<std::string_view>{}(youtubeCookies));
+    return key;
+}
+
+} // namespace
+
 Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCookies) {
+    const std::string cacheKey = makePlayerCacheKey(videoId, youtubeCookies);
+    {
+        const auto now = std::chrono::steady_clock::now();
+        std::scoped_lock lock(g_playerCacheMutex);
+        if (auto it = g_playerCache.find(cacheKey); it != g_playerCache.end()) {
+            if (now < it->second.expiresAt) {
+                return it->second.player;
+            }
+            g_playerCache.erase(it);
+        }
+    }
+    auto fetchFresh = [&]() -> Result<Player> {
     constexpr std::string_view chars =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -3813,6 +3850,24 @@ Result<Player> Api::player(std::string_view videoId, std::string_view youtubeCoo
     }
 
     return fail("player: " + failures);
+    };
+    Result<Player> result = fetchFresh();
+    if (result && !result->details.live && (!result->formats.empty() || !result->serverAbrStreamingUrl.empty())) {
+        const auto now = std::chrono::steady_clock::now();
+        std::scoped_lock lock(g_playerCacheMutex);
+        if (g_playerCache.size() >= kPlayerCacheMax &&
+            g_playerCache.find(cacheKey) == g_playerCache.end()) {
+            auto oldest = g_playerCache.begin();
+            for (auto it = g_playerCache.begin(); it != g_playerCache.end(); ++it) {
+                if (it->second.expiresAt < oldest->second.expiresAt) {
+                    oldest = it;
+                }
+            }
+            g_playerCache.erase(oldest);
+        }
+        g_playerCache[cacheKey] = CachedPlayerEntry{*result, now + kPlayerCacheTtl};
+    }
+    return result;
 }
 
 

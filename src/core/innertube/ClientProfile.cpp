@@ -41,7 +41,7 @@ constexpr std::array kProfiles{
         .kind = ClientKind::Ios,
         .name = "IOS",
         .id = 5,
-        .version = "20.10.4",
+        .version = "21.32.4",
         .userAgentFormat =
             "com.google.ios.youtube/{version} ({model}; U; CPU iOS 18_3_2 like Mac OS X;)",
         .deviceMake = "Apple",
