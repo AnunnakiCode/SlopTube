@@ -17,7 +17,7 @@ namespace {
 
 using namespace std::chrono_literals;
 
-constexpr std::size_t kReadAheadSegments = 4;
+constexpr std::size_t kReadAheadSegments = 10;
 constexpr std::size_t kBriefReadAheadSegments = 1;
 constexpr int kMaxIdleRequests = 24;
 constexpr int kMaxRedirects = 3;
